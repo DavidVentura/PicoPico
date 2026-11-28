@@ -1,9 +1,6 @@
 import argparse
-import enum
 import os
-import subprocess
 import sys
-import tempfile
 import textwrap
 
 from dataclasses import dataclass
@@ -13,7 +10,6 @@ from pathlib import Path
 @dataclass
 class GameCart:
     name: str
-    code: bytes
     gfx: bytes
     gff: bytes
     label: bytes
@@ -21,29 +17,13 @@ class GameCart:
     sfx: bytes
     music: bytes
 
-    def size(self) -> int:
-        return len(self.code) + len(self.gfx) + len(self.gff) + len(self.label) + len(self.map) + len(self.sfx) + len(self.music)
-
-class ProcessType(enum.Enum):
-    COMPILE = enum.auto()
-    RAW = enum.auto()
-
 def chunked(lst, chunk_size: int):
     return [lst[i:i + chunk_size] for i in range(0, len(lst), chunk_size)]
 
-def compile_lua_to_bytecode(luac: str, code: bytes) -> bytes:
-    with tempfile.NamedTemporaryFile() as named:
-        with subprocess.Popen([luac, '-o', named.name, '-s', '-'], stdin=subprocess.PIPE) as p:
-            p.communicate(code)
-        if p.returncode != 0:
-            raise ValueError("dead")
-        named.flush()
-        named.seek(0)
-        return named.read()
+LUA_HEADER = b'__lua__'
+LABEL_HEADER = b"__label__"
 
-def process_cart(luac: str, name: str, data: bytes) -> GameCart:
-    LUA_HEADER = b'__lua__'
-    LABEL_HEADER = b"__label__"
+def cart_sections(data: bytes) -> dict:
     headers = [LUA_HEADER, b'__gfx__', b"__gff__", LABEL_HEADER, b"__map__", b"__sfx__", b"__music__"]
 
     sections = {}
@@ -58,19 +38,18 @@ def process_cart(luac: str, name: str, data: bytes) -> GameCart:
             sections.setdefault(section, [])
             continue
         sections[section].append(bytes(line))
+    return sections
 
-    sections[LUA_HEADER] = compile_lua_to_bytecode(luac, b'\n'.join(sections.get(LUA_HEADER, b'')))
-
-    gc = GameCart(name=name,
-                  code=sections.get(LUA_HEADER, b''),
-                  gfx=to_char_value(b''.join(sections.get(b'__gfx__', []))),
-                  gff=hex_digits_to_bytes(b''.join(sections.get(b'__gff__', []))),
-                  label=to_char_value(b''.join(sections.get(LABEL_HEADER, []))),
-                  map=hex_digits_to_bytes(b''.join(sections.get(b'__map__', []))),
-                  sfx=b''.join(sections.get(b'__sfx__', [])),
-                  music=b'\n'.join(sections.get(b'__music__', []))
-                  )
-    return gc
+def process_cart(name: str, data: bytes) -> GameCart:
+    sections = cart_sections(data)
+    return GameCart(name=name,
+                    gfx=to_char_value(b''.join(sections.get(b'__gfx__', []))),
+                    gff=hex_digits_to_bytes(b''.join(sections.get(b'__gff__', []))),
+                    label=to_char_value(b''.join(sections.get(LABEL_HEADER, []))),
+                    map=hex_digits_to_bytes(b''.join(sections.get(b'__map__', []))),
+                    sfx=b''.join(sections.get(b'__sfx__', [])),
+                    music=b'\n'.join(sections.get(b'__music__', []))
+                    )
 
 def hex_digits_to_bytes(data: bytes) -> bytes:
     """
@@ -99,6 +78,10 @@ def path_to_identifier(p: Path) -> str:
     bname = os.path.basename(p).replace('.', '_').replace('-', '_')
     return f'{pname}_{bname}'
 
+def cart_identifier(p: Path) -> str:
+    # also names the cart's native C source and ELF, whose embedded linker symbols are derived from it
+    return path_to_identifier(p).replace('carts_', '')
+
 def _chunk(data: bytes, join: str='\n', brace_enclosed=True) -> str:
     assert data
     output = []
@@ -115,109 +98,91 @@ def _chunk(data: bytes, join: str='\n', brace_enclosed=True) -> str:
 
 def _type(varname: str, uniq: str, data: bytes) -> str:
     if not data:
-        return f'const uint8_t* {varname}_{uniq} = NULL'
-    return f'const uint8_t {varname}_{uniq}[] = {_chunk(data)}'
+        return ''
+    return f'const uint8_t {varname}_{uniq}[] = {_chunk(data)};'
 
-def parse_cart(fname: Path, debug: bool=False, luac: str=''):
-    if not os.path.isfile(fname):
-        print(f"'{fname}' does not exist or is not a file")
-        sys.exit(1)
+def _ref(varname: str, uniq: str, data: bytes) -> str:
+    # an empty section has no array; a NULL pointer variable wouldn't be a constant initializer in C
+    return f'{varname}_{uniq}' if data else 'NULL'
 
-    bname = path_to_identifier(fname).replace('carts_', '')
+def elf_decls(bname: str, static_carts: bool) -> str:
+    if static_carts:
+        return ''
+    # the build embeds the cart's native ELF as binary data under these linker symbols
+    return f'extern const uint8_t _binary_{bname}_elf_start[]; extern const uint8_t _binary_{bname}_elf_end[];'
 
-    with open(fname, 'rb') as fd:
-        data = fd.read()
-    cart = process_cart(luac, bname, data)
-    output = textwrap.dedent(f'''
-    {_type('code', bname, cart.code)};
-    {_type('gfx', bname, cart.gfx)};
-    {_type('gff', bname, cart.gff)};
-    {_type('sfx', bname, cart.sfx)};
-    {_type('map', bname, cart.map)};
-    {_type('label', bname, cart.label)};
-    const GameCart cart_{bname} = {{
+def elf_fields(bname: str, static_carts: bool) -> str:
+    # statically linked carts have no image to load
+    if static_carts:
+        return 'NULL, NULL,'
+    return f'_binary_{bname}_elf_start, _binary_{bname}_elf_end,'
+
+def parse_cart(fname: Path, static_carts: bool) -> str:
+    bname = cart_identifier(fname)
+    cart = process_cart(bname, fname.read_bytes())
+    return textwrap.dedent(f'''
+    {elf_decls(bname, static_carts)}
+    {_type('gfx', bname, cart.gfx)}
+    {_type('gff', bname, cart.gff)}
+    {_type('sfx', bname, cart.sfx)}
+    {_type('map', bname, cart.map)}
+    {_type('label', bname, cart.label)}
+    GameCart cart_{bname} = {{
         // name_len
         {len(cart.name)},
         "{cart.name}",
-        // code_len
-        {len(cart.code)},
-        code_{bname},
         // gff_len
         {len(cart.gff)},
-        gff_{bname},
+        {_ref('gff', bname, cart.gff)},
         // gfx_len
         {len(cart.gfx)},
-        gfx_{bname},
+        {_ref('gfx', bname, cart.gfx)},
         // sfx_len
         {len(cart.sfx)},
-        sfx_{bname},
+        {_ref('sfx', bname, cart.sfx)},
         // map_len
         {len(cart.map)},
-        map_{bname},
+        {_ref('map', bname, cart.map)},
         // label_len
         {len(cart.label)},
-        label_{bname},
+        {_ref('label', bname, cart.label)},
+        {elf_fields(bname, static_carts)}
     }};
     ''')
-    return output
 
-def parse(luac: str, fname: Path, process_as: ProcessType, debug: bool=False):
-    if not os.path.isfile(fname):
-        print(f"'{fname}' does not exist or is not a file")
-        sys.exit(1)
-
+def parse_raw(fname: Path) -> str:
     bname = path_to_identifier(fname)
-
-    with open(fname, 'rb') as fd:
-        data = fd.read()
-
-    output = []
-    if process_as is ProcessType.RAW:
-        # add a null byte, length is unknown
-        data = to_char_value(b''.join(data.splitlines()))
-        output.append(f'const uint16_t {bname}_len = {len(data)};')
-    else:
-        data = compile_lua_to_bytecode(luac, data)
-
-    initial_len = len(data)
-    processed_data = data
-    new_len = len(processed_data)
-
-    output.append(f'const uint8_t {bname}[] = ')
-    output.append(_chunk(processed_data, join='\n'))
-    output.append(';')
-
-    if process_as is ProcessType.COMPILE:
-        output.append(f'const uint16_t {bname}_len = {len(data)};')
-    if debug:
-        print(f'[{bname}] {initial_len=} {new_len=}', file=sys.stderr)
-    return '\n'.join(output)
+    # newlines are formatting only; every other byte is a 0-f digit
+    data = to_char_value(b''.join(fname.read_bytes().splitlines()))
+    return '\n'.join([
+        f'const uint16_t {bname}_len = {len(data)};',
+        f'const uint8_t {bname}[] = ',
+        _chunk(data, join='\n'),
+        ';',
+    ])
 
 def parse_args():
-    p = argparse.ArgumentParser()
-    p.add_argument('--emit-stdlib', action='store_true')
+    p = argparse.ArgumentParser(description='Embed pico-8 cart assets as C; each cart must also be compiled natively')
+    p.add_argument('--emit-artifacts', action='store_true', help='also embed the console font and HUD sprites')
     p.add_argument('--cart-prefix', required=False, default='')
-    p.add_argument('--luac', required=False, default='lua/luac')
-    p.add_argument('directory')
+    p.add_argument('--static-carts', action='store_true', help='carts are linked into the executable instead of embedded as ELF images')
+    p.add_argument('carts', nargs='+', type=Path)
     return p.parse_args()
 
 def main():
     args = parse_args()
-    debug = True
-    if args.emit_stdlib:
-        print(parse(args.luac, Path('stdlib/stdlib.lua'), ProcessType.COMPILE, debug))
-        print(parse(args.luac, Path('artifacts/font.lua'), ProcessType.RAW, debug))
-        print(parse(args.luac, Path('artifacts/hud.p8'), ProcessType.RAW, debug))
+    if args.emit_artifacts:
+        print(parse_raw(Path('artifacts/font.lua')))
+        print(parse_raw(Path('artifacts/hud.p8')))
 
-    games = []
-    for f in Path(args.directory).glob('*.p8'):
-        games.append(path_to_identifier(f))
-        print(parse_cart(f, debug, args.luac))
+    for cart in args.carts:
+        if not cart.is_file():
+            sys.exit(f"'{cart}' does not exist or is not a file")
+        print(parse_cart(cart, args.static_carts))
 
-    print(f'GameCart {args.cart_prefix}carts[] = {{')
-    for game in games:
-        game_name = game.replace('carts_', '')
-        print(f'cart_{game_name},')
+    print(f'GameCart* {args.cart_prefix}carts[] = {{')
+    for cart in args.carts:
+        print(f'&cart_{cart_identifier(cart)},')
     print('};')
 
 if __name__ == '__main__':

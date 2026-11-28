@@ -30,11 +30,11 @@ const uint8_t UPSCALE_FACTOR = 8;
 #else
 const uint8_t UPSCALE_FACTOR = 4;
 #endif
-uint32_t* _rgb32_buf;
-unsigned int tex;
+uint32_t* _rgb32_buf = NULL;
+unsigned int tex = 0;
 
 
-struct CNFADriver * cnfa;
+struct CNFADriver * cnfa = NULL;
 
 typedef struct {
     uint16_t x;
@@ -134,8 +134,8 @@ void video_close()
 	exiting = true;
 	delay(1);
 	if(cnfa) CNFAClose(cnfa);
-	CNFGDeleteTex(tex);
-    free(_rgb32_buf);
+	if(tex) CNFGDeleteTex(tex);
+	if (_rgb32_buf) free(_rgb32_buf);
 }
 
 void gfx_flip() {
@@ -186,8 +186,8 @@ void draw_onscreen_controls() {
 
 	// Calculate and draw quads for a filled circle
     for (int i = 0; i < numSegments; ++i) {
-        float angle1 = 2.0f * M_PI * (static_cast<float>(i) / numSegments);
-        float angle2 = 2.0f * M_PI * (static_cast<float>(i + 1) / numSegments);
+        float angle1 = 2.0f * M_PI * ((float)(i) / numSegments);
+        float angle2 = 2.0f * M_PI * ((float)(i + 1) / numSegments);
         
         float x1 = radius * cos(angle1) + 300;
         float y1 = radius * sin(angle1) + 1500;

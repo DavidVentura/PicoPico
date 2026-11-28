@@ -27,3 +27,6 @@ fp-info-cache
 *-backups/
 
 build-*
+managed_components/
+__pycache__/
+*.lck

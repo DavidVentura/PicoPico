@@ -1,7 +1,7 @@
-#include "lua/fix32.h"
-#include "lua/lua.h"
+#include <inttypes.h>
 #include <stdbool.h>
 #include "engine.c"
+#include "native_cart.h"
 #if defined(SDL_BACKEND)
 #include "sdl_backend.c"
 #elif defined(PICO_BACKEND)
@@ -13,13 +13,12 @@
 #elif defined(ESP_BACKEND)
 //#include "esp/backend.c"
 #elif defined(__3DS__)
-#include "3ds_backend.cpp"
+#include "3ds_backend.c"
 #endif
-
 
 int16_t drawMenu() {
     int8_t highlighted = 0;
-    uint8_t cartCount = sizeof(carts)/sizeof(GameCart);
+    uint8_t cartCount = sizeof(carts)/sizeof(GameCart*);
     uint8_t cartsToShow = 3;
     bool changed = true;
     uint8_t first, last = 0;
@@ -37,8 +36,8 @@ int16_t drawMenu() {
         }
 
         if(changed) {
-            if (carts[highlighted].label_len) {
-                memcpy(&label.sprite_data, carts[highlighted].label, carts[highlighted].label_len);
+            if (carts[highlighted]->label_len) {
+                memcpy(&label.sprite_data, carts[highlighted]->label, carts[highlighted]->label_len);
             } else {
                 memset(&label.sprite_data, 0x1f, sizeof(label.sprite_data));
             }
@@ -52,7 +51,7 @@ int16_t drawMenu() {
             for(uint8_t i=0; i<last; i++) {
                 uint8_t idx = i+first;
                 if (idx >= cartCount) break;
-                _print(carts[idx].name, carts[idx].name_len, 10, 100+i*7, highlighted == idx ? 9 : 7);
+                _print(carts[idx]->name, carts[idx]->name_len, 10, 100+i*7, highlighted == idx ? 9 : 7);
             }
             changed = false;
         }
@@ -66,7 +65,7 @@ int16_t drawMenu() {
     return -1;
 }
 
-int pico8() {
+int pico8_main() {
     bootup_time = now();
     if( !init_video() )
     {
@@ -74,7 +73,7 @@ int pico8() {
         return 1;
     }
     uint32_t init_done = now();
-    printf("initializing video took %dms\n", init_done-bootup_time);
+    printf("initializing video took %" PRIu32 "ms\n", init_done-bootup_time);
 
     if( !init_audio() )
     {
@@ -84,12 +83,12 @@ int pico8() {
 
     engine_init();
     init_done = now();
-    printf("initializing engine took %dms\n", init_done-bootup_time);
+    printf("initializing engine took %" PRIu32 "ms\n", init_done-bootup_time);
     bootup_time = now();
 
 
     init_done = now();
-    printf("initializing took %dms\n", init_done-bootup_time);
+    printf("initializing took %" PRIu32 "ms\n", init_done-bootup_time);
 
 
     //int16_t game = 0; // FIXME drawMenu();
@@ -103,41 +102,35 @@ int pico8() {
     delay(10);
 
     bootup_time = now();
-    printf("Parsing cart %s\n", carts[game].name);
-    cartParser(&carts[game]);
+    GameCart* cart = carts[game];
+    printf("Parsing cart %s\n", cart->name);
+    cartParser(cart);
 
-    printf("init lua \n");
-    bool lua_ok = init_lua(carts[game].code, carts[game].code_len);
-    printf("init done \n");
-	if ( !lua_ok ) {
-		printf( "Failed to initialize LUA!\n" );
-		return 1;
-		while (!wants_to_quit) {
-			flip();
-		}
-		return 1;
-	}
+    if (!native_cart_load(cart->elf_start, cart->elf_end - cart->elf_start)) {
+        printf("Failed to load the cart!\n");
+        return 1;
+    }
     init_done = now();
-    printf("Parsing took %dms\n", init_done-bootup_time);
+    printf("Starting took %" PRIu32 "ms\n", init_done-bootup_time);
 
     // call _init first, in case _update / _draw are defined then
-    if (_lua_fn_exists("_init")) _to_lua_call("_init");
+    if (native_cart_has(CART_INIT)) native_cart_call(CART_INIT);
 
-    bool call_update = _lua_fn_exists("_update");
-    bool call_update60 = _lua_fn_exists("_update60");
-    bool call_draw = _lua_fn_exists("_draw");
+    bool call_update = native_cart_has(CART_UPDATE);
+    bool call_update60 = native_cart_has(CART_UPDATE60);
+    bool call_draw = native_cart_has(CART_DRAW);
 
 
-    if (call_update) {
-	fps = 30;
-	ms_delay = 1000 / fps;
-    } else if (call_update60) {
-	fps = 60;
-	ms_delay = 1000 / fps;
-    } else {
-	fps = 0;
-	ms_delay = 0;
-    }
+	if (call_update) {
+		fps = 30;
+		ms_delay = 1000 / fps;
+	} else if (call_update60) {
+		fps = 60;
+		ms_delay = 1000 / fps;
+	} else {
+		fps = 0;
+		ms_delay = 0;
+	}
     uint32_t update_start_time;
     uint32_t draw_start_time;
 
@@ -155,12 +148,12 @@ int pico8() {
         update_start_time = now();
         (void)update_start_time;
         (void)update_end_time; // logging is conditional, this makes the unused warning go away
-        if (call_update) _to_lua_call("_update");
-        if (call_update60) _to_lua_call("_update60");
+        if (call_update) native_cart_call(CART_UPDATE);
+        if (call_update60) native_cart_call(CART_UPDATE60);
         update_end_time = now();
 
         draw_start_time = now();
-        if (call_draw && !skip_next_render) _to_lua_call("_draw");
+        if (call_draw && !skip_next_render) native_cart_call(CART_DRAW);
         draw_end_time = now();
 
         if (draw_end_time - draw_start_time > ms_delay)
@@ -168,7 +161,6 @@ int pico8() {
         else
             skip_next_render = false;
 
-        lua_gc(L, LUA_GCSTEP, 0);
 
         // printf("FE %d, FS %d, UE %d, US %d, DE %d, DS %d\n",frame_end_time, frame_start_time, update_end_time, update_start_time, draw_end_time, draw_start_time);
         // printf("Frame: %03d [U: %d, D: %03d], Remaining: %d\n", frame_end_time - frame_start_time, update_end_time - update_start_time, draw_end_time - draw_start_time, delta);
@@ -177,10 +169,9 @@ int pico8() {
             drawHud();
             draw_hud();
         }
-	flip();
+		flip();
     }
 
-    lua_close(L);
     video_close();
     return 0;
 }

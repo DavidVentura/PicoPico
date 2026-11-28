@@ -3,44 +3,15 @@
 //#include "st7789.c"
 #include "ili9340.c"
 #include "esp_attr.h"
-#include "driver/i2s.h"
-#include "driver/adc.h"
+#include "driver/i2s_std.h"
 #include "data.h"
 #include "engine.c"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include <time.h>
 
-#undef BUILTIN_DAC
-#ifdef BUILTIN_DAC
-const i2s_mode_t _mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX | I2S_MODE_DAC_BUILT_IN);
-const i2s_comm_format_t fmt = I2S_COMM_FORMAT_STAND_MSB;
-#else
-const i2s_mode_t _mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX);
-const i2s_comm_format_t fmt = I2S_COMM_FORMAT_STAND_I2S;
-static const i2s_pin_config_t i2s_pin_config = {
-    .bck_io_num = CONFIG_GPIO_AUDIO_BCLK, // BCLK "Bit clock line"
-    .ws_io_num = CONFIG_GPIO_AUDIO_WS, // LRC also "LRCLK" or WS
-    .data_out_num = CONFIG_GPIO_AUDIO_DATA_OUT, // DIN !! not SD (which is SHUTDOWN)
-    .data_in_num = I2S_PIN_NO_CHANGE
-};
-#endif
-
-static const i2s_config_t i2s_config = {
-    .mode = _mode,
-    .sample_rate = SAMPLE_RATE>>1,
-    .bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT, /* the DAC module will only take the 8bits from MSB */
-    .channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT,
-    .communication_format = fmt,
-    .intr_alloc_flags = 0, // default interrupt priority
-    .dma_buf_count = SAMPLES_PER_BUFFER, // always want >1; having only one means interruptions in audio
-    // changed on the newer sdk version
-    //.dma_desc_num = SAMPLES_PER_BUFFER, // always want >1; having only one means interruptions in audio
-    //.dma_frame_num = SAMPLES_PER_DURATION, // length at most = 1024
-    .dma_buf_len = SAMPLES_PER_DURATION, // length at most = 1024
-    .use_apll = false, // > 16MHz
-    .tx_desc_auto_clear = false,
-};
+// TX channel to the MAX98357 amp; MCLK stays unused, the amp derives its clock from BCLK
+static i2s_chan_handle_t audio_tx;
 
 typedef uint8_t framebuffer_t[CONFIG_WIDTH*CONFIG_HEIGHT*2];
 // put_buffer streams one buffer over SPI while gfx_flip renders the next into the other; a single shared buffer tears
@@ -48,7 +19,6 @@ static QueueHandle_t free_buffers;
 static QueueHandle_t ready_buffers;
 // put_buffer streams frames from its own task; HUD drawing must not interleave SPI commands with it
 static SemaphoreHandle_t display_lock;
-static QueueHandle_t i2s_event_queue;
 uint32_t bytesTX = 0;
 // static uint16_t backbuffer[SCREEN_WIDTH*SCREEN_HEIGHT];
 
@@ -81,22 +51,15 @@ void delay(uint16_t ms) {
     TickType_t ticks = ms / portTICK_PERIOD_MS;
     vTaskDelay(ticks ? ticks : 1);
 }
-void i2sTask(void*) {
+void i2sTask(void* arg) {
     uint16_t samples = SAMPLES_PER_DURATION * SAMPLES_PER_BUFFER;
-    uint32_t bytesOut;
+    size_t bytes_out;
     while (true) {
-        i2s_event_t event;
-        // Wait indefinitely for a new message in the queue
-        if (xQueueReceive(i2s_event_queue, &event, portMAX_DELAY) == pdTRUE) {
-            if (event.type == I2S_EVENT_TX_DONE) {
-                memset(audiobuf, 0, sizeof(audiobuf));
-
-                for(uint8_t i=0; i<4; i++)
-                    fill_buffer(audiobuf, &channels[i], samples);
-
-                i2s_write(I2S_NUM_0, audiobuf, sizeof(audiobuf), &bytesOut, 100);
-            }
-        }
+        memset(audiobuf, 0, sizeof(audiobuf));
+        for(uint8_t i=0; i<4; i++)
+            fill_buffer(audiobuf, &channels[i], samples);
+        // blocks until the DMA ring has room, which paces synthesis to the sample rate
+        ESP_ERROR_CHECK(i2s_channel_write(audio_tx, audiobuf, sizeof(audiobuf), &bytes_out, portMAX_DELAY));
     }
 }
 
@@ -111,19 +74,26 @@ bool init_platform() {
     return true;
 }
 bool init_audio() {
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    // more than one DMA buffer, otherwise playback stutters while the next one is synthesized
+    chan_cfg.dma_desc_num = SAMPLES_PER_BUFFER;
+    chan_cfg.dma_frame_num = SAMPLES_PER_DURATION;
+    ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &audio_tx, NULL));
 
-    i2s_driver_install(I2S_NUM_0, &i2s_config, 4, &i2s_event_queue);   //install and start i2s driver
-    i2s_zero_dma_buffer(I2S_NUM_0);
-
-#ifdef BUILTIN_DAC
-    i2s_set_dac_mode(I2S_DAC_CHANNEL_RIGHT_EN);
-#else
-    i2s_set_pin(I2S_NUM_0, &i2s_pin_config); //for internal DAC, this will enable both of the internal channels
-#endif
-
-    i2s_zero_dma_buffer(I2S_NUM_0);
+    i2s_std_config_t std_cfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(SAMPLE_RATE>>1),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .mclk = I2S_GPIO_UNUSED,
+            .bclk = CONFIG_GPIO_AUDIO_BCLK,
+            .ws = CONFIG_GPIO_AUDIO_WS,
+            .dout = CONFIG_GPIO_AUDIO_DATA_OUT,
+            .din = I2S_GPIO_UNUSED,
+        },
+    };
+    ESP_ERROR_CHECK(i2s_channel_init_std_mode(audio_tx, &std_cfg));
+    ESP_ERROR_CHECK(i2s_channel_enable(audio_tx));
     xTaskCreatePinnedToCore(i2sTask, "I2Sout", 4096, NULL, 1 /* prio */, NULL, 1 /* core id */);
-
     return true;
 }
 
@@ -248,10 +218,15 @@ uint8_t wifi_strength() {
     // 0 = off, 1=low, 2=med, 3 = high
     wifi_ap_record_t ap;
     esp_err_t result = esp_wifi_sta_get_ap_info(&ap);
+    // wifi is only brought up when needed; until then the radio is off, not an error
+    if (result == ESP_ERR_WIFI_NOT_INIT) {
+        return 0;
+    }
     if (result == ESP_ERR_WIFI_NOT_CONNECT || result == ESP_ERR_WIFI_CONN) {
         printf("ded wifi\n");
         return 0;
     }
+    ESP_ERROR_CHECK(result);
     printf("rssi %d\n", ap.rssi);
     if (ap.rssi == 0) return 0; // probably bug, too good signal
     // ap.rssi is -127..0

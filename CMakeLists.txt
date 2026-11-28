@@ -16,6 +16,8 @@ elseif(BACKEND STREQUAL "PC")
 add_definitions(-DSDL_BACKEND)
 elseif(BACKEND STREQUAL "RAWDRAW")
 add_definitions(-DRAWDRAW_BACKEND)
+elseif(BACKEND STREQUAL "WASM")
+add_definitions(-DWASM_BACKEND)
 elseif(BACKEND STREQUAL "ANDROID")
 add_definitions(-DANDROID_BACKEND)
 add_definitions(-DRAWDRAW_BACKEND)
@@ -28,27 +30,15 @@ message( SEND_ERROR "Invalid backend" )
 endif()
 
 set(CMAKE_C_STANDARD 11)
-set(CMAKE_CXX_STANDARD 17)
-project(my_project C CXX ASM)
+project(my_project C ASM)
 
-# TODO: how do i compile _a_ luac for meta-build
-if(NOT BACKEND  STREQUAL "ESP32")
-add_subdirectory(local_lua)
-endif()
 add_compile_options(
 	#	-Werror
 	#-g3
         -Wno-unused-variable
 )
 
-SET(luac ${CMAKE_CURRENT_BINARY_DIR}/local_lua/luac)
-file(GLOB ALL_RESOURCE_FILES CONFIGURE_DEPENDS stdlib/stdlib.lua artifacts/font.lua carts/* scripts/to_c.py)
-add_custom_command(
-	OUTPUT ${CMAKE_SOURCE_DIR}/src/generated/static_game_data.h
-	COMMAND python3 scripts/to_c.py --emit-stdlib --luac ${luac} carts/ > ${CMAKE_SOURCE_DIR}/src/generated/static_game_data.h
-	WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-	DEPENDS ${ALL_RESOURCE_FILES}
-	)
+include(scripts/native_carts.cmake)
 
 file(GLOB ALL_SOURCE_FILES CONFIGURE_DEPENDS *.c *.h esp/*.c esp/*.h)
 add_custom_target(
@@ -66,10 +56,8 @@ if(BACKEND STREQUAL "PC")
 		)
 	add_subdirectory(SDL_mixer)
 	add_subdirectory(SDL)
-	add_subdirectory(lua)
 
 	target_link_libraries(pc_pico
-		my_lua_lib
 		SDL2::SDL2
 		SDL2::SDL2main
 		SDL2_mixer
@@ -81,7 +69,7 @@ if(BACKEND STREQUAL "PC")
 		SDL_mixer
 		)
 
-	SET(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pg -fsingle-precision-constant -Wall -Wshadow -Wundef -fsanitize=address")
+	SET(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -pg -fsingle-precision-constant -Wall -Wshadow -Wundef -fsanitize=address")
 	SET(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -pg")
 	SET(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -pg")
         target_compile_options(pc_pico PRIVATE -DSDL_BACKEND=1 -DLUA_USE_LINUX=1 -DW_SCREEN_HEIGHT=512 -DW_SCREEN_WIDTH=512 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
@@ -100,9 +88,8 @@ elseif(BACKEND STREQUAL "ESP32")
 
 elseif(BACKEND STREQUAL "THREEDS")
 	set(CMAKE_C_COMPILER "/opt/devkitpro/devkitARM/bin/arm-none-eabi-g++")
-	set(CMAKE_CXX_COMPILER "/opt/devkitpro/devkitARM/bin/arm-none-eabi-g++")
 
-	SET(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -O2 -mword-relocations -ffunction-sections -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft")
+	SET(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -O2 -mword-relocations -ffunction-sections -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft")
 	SET(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS}")
 	SET(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -specs=3dsx.specs")
 
@@ -116,10 +103,8 @@ elseif(BACKEND STREQUAL "THREEDS")
 		src/generated/static_game_data.h
 		src/entrypoint.cpp
 		)
-	add_subdirectory(lua)
 
 	target_link_libraries("${APPNAME}"
-		my_lua_lib
 		citro2d
 		citro3d
 		ctru
@@ -145,8 +130,7 @@ elseif(BACKEND STREQUAL "ANDROID")
 	set(APPNAME "cnfgtest")
 	# setting vars before `add_subdirectory` is important
 	# TODO generic vars
-	SET(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -ffunction-sections -Os -fdata-sections -Wall -fvisibility=hidden -std=c++11")
-	# missing -llua, automatic?
+	SET(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffunction-sections -Os -fdata-sections -Wall -fvisibility=hidden -std=c++11")
 
 	add_library("${APPNAME}" SHARED
 		src/generated/static_game_data.h
@@ -165,7 +149,6 @@ elseif(BACKEND STREQUAL "ANDROID")
 
 	SET(OS_NAME "linux-x86_64")
 	set(PACKAGENAME "org.yourorg.${APPNAME}")
-	SET(CXX_ARM64 "${NDK}/toolchains/llvm/prebuilt/${OS_NAME}/bin/aarch64-linux-android${ANDROIDVERSION}-clang++")
 	SET(CC_ARM64 "${NDK}/toolchains/llvm/prebuilt/${OS_NAME}/bin/aarch64-linux-android${ANDROIDVERSION}-clang")
 	SET(BUILD_TOOLS "${ANDROIDSDK}/build-tools/30.0.2")
 	SET(AAPT "${BUILD_TOOLS}/aapt")
@@ -180,13 +163,9 @@ elseif(BACKEND STREQUAL "ANDROID")
 	#SET(CC_x86_64 "${NDK}/toolchains/llvm/prebuilt/${OS_NAME}/bin/x86_64-linux-android${ANDROIDVERSION}-clang")
 
 	set(CMAKE_C_COMPILER "${CC_ARM64}")
-	set(CMAKE_CXX_COMPILER "${CXX_ARM64}")
 
-
-	add_subdirectory(lua)
 
 	target_link_libraries("${APPNAME}"
-		my_lua_lib
 		-Wl,--gc-sections -Wl,-Map=output.map
 		-s
 		-static-libstdc++
@@ -247,100 +226,100 @@ elseif(BACKEND STREQUAL "ANDROID")
 elseif(BACKEND STREQUAL "RAWDRAW")
 	add_executable(rawdraw_pico
 		src/generated/static_game_data.h
-		src/entrypoint.cpp
+		src/entrypoint.c
+		~/git/lua-but-worse/fix32.c
+		#~/git/lua-but-worse/lua.c
+		#~/git/lua-but-worse/lua_math.c
+		#~/git/lua-but-worse/lua_table.c
 		)
-	add_subdirectory(lua)
 
+	add_subdirectory(lua)
 	target_link_libraries(rawdraw_pico
-		my_lua_lib
 		asound
+		m
+		Xext
+		GL
+		dl
+		X11
+		Xinerama
+		my_lua_lib
 		)
 
 	target_include_directories(rawdraw_pico PUBLIC
 		${CMAKE_CURRENT_SOURCE_DIR}
 		rawdraw
+		#/home/david/git/lua-but-worse/
+		/home/david/git/PicoPico/lua/
 		)
 
-	SET(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pg -fsingle-precision-constant -Wall -Wshadow -Wundef -fsanitize=address")
-	SET(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -pg -lX11 -lpthread -lXinerama -lXext -lGL -g -lm -ldl")
-	SET(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -pg ")
-	target_compile_options(rawdraw_pico PRIVATE -DRAWDRAW_BACKEND=1 -DLUA_USE_LINUX=1 -DW_SCREEN_HEIGHT=512 -DW_SCREEN_WIDTH=512 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
-	add_compile_options(
-		-g3
-		-fsingle-precision-constant
-		)
-elseif(BACKEND STREQUAL "TEST")
-	add_custom_target(
-		bin_to_png
-		COMMAND python3 buf_to_png.py --in-file data/hud.bin --out-file data/hud.png --width 128 --height 12
-		COMMAND python3 buf_to_png.py --in-file data/menu.bin --out-file data/menu.png --width 128 --height 128 --palette
-		COMMAND python3 buf_to_png.py --in-file data/hello_world.bin --out-file data/hello_world.png --width 128 --height 128 --palette
-		COMMAND python3 buf_to_png.py --in-file data/test_basic_gfx.bin --out-file data/test_basic_gfx.png --width 128 --height 128 --palette
-		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/
-	)
-	add_custom_target(
-		tests_webserver
-		COMMAND python3 -m http.server
-		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/data
-	)
-
-	file(GLOB ALL_REGRESSION_FILES CONFIGURE_DEPENDS tests/regression/*.p8 scripts/to_c.py)
-	add_custom_command(
-		OUTPUT ${CMAKE_SOURCE_DIR}/tests/regression_static_game_data.h
-		COMMAND python3 scripts/to_c.py --luac ${luac} --cart-prefix regression tests/regression > ${CMAKE_SOURCE_DIR}/tests/regression_static_game_data.h
-		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-		DEPENDS ${ALL_REGRESSION_FILES}
-	)
-	add_custom_command(
-		OUTPUT ${CMAKE_SOURCE_DIR}/tests/test_static_game_data.h
-		COMMAND python3 scripts/to_c.py --luac ${luac} --cart-prefix t_ tests/carts > ${CMAKE_SOURCE_DIR}/tests/test_static_game_data.h
-		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-		DEPENDS ${ALL_REGRESSION_FILES}
-	)
-	SET(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pg -fsingle-precision-constant -Wall -Wshadow -Wundef -fsanitize=address")
+	SET(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -pg -fsingle-precision-constant -Wall -Wno-unused-parameter -Wshadow -Wundef -fsanitize=address -Wmissing-field-initializers -g")
+	#SET(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -pg -lX11 -lpthread -lXinerama -lXext -lGL -g -lm -ldl")
 	SET(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -pg")
 	SET(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -pg")
-	SET(test_compile_options -DTEST_BACKEND=1 -DLUA_USE_LINUX=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12 -fprofile-arcs -ftest-coverage)
-	#  -DRAWDRAW_BACKEND=1 -DANDROID_BACKEND=1
-
-	enable_testing()
-	add_subdirectory(lua rawdraw)
-
-	file(GLOB TEST_SOURCES
-		tests/test_hud.cpp
-		tests/test_menu.cpp
-		tests/test_hello_world.cpp
-		tests/test_primitives.cpp
-		tests/rawdraw_backend_test.cpp
-		)
-	
-	foreach(testfile ${TEST_SOURCES})
-		get_filename_component(EXECUTABLE_NAME ${testfile} NAME_WE)
-
-		add_executable(${EXECUTABLE_NAME} src/generated/static_game_data.h tests/test_static_game_data.h ${testfile})
-		target_link_libraries(${EXECUTABLE_NAME} my_lua_lib gcov)
-		add_test(NAME ${EXECUTABLE_NAME} COMMAND ${EXECUTABLE_NAME})
-		set_tests_properties(${EXECUTABLE_NAME} PROPERTIES ENVIRONMENT GMON_OUT_PREFIX=gmon_${EXECUTABLE_NAME})
-		target_compile_options(${EXECUTABLE_NAME} PRIVATE ${test_compile_options})
-		target_include_directories(${EXECUTABLE_NAME} PUBLIC
-			${CMAKE_CURRENT_SOURCE_DIR}
-		)
-		if(APPLE)
-			add_custom_command(TARGET ${EXECUTABLE_NAME} POST_BUILD COMMAND codesign -s - ${EXECUTABLE_NAME})
-		endif()
-	endforeach(testfile ${TEST_SOURCES})
-
-	# test regression
-	add_executable(test_regression src/generated/static_game_data.h tests/regression_static_game_data.h tests/test_lua_regression.cpp)
-	target_link_libraries(test_regression my_lua_lib gcov)
-	add_test(NAME test_regression COMMAND test_regression)
-	target_compile_options(test_regression PRIVATE ${test_compile_options})
-
-	include_directories(${CMAKE_CURRENT_SOURCE_DIR} lua 
-		)
-
+	target_compile_options(rawdraw_pico PRIVATE -c -DRAWDRAW_BACKEND=1 -DLUA_USE_LINUX=1 -DW_SCREEN_HEIGHT=512 -DW_SCREEN_WIDTH=512 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
+	target_link_options(rawdraw_pico PRIVATE -rdynamic)
 	add_compile_options(
 		-g3
 		-fsingle-precision-constant
 		)
+elseif(BACKEND STREQUAL "WASM")
+       set(CMAKE_AR "emar")
+       set(CMAKE_FLAGS "-s")
+       set(CMAKE_C_COMPILER "em")
+		SET(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DWASM -O2 -sWARN_ON_UNDEFINED_SYMBOLS=0")
+       add_executable(pico.js
+               src/generated/static_game_data.h
+               src/wasm_entrypoint.cpp
+               )
+       
+       target_link_libraries(pico.js
+               )
+
+       target_include_directories(pico.js PUBLIC
+               ${CMAKE_CURRENT_SOURCE_DIR}
+               rawdraw
+               )
+
+       target_compile_options(pico.js PRIVATE -DWASM_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12 -DWASM )
+			 #target_link_options(pico.wasm  PRIVATE -Wl,--whole-archive  -Wl,--lto-O3 -Wl,--no-entry -Wl,--allow-undefined -Wl,--import-memory)
+			 #target_link_options(pico.wasm  PRIVATE -Wl,--whole-archive  -Wl,--lto-O3 -Wl,--no-entry -Wl,--allow-undefined -Wl,--import-memory)
+elseif(BACKEND STREQUAL "TEST")
+	# one executable per cart: host builds link the cart's C statically, so carts can't share an executable
+	set(TEST_CARTS carts/rockets.p8)
+	static_game_data(game_data "${TEST_CARTS}" --static-carts)
+	set(test_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined
+		-DTEST_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
+
+	enable_testing()
+	foreach(cart ${TEST_CARTS})
+		native_cart_sources(cart_c ${cart})
+		get_filename_component(cart_name ${cart} NAME_WE)
+		set(test_name test_native_${cart_name})
+
+		# the cart sees the console API under its pico-8 names; separate target so only it gets NATIVE_CART
+		add_library(${test_name}_cart OBJECT ${cart_c})
+		target_compile_options(${test_name}_cart PRIVATE ${test_compile_options} -DNATIVE_CART -include ${CMAKE_SOURCE_DIR}/src/native_cart_api.h)
+		target_include_directories(${test_name}_cart PRIVATE ${CMAKE_SOURCE_DIR}/lua-but-worse)
+		# a cart exports only its entry point; its _init/_update/globals would otherwise clash with libc and other carts
+		set(cart_obj ${CMAKE_CURRENT_BINARY_DIR}/${test_name}_cart.o)
+		add_custom_command(
+			OUTPUT ${cart_obj}
+			COMMAND ${CMAKE_OBJCOPY} --keep-global-symbol=cart_exports $<TARGET_OBJECTS:${test_name}_cart> ${cart_obj}
+			DEPENDS ${test_name}_cart $<TARGET_OBJECTS:${test_name}_cart>
+			COMMAND_EXPAND_LISTS
+			)
+
+		add_executable(${test_name}
+			tests/test_native_cart.c
+			src/native_cart_static.c
+			${game_data}
+			${cart_obj}
+			${LUA_BUT_WORSE_RUNTIME})
+		target_compile_options(${test_name} PRIVATE ${test_compile_options})
+		target_link_options(${test_name} PRIVATE -fsanitize=address,undefined)
+		target_include_directories(${test_name} PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/lua-but-worse ${GENERATED_DIR})
+		target_link_libraries(${test_name} m)
+		add_test(NAME ${test_name} COMMAND ${test_name})
+		set_tests_properties(${test_name} PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
+	endforeach()
 endif()

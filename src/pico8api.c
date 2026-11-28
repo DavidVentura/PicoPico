@@ -1010,7 +1010,6 @@ int _lua_poke4(lua_State* L) {
     }
     uint16_t addr = luaL_checkinteger(L, 1);
     if (addr >= 0x6000 && addr <= 0x7fff) {
-        printf("poke4 on %x\n", addr);
 	addr = (addr - 0x6000) / 2;
         for(uint8_t arg=0; arg<argcount-1; arg++){
 	        uint32_t value = luaL_checkinteger(L, 2+arg);

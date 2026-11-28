@@ -19,3 +19,7 @@
 [submodule "cnfa"]
 	path = cnfa
 	url = git@github.com:davidventura/cnfa.git
+[submodule "board/kicad-libraries"]
+	path = board/kicad-libraries
+	url = git@github.com:espressif/kicad-libraries.git
+

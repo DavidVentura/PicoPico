@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "esp_spi_flash.h"
 #include "esp_system.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
@@ -61,7 +62,14 @@ void app_main(void)
             (chip_info.features & CHIP_FEATURE_EMB_FLASH) ? "embedded" : "external");
 
     printf("Minimum free heap size: %d bytes\n", esp_get_minimum_free_heap_size());
-    q = xQueueCreate(1, sizeof(uint8_t));
+    free_buffers = xQueueCreate(2, sizeof(uint8_t*));
+    ready_buffers = xQueueCreate(2, sizeof(uint8_t*));
+    for (uint8_t i = 0; i < 2; i++) {
+        uint8_t* buffer = (uint8_t*)heap_caps_malloc(sizeof(framebuffer_t), MALLOC_CAP_DMA);
+        assert(buffer);
+        xQueueSendToBack(free_buffers, &buffer, portMAX_DELAY);
+    }
+    display_lock = xSemaphoreCreateMutex();
 	xTaskCreate(_main, "main", 1024*6, NULL, 2, NULL);
 	xTaskCreatePinnedToCore(put_buffer, "put_buffer", 1024*6, NULL, 2, NULL, 1);
 

@@ -40,13 +40,13 @@ void app_main(void)
             CONFIG_IDF_TARGET, chip_info.cores, chip_info.revision, flash_size / (1024 * 1024));
     printf("Minimum free heap size: %" PRIu32 " bytes\n", esp_get_minimum_free_heap_size());
 
-    free_buffers = xQueueCreate(2, sizeof(uint8_t*));
-    ready_buffers = xQueueCreate(2, sizeof(uint8_t*));
     for (uint8_t i = 0; i < 2; i++) {
-        uint8_t* buffer = (uint8_t*)heap_caps_malloc(sizeof(framebuffer_t), MALLOC_CAP_DMA);
-        assert(buffer);
-        xQueueSendToBack(free_buffers, &buffer, portMAX_DELAY);
+        strips[i] = (uint8_t*)heap_caps_malloc(STRIP_BYTES, MALLOC_CAP_DMA);
+        assert(strips[i]);
     }
+    snapshot_free = xSemaphoreCreateBinary();
+    snapshot_ready = xSemaphoreCreateBinary();
+    xSemaphoreGive(snapshot_free);
     display_lock = xSemaphoreCreateMutex();
     xTaskCreate(_main, "main", 1024*6, NULL, 2, NULL);
     xTaskCreatePinnedToCore(put_buffer, "put_buffer", 1024*6, NULL, 2, NULL, 1);

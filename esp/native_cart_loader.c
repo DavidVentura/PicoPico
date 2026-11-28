@@ -80,6 +80,7 @@ static const struct esp_elfsym cart_symbols[] = {
     ESP_ELFSYM_EXPORT(_sqrt),
     ESP_ELFSYM_EXPORT(_store_str),
     ESP_ELFSYM_EXPORT(_store_str_at_or_die),
+    ESP_ELFSYM_EXPORT(_store_const_strs),
     ESP_ELFSYM_EXPORT(_str_decref),
     ESP_ELFSYM_EXPORT(_streq),
     ESP_ELFSYM_EXPORT(_sub),

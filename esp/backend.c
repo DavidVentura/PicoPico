@@ -13,10 +13,17 @@
 // TX channel to the MAX98357 amp; MCLK stays unused, the amp derives its clock from BCLK
 static i2s_chan_handle_t audio_tx;
 
-typedef uint8_t framebuffer_t[CONFIG_WIDTH*CONFIG_HEIGHT*2];
-// put_buffer streams one buffer over SPI while gfx_flip renders the next into the other; a single shared buffer tears
-static QueueHandle_t free_buffers;
-static QueueHandle_t ready_buffers;
+// The game keeps drawing into the 4-bit frontbuffer while the previous frame is still being sent, so
+// gfx_flip hands put_buffer a snapshot of it (and of the palette, which carts can change between frames).
+// put_buffer converts the snapshot to RGB565 one strip at a time, preparing the next strip while the
+// current one is clocked out over DMA; a full-frame RGB565 buffer would be 32KB of DMA-capable RAM.
+#define STRIP_LINES 16
+#define STRIP_BYTES (CONFIG_WIDTH * STRIP_LINES * 2)
+static palidx_t frame_snapshot[sizeof(frontbuffer)];
+static color_t palette_snapshot[16];
+static uint8_t* strips[2];
+static SemaphoreHandle_t snapshot_free;
+static SemaphoreHandle_t snapshot_ready;
 // put_buffer streams frames from its own task; HUD drawing must not interleave SPI commands with it
 static SemaphoreHandle_t display_lock;
 uint32_t bytesTX = 0;
@@ -35,16 +42,26 @@ void gfx_flip() {
     // Flip endianness
     // put_buffer();
 
-    uint8_t* backbuffer;
-    xQueueReceive(free_buffers, &backbuffer, portMAX_DELAY);
-    for(uint8_t y=0; y<SCREEN_HEIGHT; y++)
-        for(uint8_t x=0; x<SCREEN_WIDTH; x++) {
-            palidx_t p = get_pixel(x, y);
-            color_t c = palette[p];
-            backbuffer[y*SCREEN_WIDTH*2+x*2  ] = (c >> 8);
-            backbuffer[y*SCREEN_WIDTH*2+x*2+1] = c & 0xFF;
+    xSemaphoreTake(snapshot_free, portMAX_DELAY);
+    memcpy(frame_snapshot, frontbuffer, sizeof(frame_snapshot));
+    memcpy(palette_snapshot, palette, sizeof(palette_snapshot));
+    xSemaphoreGive(snapshot_ready);
+}
+
+static void convert_strip(uint8_t* strip, uint8_t first_line) {
+    for(uint8_t y=0; y<STRIP_LINES; y++) {
+        const palidx_t* row = &frame_snapshot[(first_line+y)*SCREEN_WIDTH/2];
+        uint8_t* out = &strip[y*SCREEN_WIDTH*2];
+        for(uint8_t x=0; x<SCREEN_WIDTH/2; x++) {
+            // even pixels are in the low nibble; the panel takes RGB565 big-endian
+            color_t left = palette_snapshot[row[x] & 0x0f];
+            color_t right = palette_snapshot[row[x] >> 4];
+            out[x*4  ] = left >> 8;
+            out[x*4+1] = left & 0xFF;
+            out[x*4+2] = right >> 8;
+            out[x*4+3] = right & 0xFF;
         }
-    xQueueSendToBack(ready_buffers, &backbuffer, portMAX_DELAY);
+    }
 }
 
 void delay(uint16_t ms) {
@@ -177,16 +194,26 @@ uint32_t now(){
 
 void put_buffer(void *pvParameters)
 {
+    _Static_assert(SCREEN_HEIGHT % STRIP_LINES == 0, "frame must split into whole strips");
+    spi_transaction_t transaction;
     while (true) {
-        uint8_t* frontbuffer;
-        xQueueReceive(ready_buffers, &frontbuffer, portMAX_DELAY);
+        xSemaphoreTake(snapshot_ready, portMAX_DELAY);
 
         // uint64_t frame_start_time = now();
 
         xSemaphoreTake(display_lock, portMAX_DELAY);
-        send_buffer(&dev, frontbuffer, sizeof(framebuffer_t));
+        send_frame_begin(&dev);
+        convert_strip(strips[0], 0);
+        for(uint8_t strip = 0; strip < SCREEN_HEIGHT / STRIP_LINES; strip++) {
+            send_frame_queue_strip(&dev, &transaction, strips[strip % 2], STRIP_BYTES);
+            if (strip + 1 < SCREEN_HEIGHT / STRIP_LINES) {
+                convert_strip(strips[(strip + 1) % 2], (strip + 1) * STRIP_LINES);
+            }
+            send_frame_wait_strip(&dev);
+        }
+        send_frame_end(&dev);
         xSemaphoreGive(display_lock);
-        xQueueSendToBack(free_buffers, &frontbuffer, portMAX_DELAY);
+        xSemaphoreGive(snapshot_free);
 
         // uint64_t frame_end_time = now();
         // int delta = (frame_end_time - frame_start_time);

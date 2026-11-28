@@ -415,6 +415,29 @@ void lcdBacklightOn(TFT_t * dev) {
 	}
 }
 
+void send_frame_begin(TFT_t* dev) {
+    spi_device_acquire_bus(dev->_TFT_Handle, portMAX_DELAY);
+    spi_master_write_comm_byte(dev, 0x2C);	//	Memory Write
+    gpio_set_level((gpio_num_t)dev->_dc, SPI_Data_Mode);
+}
+
+// queued instead of polled, so the next strip can be prepared while this one is clocked out over DMA
+void send_frame_queue_strip(TFT_t* dev, spi_transaction_t* transaction, const uint8_t* strip, size_t len) {
+    memset(transaction, 0, sizeof(*transaction));
+    transaction->length = len * 8;
+    transaction->tx_buffer = strip;
+    ESP_ERROR_CHECK(spi_device_queue_trans(dev->_TFT_Handle, transaction, portMAX_DELAY));
+}
+
+void send_frame_wait_strip(TFT_t* dev) {
+    spi_transaction_t* done;
+    ESP_ERROR_CHECK(spi_device_get_trans_result(dev->_TFT_Handle, &done, portMAX_DELAY));
+}
+
+void send_frame_end(TFT_t* dev) {
+    spi_device_release_bus(dev->_TFT_Handle);
+}
+
 void send_buffer(TFT_t* dev, uint8_t *buffer, uint16_t bufferLen) {
     spi_device_acquire_bus(dev->_TFT_Handle, portMAX_DELAY);
 

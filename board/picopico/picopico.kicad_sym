@@ -25,7 +25,7 @@
       )
       (pin input line (at 0 -3.81 90) (length 2.54)
         (name "GND" (effects (font (size 1.27 1.27))))
-        (number "2" (effects (font (size 1.27 1.27))))
+        (number "3" (effects (font (size 1.27 1.27))))
       )
       (pin input line (at 6.35 3.81 180) (length 2.54)
         (name "OUT" (effects (font (size 1.27 1.27))))

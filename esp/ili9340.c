@@ -58,9 +58,10 @@ void spi_master_init(TFT_t * dev, gpio_num_t GPIO_MOSI, gpio_num_t GPIO_SCLK, gp
 		gpio_set_level( (gpio_num_t)GPIO_RESET, 1 );
 		vTaskDelay( pdMS_TO_TICKS( 1 ) );
 		gpio_set_level((gpio_num_t) GPIO_RESET, 0 );
-		vTaskDelay( pdMS_TO_TICKS( 5 ) );
+		vTaskDelay( pdMS_TO_TICKS( 10 ) );
 		gpio_set_level( (gpio_num_t)GPIO_RESET, 1 );
-		vTaskDelay( pdMS_TO_TICKS( 5 ) );
+		// ST7735S ignores commands for up to 120ms after reset is released
+		vTaskDelay( pdMS_TO_TICKS( 120 ) );
 	}
 
 	ESP_LOGI(TAG, "GPIO_BL=%d",GPIO_BL);
@@ -179,13 +180,35 @@ void lcdWriteRegisterByte(TFT_t * dev, uint8_t addr, uint16_t data)
 void lcdInit(TFT_t * dev, uint16_t model, int width, int height, int offsetx, int offsety)
 {
     dev->_model = model;
-	if (dev->_model == 0x9340 || dev->_model == 0x9341 || dev->_model == 0x7735) {
+	dev->_width = width;
+	dev->_height = height;
+	dev->_offsetx = offsetx;
+	dev->_offsety = offsety;
+	if (dev->_model == 0x7735) {
+		ESP_LOGI(TAG,"Your TFT is ST7735");
+		ESP_LOGI(TAG,"Screen width:%d",width);
+		ESP_LOGI(TAG,"Screen height:%d",height);
+		spi_master_write_comm_byte(dev, 0x01);	//Software Reset
+		delayMS(150);
+		// ST7735S needs 120ms after Sleep Out before it accepts further commands
+		spi_master_write_comm_byte(dev, 0x11);	//Sleep Out
+		delayMS(120);
+
+		spi_master_write_comm_byte(dev, 0x3A);	//Interface Pixel Format
+		spi_master_write_data_byte(dev, 0x05);	//16-bit/pixel
+
+		spi_master_write_comm_byte(dev, 0x36);	//Memory Data Access Control
+		spi_master_write_data_byte(dev, 0x00);
+
+		spi_master_write_comm_byte(dev, 0x13);	//Normal Display Mode On
+		spi_master_write_comm_byte(dev, 0x29);	//Display ON
+	}
+
+	if (dev->_model == 0x9340 || dev->_model == 0x9341) {
 		if (dev->_model == 0x9340)
 			ESP_LOGI(TAG,"Your TFT is ILI9340");
 		if (dev->_model == 0x9341)
 			ESP_LOGI(TAG,"Your TFT is ILI9341");
-		if (dev->_model == 0x7735)
-			ESP_LOGI(TAG,"Your TFT is ST7735");
 		ESP_LOGI(TAG,"Screen width:%d",width);
 		ESP_LOGI(TAG,"Screen height:%d",height);
 		spi_master_write_comm_byte(dev, 0xC0);	//Power Control 1
@@ -279,22 +302,24 @@ void lcdInit(TFT_t * dev, uint16_t model, int width, int height, int offsetx, in
     // display is actually 132 x 132
 
     // blank entire window
+    // the controller RAM is 132x162, larger than the visible area; clear all of it so the margins don't show power-on garbage
+    // window end addresses are inclusive
     spi_master_write_comm_byte(dev, 0x2A);	// set column(x) address
     spi_master_write_data_word(dev, 0);
-    spi_master_write_data_word(dev, 128);
+    spi_master_write_data_word(dev, 131);
 
     spi_master_write_comm_byte(dev, 0x2B);	// set Page(y) address
     spi_master_write_data_word(dev, 0);
-    spi_master_write_data_word(dev, 160);
+    spi_master_write_data_word(dev, 161);
 
 
     // blank screen
-    uint8_t buffer[160*2];
+    uint8_t buffer[132*2];
     memset(buffer, 0x0, sizeof(buffer));
     gpio_set_level(dev->_dc, SPI_Command_Mode);
     spi_master_write_comm_byte(dev, 0x2C);	//	Memory Write
     gpio_set_level(dev->_dc, SPI_Data_Mode);
-    for(uint8_t y=0; y<128; y++) {
+    for(uint8_t y=0; y<162; y++) {
         spi_master_write_byte(dev->_TFT_Handle, buffer, sizeof(buffer));
     }
 
@@ -302,12 +327,12 @@ void lcdInit(TFT_t * dev, uint16_t model, int width, int height, int offsetx, in
 
 void set_window_hud(TFT_t* dev, uint8_t width, uint8_t height) {
     spi_master_write_comm_byte(dev, 0x2A);	// set column(x) address
-    spi_master_write_data_word(dev, 0);
-    spi_master_write_data_word(dev, width);
+    spi_master_write_data_word(dev, dev->_offsetx);
+    spi_master_write_data_word(dev, dev->_offsetx+width-1);
 
     spi_master_write_comm_byte(dev, 0x2B);	// set Page(y) address
-    spi_master_write_data_word(dev, 4); // 4 = offset/padding
-    spi_master_write_data_word(dev, 4+height);
+    spi_master_write_data_word(dev, dev->_offsety+4); // 4 = offset/padding
+    spi_master_write_data_word(dev, dev->_offsety+4+height-1);
 }
 
 void set_window(TFT_t* dev) {
@@ -315,12 +340,12 @@ void set_window(TFT_t* dev) {
     spi_master_write_comm_byte(dev, 0x2A);	// set column(x) address
     //spi_master_write_data_word(dev, 16);
     //spi_master_write_data_word(dev, 16+127);
-    spi_master_write_data_word(dev, 0);
-    spi_master_write_data_word(dev, 127);
+    spi_master_write_data_word(dev, dev->_offsetx);
+    spi_master_write_data_word(dev, dev->_offsetx+127);
 
     spi_master_write_comm_byte(dev, 0x2B);	// set Page(y) address
-    spi_master_write_data_word(dev, 16);
-    spi_master_write_data_word(dev, 32+127);
+    spi_master_write_data_word(dev, dev->_offsety+16);
+    spi_master_write_data_word(dev, dev->_offsety+16+127);
 }
 
 // Display ON

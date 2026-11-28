@@ -1,4 +1,5 @@
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 //#include "st7789.c"
 #include "ili9340.c"
 #include "esp_attr.h"
@@ -41,10 +42,13 @@ static const i2s_config_t i2s_config = {
     .tx_desc_auto_clear = false,
 };
 
-static uint8_t backbuffer[CONFIG_WIDTH*CONFIG_HEIGHT*2];
-static QueueHandle_t q;
+typedef uint8_t framebuffer_t[CONFIG_WIDTH*CONFIG_HEIGHT*2];
+// put_buffer streams one buffer over SPI while gfx_flip renders the next into the other; a single shared buffer tears
+static QueueHandle_t free_buffers;
+static QueueHandle_t ready_buffers;
+// put_buffer streams frames from its own task; HUD drawing must not interleave SPI commands with it
+static SemaphoreHandle_t display_lock;
 static QueueHandle_t i2s_event_queue;
-uint8_t FLAG = 1;
 uint32_t bytesTX = 0;
 // static uint16_t backbuffer[SCREEN_WIDTH*SCREEN_HEIGHT];
 
@@ -61,6 +65,8 @@ void gfx_flip() {
     // Flip endianness
     // put_buffer();
 
+    uint8_t* backbuffer;
+    xQueueReceive(free_buffers, &backbuffer, portMAX_DELAY);
     for(uint8_t y=0; y<SCREEN_HEIGHT; y++)
         for(uint8_t x=0; x<SCREEN_WIDTH; x++) {
             palidx_t p = get_pixel(x, y);
@@ -68,7 +74,7 @@ void gfx_flip() {
             backbuffer[y*SCREEN_WIDTH*2+x*2  ] = (c >> 8);
             backbuffer[y*SCREEN_WIDTH*2+x*2+1] = c & 0xFF;
         }
-    xQueueSendToBack(q, (void*)&FLAG, (TickType_t) 0);
+    xQueueSendToBack(ready_buffers, &backbuffer, portMAX_DELAY);
 }
 
 void delay(uint16_t ms) {
@@ -122,29 +128,44 @@ bool init_audio() {
 }
 
 void draw_hud() {
+    xSemaphoreTake(display_lock, portMAX_DELAY);
     set_window_hud(&dev, SCREEN_WIDTH, HUD_HEIGHT);
     send_buffer(&dev, hud_buffer, sizeof(hud_buffer));
     set_window(&dev);
+    xSemaphoreGive(display_lock);
 }
 
 bool init_video() {
     spi_master_init(&dev, (gpio_num_t)CONFIG_MOSI_GPIO, (gpio_num_t)CONFIG_SCLK_GPIO, (gpio_num_t)CONFIG_CS_GPIO, (gpio_num_t)CONFIG_DC_GPIO, (gpio_num_t)CONFIG_RESET_GPIO, (gpio_num_t)CONFIG_BL_GPIO);
-    lcdInit(&dev, 0x7735, CONFIG_WIDTH, CONFIG_HEIGHT, 0, 0);
+    lcdInit(&dev, 0x7735, CONFIG_WIDTH, CONFIG_HEIGHT, CONFIG_OFFSETX, CONFIG_OFFSETY);
+    set_window(&dev);
 
+    // the board's button pull-up resistors are not fitted, so the lines float unless the internal pull-ups are on
     gpio_config_t c = {
-        .pin_bit_mask = (1ULL << CONFIG_GPIO_LEFT) | (1ULL << CONFIG_GPIO_RIGHT) | (1ULL << CONFIG_GPIO_A) | (1ULL << CONFIG_GPIO_B) | (1ULL << CONFIG_GPIO_UP) | (1ULL << CONFIG_GPIO_SELECT) | (1ULL << CONFIG_GPIO_START),
+        .pin_bit_mask = (1ULL << CONFIG_GPIO_LEFT) | (1ULL << CONFIG_GPIO_RIGHT) | (1ULL << CONFIG_GPIO_A) | (1ULL << CONFIG_GPIO_B) | (1ULL << CONFIG_GPIO_UP) | (1ULL << CONFIG_GPIO_DOWN),
         .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_ENABLE,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
-    gpio_config(&c);
+    ESP_ERROR_CHECK(gpio_config(&c));
+
+    // GPIO34-39 have no internal pulls; select/start only work once their external pull-ups are fitted
+    gpio_config_t input_only = {
+        .pin_bit_mask = (1ULL << CONFIG_GPIO_SELECT) | (1ULL << CONFIG_GPIO_START),
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&input_only));
 
     return true;
 }
 
 bool handle_input() {
     int up = gpio_get_level((gpio_num_t)CONFIG_GPIO_UP);
+    int down = gpio_get_level((gpio_num_t)CONFIG_GPIO_DOWN);
     int left = gpio_get_level((gpio_num_t)CONFIG_GPIO_LEFT);
     int right = gpio_get_level((gpio_num_t)CONFIG_GPIO_RIGHT);
     int a = gpio_get_level((gpio_num_t)CONFIG_GPIO_A);
@@ -160,17 +181,18 @@ bool handle_input() {
     buttons_prev[4] = buttons[4];
     buttons_prev[5] = buttons[5];
 
-    buttons[0] = left == 1;
-    buttons[1] = right == 1;
-    buttons[2] = up == 1;
-    buttons[3] = 0; // FIXME no down connected
-    buttons[4] = a == 1;
-    buttons[5] = b == 1;
+    // buttons short the line to GND against the pull-ups, so pressed reads 0
+    buttons[0] = left == 0;
+    buttons[1] = right == 0;
+    buttons[2] = up == 0;
+    buttons[3] = down == 0;
+    buttons[4] = a == 0;
+    buttons[5] = b == 0;
 
     buttons_frame[0] = (buttons[0] == 1) && (buttons_prev[0] == 0);
     buttons_frame[1] = (buttons[1] == 1) && (buttons_prev[1] == 0);
     buttons_frame[2] = (buttons[2] == 1) && (buttons_prev[2] == 0);
-    buttons_frame[3] = (0)               && (buttons_prev[3] == 0); // FIXME no down connected
+    buttons_frame[3] = (buttons[3] == 1) && (buttons_prev[3] == 0);
     buttons_frame[4] = (buttons[4] == 1) && (buttons_prev[4] == 0);
     buttons_frame[5] = (buttons[5] == 1) && (buttons_prev[5] == 0);
 
@@ -185,13 +207,16 @@ uint32_t now(){
 
 void put_buffer(void *pvParameters)
 {
-    uint8_t buf[1];
     while (true) {
-        xQueueReceive(q, &buf, portMAX_DELAY);
+        uint8_t* frontbuffer;
+        xQueueReceive(ready_buffers, &frontbuffer, portMAX_DELAY);
 
         // uint64_t frame_start_time = now();
 
-        send_buffer(&dev, backbuffer, sizeof(backbuffer));
+        xSemaphoreTake(display_lock, portMAX_DELAY);
+        send_buffer(&dev, frontbuffer, sizeof(framebuffer_t));
+        xSemaphoreGive(display_lock);
+        xQueueSendToBack(free_buffers, &frontbuffer, portMAX_DELAY);
 
         // uint64_t frame_end_time = now();
         // int delta = (frame_end_time - frame_start_time);

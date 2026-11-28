@@ -1326,7 +1326,7 @@
         )
         (pin input line (at 0 -3.81 90) (length 2.54)
           (name "GND" (effects (font (size 1.27 1.27))))
-          (number "2" (effects (font (size 1.27 1.27))))
+          (number "3" (effects (font (size 1.27 1.27))))
         )
         (pin input line (at 6.35 3.81 180) (length 2.54)
           (name "OUT" (effects (font (size 1.27 1.27))))
@@ -3829,7 +3829,7 @@
     )
     (pin "1" (uuid 40fea734-6b43-43d3-8de2-5cf1fbb393f9))
     (pin "2" (uuid 1cb85b13-288b-427a-93ac-72464f2ac7d8))
-    (pin "2" (uuid 1cb85b13-288b-427a-93ac-72464f2ac7d8))
+    (pin "3" (uuid 78da0f97-f47f-4aa7-8adc-a686fc618bf4))
   )
 
   (symbol (lib_id "power:+3.3V") (at 222.25 147.32 0) (unit 1)

@@ -125,7 +125,29 @@ def wait_line(port: serial.Serial, prefix: str, seconds: float, log: list[str]) 
     return None
 
 
+# what cart transfers switch to; the console talks at 115200 otherwise
+TRANSFER_BAUD = 921600
+
+
+def set_baud(port: serial.Serial, rate: int, log: list[str]) -> bool:
+    port.write(f"baud {rate}\n".encode())
+    if wait_line(port, "baud:", 5, log) is None:
+        print(f"baud: the console didn't switch to {rate}")
+        return False
+    port.baudrate = rate
+    return True
+
+
 def install(port: serial.Serial, path: Path, log: list[str]):
+    if not set_baud(port, TRANSFER_BAUD, log):
+        return
+    try:
+        send_cart(port, path, log)
+    finally:
+        set_baud(port, 115200, log)
+
+
+def send_cart(port: serial.Serial, path: Path, log: list[str]):
     data = path.read_bytes()
     port.write(f"install {path.stem} {len(data)} {zlib.crc32(data):08x}\n".encode())
     if wait_line(port, "install:", 10, log) != "install: ready":
@@ -134,7 +156,7 @@ def install(port: serial.Serial, path: Path, log: list[str]):
     start = time.time()
     port.write(data)
     port.flush()
-    # what the console says once it's placed the cart: sending takes about 1s per 11KB at 115200 baud
+    # what the console says once it's placed the cart: sending takes about 1s per 90KB
     result = wait_line(port, "install:", 30, log)
     if result is None:
         print("install: no answer from the console")

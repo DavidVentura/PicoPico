@@ -24,6 +24,8 @@
 //   install ID SIZE CRC     receive a cart file (scripts/cart_file.py) of SIZE bytes and that CRC-32 into the
 //                           store as ID: after "install: ready", the raw bytes; then "install: ..." with the result
 //   remove ID               take a cart out of the store
+//   baud RATE               answer "baud: RATE", then talk at that rate until told otherwise or reset; the ROM
+//                           always boots at 115200, so the log stays readable there and transfers switch up
 // Remote buttons add to the physical ones, so everything that reads input sees them.
 
 #define CONSOLE_UART UART_NUM_0
@@ -163,6 +165,19 @@ static void console_command(char* line) {
     }
     if (strncmp(line, "install ", 8) == 0) {
         console_install(line + 8);
+        return;
+    }
+    if (strncmp(line, "baud ", 5) == 0) {
+        uint32_t rate = strtoul(line + 5, NULL, 10);
+        if (rate < 9600 || rate > 2000000) {
+            printf("console: bad baud rate '%s'\n", line + 5);
+            return;
+        }
+        printf("baud: %lu\n", (unsigned long)rate);
+        // the answer leaves at the old rate, so the sender knows when to switch
+        fflush(stdout);
+        uart_wait_tx_done(CONSOLE_UART, pdMS_TO_TICKS(100));
+        ESP_ERROR_CHECK(uart_set_baudrate(CONSOLE_UART, rate));
         return;
     }
     if (strncmp(line, "remove ", 7) == 0) {

@@ -6,6 +6,7 @@
 //#include "synth.c"
 #include "hud.c"
 #include "sfx.c"
+#include "memory.c"
 #include "pico8api.c"
 #include "cart_api.c"
 #include <string.h>

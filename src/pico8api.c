@@ -224,177 +224,204 @@ palidx_t get_pixel(uint8_t x, uint8_t y) {
     }
 }
 
-void render_text(Spritesheet* s, uint16_t sprite, uint8_t x0, uint8_t y0, uint8_t width_ratio, uint8_t height_ratio) {
-    const uint8_t sprite_count = 16;
-    const uint8_t xIndex = sprite % sprite_count;
-    const uint8_t yIndex = sprite / sprite_count;
-    uint8_t val;
+// one print call's state; pico-8 starts every print from the defaults
+typedef struct {
+    int16_t home_x, home_y;     // where \n, \r and \^g return to
+    int16_t x, y;
+    int16_t right;              // the furthest x drawn to, which print returns
+    uint8_t fg, bg;
+    bool has_bg;
+    uint8_t scale_x, scale_y;   // 2 for \^w (wide) and \^t (tall)
+    bool invert;
+    bool custom_font;           // \14: glyphs from the font poked at 0x5600
+    int16_t char_w, char_h;     // \^x, \^y override the font's sizes when set
+    int16_t tab_w;
+} PrintState;
 
-    if (drawstate.bg_color) {
-        for (uint8_t y=0; y<7*height_ratio; y++) {
-            if ((y+y0-1) >= SCREEN_HEIGHT) return;
-            for (uint8_t x=0; x<9*width_ratio; x++) {
-                if ((x+x0-1) >= SCREEN_WIDTH) break;
-                put_pixel(x0+x-1, y0+y-1, drawstate.bg_color);
-            }
-        }
-    }
-    for (uint8_t y=0; y<6*height_ratio; y++) {
-        if ((y+y0) >= SCREEN_HEIGHT) return;
-        // TODO: memcpy if far from edges
-        for (uint8_t x=0; x<8*width_ratio; x++) {
-            if ((x+x0) >= SCREEN_WIDTH) break;
-            val = s->sprite_data[y/height_ratio*128 + x/width_ratio + xIndex*8 + yIndex*8*128];
-            if (val!=0) {
-                put_pixel(x0+x, y0+y, drawstate.pen_color);
-            }
-        }
-    }
-
+// a parameter character: 0-9 then a-z for 10-35, which is how control codes take numbers
+static int16_t print_param(uint8_t c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 10;
+    return 0;
 }
 
-uint16_t _print(const char* text, const uint8_t textLen, int16_t x, int16_t y, int16_t paletteIdx) {
-    // FIXME: this only works for ascii
-    // FIXME: this should crop, and return the "cropped" number
+static uint8_t print_hex(const uint8_t* s, uint16_t len, uint16_t* i, uint8_t digits) {
+    uint16_t value = 0;
+    for (uint8_t d = 0; d < digits && *i < len; d++) {
+        uint8_t c = s[(*i)++];
+        value = value * 16 + (c >= 'a' ? c - 'a' + 10 : c >= 'A' ? c - 'A' + 10 : c - '0');
+    }
+    return value;
+}
+
+static int16_t glyph_width(const PrintState* ps, uint8_t c) {
+    if (ps->char_w) return ps->char_w;
+    if (ps->custom_font) return mem_read(c < 128 ? 0x5600 : 0x5601);
+    // the built-in font's glyphs from 0x80 on are twice as wide
+    return c < 128 ? 4 : 8;
+}
+
+static int16_t line_height(const PrintState* ps) {
+    if (ps->char_h) return ps->char_h * ps->scale_y;
+    return (ps->custom_font ? mem_read(0x5602) : 6) * ps->scale_y;
+}
+
+static void print_pixel(const PrintState* ps, int16_t x, int16_t y, bool on) {
+    if (on == ps->invert) return;
+    for (uint8_t dy = 0; dy < ps->scale_y; dy++) {
+        for (uint8_t dx = 0; dx < ps->scale_x; dx++) guarded_put_pixel(x + dx, y + dy, ps->fg);
+    }
+}
+
+// an 8x8 one-bit image, a byte per row with bit 0 on the left, as custom fonts and \^: store them
+static void print_bits(const PrintState* ps, int16_t x, int16_t y, const uint8_t rows[8], int16_t w, int16_t h) {
+    for (int16_t row = 0; row < h && row < 8; row++) {
+        for (int16_t col = 0; col < w && col < 8; col++) {
+            print_pixel(ps, x + col * ps->scale_x, y + row * ps->scale_y, rows[row] >> col & 1);
+        }
+    }
+}
+
+static void print_glyph(PrintState* ps, uint8_t c) {
+    int16_t advance = glyph_width(ps, c) * ps->scale_x;
+    if (ps->has_bg) {
+        for (int16_t y = ps->y - 1; y < ps->y + line_height(ps) - 1; y++) {
+            for (int16_t x = ps->x - 1; x < ps->x + advance - 1; x++) guarded_put_pixel(x, y, ps->bg);
+        }
+    }
+    if (ps->custom_font) {
+        uint8_t rows[8];
+        for (uint8_t r = 0; r < 8; r++) rows[r] = mem_read(0x5600 + c * 8 + r);
+        int16_t ox = (int8_t)mem_read(0x5603), oy = (int8_t)mem_read(0x5604);
+        print_bits(ps, ps->x + ox * ps->scale_x, ps->y + oy * ps->scale_y, rows, 8, 8);
+    } else {
+        // the built-in font is a sprite sheet with one 8x8 cell per code
+        uint16_t cell = (c / 16) * 8 * 128 + (c % 16) * 8;
+        for (int16_t row = 0; row < 6; row++) {
+            for (int16_t col = 0; col < 8; col++) {
+                print_pixel(ps, ps->x + col * ps->scale_x, ps->y + row * ps->scale_y,
+                            fontsheet.sprite_data[cell + row * 128 + col] != 0);
+            }
+        }
+    }
+    ps->x += advance;
+    ps->right = MAX(ps->right, ps->x);
+}
+
+// \^ commands; returns false when the rest of the string was consumed
+static bool print_command(PrintState* ps, const uint8_t* s, uint16_t len, uint16_t* i) {
+    if (*i >= len) return false;
+    uint8_t cmd = s[(*i)++];
+    bool on = true;
+    if (cmd == '-') {
+        if (*i >= len) return false;
+        cmd = s[(*i)++];
+        on = false;
+    }
+    switch (cmd) {
+        case 'w': ps->scale_x = on ? 2 : 1; return true;
+        case 't': ps->scale_y = on ? 2 : 1; return true;
+        case 'p': ps->scale_x = ps->scale_y = on ? 2 : 1; return true;
+        case 'i': ps->invert = on; return true;
+        case '#': ps->has_bg = on; return true;
+        // stripes, borders and outlines aren't drawn; their switches are still consumed
+        case '=': case 'b': return true;
+        case 'o': *i = MIN(len, *i + 3); return true;
+        case 'g': ps->x = ps->home_x; ps->y = ps->home_y; return true;
+        case 'h': ps->home_x = ps->x; ps->home_y = ps->y; return true;
+        case 'c': if (*i < len) gfx_cls(print_param(s[(*i)++]) & 0xf); return true;
+        case 'j':
+            if (*i + 1 >= len) return false;
+            ps->x = print_param(s[*i]) * 4;
+            ps->y = print_param(s[*i + 1]) * 4;
+            *i += 2;
+            return true;
+        case 'x': if (*i < len) ps->char_w = print_param(s[(*i)++]); return true;
+        case 'y': if (*i < len) ps->char_h = print_param(s[(*i)++]); return true;
+        case 's': if (*i < len) ps->tab_w = print_param(s[(*i)++]) * 4; return true;
+        // delays, frame skips and the wrap column only pace or lay out across frames
+        case 'd': case 'r': if (*i < len) (*i)++; return true;
+        case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9': return true;
+        case '!': {
+            // pokes the rest of the string, byte for byte, from the address; carts install fonts this way
+            uint16_t addr = print_hex(s, len, i, 4);
+            while (*i < len) mem_write(addr++, s[(*i)++]);
+            return false;
+        }
+        case '@': {
+            uint16_t addr = print_hex(s, len, i, 4);
+            uint16_t count = print_hex(s, len, i, 4);
+            for (uint16_t n = 0; n < count && *i < len; n++) mem_write(addr++, s[(*i)++]);
+            return true;
+        }
+        case ':': case '.': {
+            uint8_t rows[8] = {0};
+            for (uint8_t r = 0; r < 8; r++) rows[r] = cmd == ':' ? print_hex(s, len, i, 2) : (*i < len ? s[(*i)++] : 0);
+            print_bits(ps, ps->x, ps->y, rows, 8, 8);
+            ps->x += 8 * ps->scale_x;
+            ps->right = MAX(ps->right, ps->x);
+            return true;
+        }
+    }
+    return true;
+}
+
+// Prints P8SCII: control codes below 0x10 change the cursor, colors and modes; everything else is a glyph.
+// Returns the furthest x it drew to.
+uint16_t _print(const char* text, uint16_t len, int16_t x, int16_t y, int16_t paletteIdx) {
     drawstate.pen_color = paletteIdx;
-
-    int16_t print_x_offset = x;
-    int16_t print_y_offset = y;
-	uint8_t char_width = 4;
-    int16_t print_width_ratio = 1;
-    int16_t print_height_ratio = 1;
-    int16_t old_pen;
-
-	uint8_t i = 0;
-	while (i<textLen) {
-		bool printed_double_wide = false;
-		uint8_t c = text[i];
-        // FIXME: have to handle all control chars in a row
-		switch(c) {
-			case 6: // \^ change rendering modes
-				if (i==textLen-1) return print_x_offset; // text ends in \^; probably illegal
-				i++;
-				if (i==textLen-1) return print_x_offset; // text ends in \^<MODE>; pointless
-				c = text[i];
-				switch(c) {
-					case 'w':
-						print_width_ratio = 2; // FIXME, maybe *= 2?
-						break;
-					case 't':
-						print_height_ratio = 2;
-						break;
-					case 'i': // inverted
-						old_pen = drawstate.pen_color;
-						drawstate.pen_color = drawstate.bg_color;
-						drawstate.bg_color = old_pen;
-						break;
-                    case 'g': // home
-                        print_x_offset = x;
-                        print_y_offset = y;
-                        break;
-                    case '-': // disable something
-                        if (i==textLen-1) return print_x_offset; // text ends in \^-; probably illegal
-                        i++;
-                        if (i==textLen-1) return print_x_offset; // text ends in \^-<MODE>; pointless
-                        c = text[i];
-                        switch(c) {
-                            case 'i': // inverted
-                                // FIXME probably not how it should be done
-                                old_pen = drawstate.pen_color;
-                                drawstate.pen_color = drawstate.bg_color;
-                                drawstate.bg_color = old_pen;
-                                break;
-                            default:
-                                printf("supposed to disable %c now\n", c);
-                        }
-                        break;
-				}
-				i++;
-				c = text[i];
-				break;
-			case '\n':
-                print_x_offset = x;
-                print_y_offset += 6;
-				if (i==textLen-1) return print_x_offset; // text ends in \n; pointless
-				i++;
-				c = text[i];
-				break;
-			case '\f':
-				// TODO: hex colors (a-f)
-				if (i==textLen-1) return print_x_offset; // text ends in \f; probably illegal
-				i++;
-				drawstate.pen_color = text[i] - '0'; // ascii numbers are offset by '0'
-				if (i==textLen-1) return print_x_offset; // text ends in \f<COLOR>; pointless
-				i++;
-				c = text[i];
-				break;
-			case 0x2: // \#
-				// TODO: hex colors (a-f)
-				if (i==textLen-1) return print_x_offset; // text ends in \#; probably illegal
-				i++;
-				drawstate.bg_color = text[i] - '0'; // ascii numbers are offset by '0'
-				if (i==textLen-1) return print_x_offset; // text ends in \#<COLOR>; pointless
-				i++;
-				c = text[i];
-				break;
-			case 0xe2: 
-				i++;
-				c = text[i];
-				switch(c) {
-					case 0x9d:// ❎ = 0xe2 0x9d 0x8e
-						printed_double_wide = true;
-						c = 151; // X in font
-						i += 1;
-						break;
-					case 0x99:// ❤️ = 0xe2 0x99 0xa5
-						printed_double_wide = true;
-						c = 135; // heart in font
-						i += 1;
-						break;
-					case 0xac:// U/L/D
-						i++;
-						c = text[i];
-						switch (c) {
-							case 0x86: // U
-								printed_double_wide = true;
-								c = 9*16+4; // UP
-								i += 3;
-								break;
-							case 0x85: // L
-								printed_double_wide = true;
-								c = 8*16+11; // L
-								i += 3;
-								break;
-							case 0x87: // D
-								printed_double_wide = true;
-								c = 8*16+3; // D
-								i += 3;
-								break;
-						}
-						break;
-					case 0x9e: // RIGHT = 0xe2 0x9e +4
-						printed_double_wide = true;
-						c = 9*16+1; // RIGHT
-						i += 4;
-						break;
-				}
-				break;
-			case 0xf0: // 🅾  = 0xf0 0x9f 0x85 0xbe
-				printed_double_wide = true;
-				c = 142; // "circle" in font (square)
-				i += 6;
-				break;
-		}
-		if (c > 15) { // FIXME: this covers \^w\^t (many specials in a row)
-			render_text(&fontsheet, c, print_x_offset, print_y_offset, print_width_ratio, print_height_ratio);
-			print_x_offset += (char_width * print_width_ratio);
-			i++;
-		}
-		if (printed_double_wide)
-			print_x_offset += (char_width * print_width_ratio);
-	}
-	drawstate.bg_color = 0;
-	return print_x_offset;
+    PrintState ps = {.home_x = x, .home_y = y, .x = x, .y = y, .right = x, .fg = paletteIdx & 0xf,
+                     .scale_x = 1, .scale_y = 1, .tab_w = 16};
+    const uint8_t* s = (const uint8_t*)text;
+    uint16_t repeat = 1;
+    uint16_t i = 0;
+    while (i < len) {
+        uint8_t c = s[i++];
+        if (c >= 0x10) {
+            for (uint16_t n = 0; n < repeat; n++) print_glyph(&ps, c);
+            repeat = 1;
+            continue;
+        }
+        switch (c) {
+            case 0: return ps.right;
+            case 1: if (i < len) repeat = print_param(s[i++]); break;               // \*
+            case 2: if (i < len) { ps.bg = print_param(s[i++]) & 0xf; ps.has_bg = true; } break;   // \#
+            case 3: if (i < len) ps.x += print_param(s[i++]) - 16; break;          // \-
+            case 4: if (i < len) ps.y += print_param(s[i++]) - 16; break;          // \|
+            case 5:                                                                // \+
+                if (i + 1 >= len) return ps.right;
+                ps.x += print_param(s[i]) - 16;
+                ps.y += print_param(s[i + 1]) - 16;
+                i += 2;
+                break;
+            case 6: if (!print_command(&ps, s, len, &i)) return ps.right; break;   // \^
+            case 7:                                                                // \a: sound, which print doesn't play
+                while (i < len && s[i] != ' ') i++;
+                break;
+            case 8: ps.x -= glyph_width(&ps, ' ') * ps.scale_x; break;           // \b
+            case 9: ps.x = ps.home_x + ((ps.x - ps.home_x) / ps.tab_w + 1) * ps.tab_w; break;
+            case 10: ps.x = ps.home_x; ps.y += line_height(&ps); break;
+            case 11: {                                                             // \v: decorates the last glyph
+                if (i + 1 >= len) return ps.right;
+                int16_t offset = print_param(s[i]);
+                uint8_t mark = s[i + 1];
+                i += 2;
+                int16_t saved_x = ps.x, saved_y = ps.y;
+                ps.x -= glyph_width(&ps, mark) * ps.scale_x;
+                ps.x += offset % 4 - 2;
+                ps.y += offset / 4 - 8;
+                print_glyph(&ps, mark);
+                ps.x = saved_x;
+                ps.y = saved_y;
+                break;
+            }
+            case 12: if (i < len) ps.fg = print_param(s[i++]) & 0xf; break;     // \f
+            case 13: ps.x = ps.home_x; break;
+            case 14: ps.custom_font = true; break;
+            case 15: ps.custom_font = false; break;
+        }
+    }
+    return ps.right;
 }
 
 // Bresenham line algorithm

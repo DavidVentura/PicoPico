@@ -1,0 +1,71 @@
+// pico-8's memory map, which peek, poke, memcpy and print's poke commands go through
+
+// The engine keeps its state unpacked (one byte per sprite pixel, map cells in a 128x64 array), so the
+// documented memory layout is translated on access rather than stored.
+
+static uint8_t mem_read(uint16_t addr) {
+    if (addr < 0x2000) {
+        // sprite sheet: two pixels per byte, low nibble on the left
+        uint16_t pixel = addr * 2;
+        return spritesheet.sprite_data[pixel] | (spritesheet.sprite_data[pixel + 1] << 4);
+    }
+    if (addr < 0x3000) {
+        return map_data[addr - 0x2000];
+    }
+    if (addr < 0x3100) {
+        return spritesheet.flags[addr - 0x3000];
+    }
+    if (addr < SOUND_START + SOUND_SIZE) {
+        return sound_mem[addr - SOUND_START];
+    }
+    if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {
+        return ram[addr - 0x4300];
+    }
+    if (addr >= UPPER_RAM_START) {
+        return upper_ram[addr - UPPER_RAM_START];
+    }
+    if (addr >= 0x6000) {
+        // the frontbuffer already uses pico-8's screen layout
+        return frontbuffer[addr - 0x6000];
+    }
+    // the draw-state registers aren't emulated
+    return 0;
+}
+
+static void mem_write(uint16_t addr, uint8_t value) {
+    if (addr < 0x2000) {
+        uint16_t pixel = addr * 2;
+        spritesheet.sprite_data[pixel] = value & 0x0f;
+        spritesheet.sprite_data[pixel + 1] = value >> 4;
+        // the lower half of the sprite sheet is shared with the bottom half of the map
+        if (addr >= 0x1000) {
+            map_data[0x1000 + (addr - 0x1000)] = value;
+        }
+        return;
+    }
+    if (addr < 0x3000) {
+        map_data[addr - 0x2000] = value;
+        return;
+    }
+    if (addr < 0x3100) {
+        spritesheet.flags[addr - 0x3000] = value;
+        return;
+    }
+    if (addr < SOUND_START + SOUND_SIZE) {
+        sound_poke(addr - SOUND_START, value);
+        return;
+    }
+    if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {
+        ram[addr - 0x4300] = value;
+        return;
+    }
+    if (addr >= UPPER_RAM_START) {
+        upper_ram[addr - UPPER_RAM_START] = value;
+        return;
+    }
+    if (addr >= 0x6000) {
+        frontbuffer[addr - 0x6000] = value;
+        return;
+    }
+    // writes to unemulated memory (the draw-state registers) have no effect
+}

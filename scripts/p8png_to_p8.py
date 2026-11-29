@@ -5,22 +5,13 @@ The image's pixels carry the cart in the low two bits of each ARGB channel: 0x00
 label is the visible picture.
 """
 import argparse
+import sys
 from pathlib import Path
 
 from PIL import Image
 
-# P8SCII to the unicode the .p8 format writes; the arrows and o/x buttons carry a variation selector
-P8SCII = (
-    ["\0", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "\t", "\n", "ᵇ", "ᶜ", "\r", "ᵉ", "ᶠ"]
-    + list("▮■□⁙⁘‖◀▶「」¥•、。゛゜")
-    + [chr(c) for c in range(0x20, 0x7f)] + ["○"]
-    + ["█", "▒", "🐱", "⬇️", "░", "✽", "●", "♥", "☉", "웃", "⌂", "⬅️", "😐", "♪", "🅾️", "◆", "…", "➡️", "★",
-       "⧗", "⬆️", "ˇ", "∧", "❎", "▤", "▥"]
-    + list("あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをんっゃゅょ")
-    + list("アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンッャュョ")
-    + ["◜", "◝"]
-)
-assert len(P8SCII) == 256
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lua-but-worse"))
+from lbw.p8scii import CHARS  # noqa: E402
 
 # the old format's literal bytes 0x01-0x3b
 OLD_LUT = "\n 0123456789abcdefghijklmnopqrstuvwxyz!#%(){}[]<>+=/*:;.,~_"
@@ -119,7 +110,7 @@ def code_text(code: bytes) -> str:
         raw = decompress_pxa(code)
     else:
         raw = code.split(b"\0", 1)[0]
-    return "".join(P8SCII[b] for b in raw)
+    return "".join(CHARS[b] for b in raw)
 
 
 def nearest_color(rgb) -> int:

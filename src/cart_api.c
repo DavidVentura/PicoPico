@@ -306,6 +306,23 @@ void p8_rectfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nar
     ret_none(out, nout);
 }
 
+static void rounded_rect(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs, bool fill) {
+    int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t w = rt_arg_opt_int(args, nargs, 2, 0), h = rt_arg_opt_int(args, nargs, 3, 0);
+    int16_t r = rt_arg_opt_int(args, nargs, 4, 0);
+    uint8_t color = pen(args, nargs, 5);
+    gfx_rrect(x - drawstate.camera_x, y - drawstate.camera_y, w, h, r, color, fill);
+    ret_none(out, nout);
+}
+
+void p8_rrect(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    rounded_rect(out, nout, args, nargs, false);
+}
+
+void p8_rrectfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    rounded_rect(out, nout, args, nargs, true);
+}
+
 void p8_circ(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t r = rt_arg_opt_int(args, nargs, 2, 4);

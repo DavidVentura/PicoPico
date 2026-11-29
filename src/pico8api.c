@@ -159,15 +159,47 @@ void gfx_cls(palidx_t c) {
 }
 
 void gfx_rect(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t color) {
-    x0 = MAX(0, MIN(x0, SCREEN_WIDTH-1));
-    x2 = MIN(x2, SCREEN_WIDTH-1);
-    y0 = MAX(0, MIN(y0, SCREEN_HEIGHT-1));
-    y2 = MIN(y2, SCREEN_HEIGHT-1);
+    // the edges stay where they are when they're off screen; only what's on screen is drawn
+    for (int16_t x = MAX(x0, 0); x <= MIN(x2, SCREEN_WIDTH - 1); x++) {
+        guarded_put_pixel(x, y0, color);
+        guarded_put_pixel(x, y2, color);
+    }
+    for (int16_t y = MAX(y0, 0); y <= MIN(y2, SCREEN_HEIGHT - 1); y++) {
+        guarded_put_pixel(x0, y, color);
+        guarded_put_pixel(x2, y, color);
+    }
+}
 
-    for(int16_t y=y0; y<=y2; y++)
-        for(int16_t x=x0; x<=x2; x++)
-            if ((y==y0) || (y==y2) || (x==x0) || (x==x2))
-                guarded_put_pixel(x, y, color);
+// how far row `row` of an h-tall box with corner radius r is inset from each side, along the corner circles
+static int16_t rrect_inset(int16_t row, int16_t h, int16_t r) {
+    int16_t from_edge = row < h / 2 ? row : h - 1 - row;
+    if (from_edge >= r) return 0;
+    int32_t dv = r - from_edge, run = 0;
+    while ((run + 1) * (run + 1) <= (int32_t)r * r - dv * dv) run++;
+    return r - run;
+}
+
+static void hline(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
+    if (y < 0 || y >= SCREEN_HEIGHT) return;
+    for (int16_t x = MAX(x0, 0); x <= MIN(x1, SCREEN_WIDTH - 1); x++) put_pixel(x, y, color);
+}
+
+// pico-8's rounded rectangles take a size rather than a second corner; the radius is capped at half the size
+void gfx_rrect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, palidx_t color, bool fill) {
+    if (w <= 0 || h <= 0) return;
+    r = MAX(0, MIN(r, MIN(w, h) / 2));
+    for (int16_t row = 0; row < h; row++) {
+        int16_t inset = rrect_inset(row, h, r);
+        if (fill || row == 0 || row == h - 1) {
+            hline(x + inset, x + w - 1 - inset, y + row, color);
+            continue;
+        }
+        // the corner arcs: from this row's edge to just short of where the row nearer the edge starts
+        int16_t outer = rrect_inset(row < h / 2 ? row - 1 : row + 1, h, r);
+        int16_t run = MAX(inset, outer - 1);
+        hline(x + inset, x + run, y + row, color);
+        hline(x + w - 1 - run, x + w - 1 - inset, y + row, color);
+    }
 }
 
 void gfx_rectfill(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t color) {

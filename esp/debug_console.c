@@ -1,5 +1,8 @@
 #include <string.h>
 #include "driver/uart.h"
+#include "esp_heap_caps.h"
+#include "esp_rom_sys.h"
+#include "soc/dport_reg.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -8,6 +11,8 @@
 //   hold BUTTONS            keep pressed until release
 //   release
 //   perf on|off             every second, print the average update, draw and idle time per frame
+//   prof on|off             sample where the game's core spends its time; off prints "prof ADDR COUNT" per
+//                           16-byte block of code, then "prof end" (scripts/esp_console.py names the functions)
 //   shot                    print the screen: "shot:" and the palette's 16 rgb565 colors, then one line of hex
 //                           per row (two pixels per byte, low nibble first), then "shot end"
 // Remote buttons add to the physical ones, so everything that reads input sees them.
@@ -29,6 +34,71 @@ static bool parse_buttons(const char* s, uint8_t* mask) {
         *mask |= 1 << (key - CONSOLE_BUTTONS);
     }
     return *mask != 0;
+}
+
+// Core 0's program counter, read from core 1 through the CPU's trace registers, so sampling neither
+// interrupts nor slows the game. Samples are counted per 16-byte block of code in an open-addressing table.
+#define PROF_SLOTS 8192
+typedef struct {
+    uint32_t block;
+    uint32_t count;
+} ProfBucket;
+static ProfBucket* prof_buckets;
+static volatile bool prof_running;
+static uint32_t prof_samples, prof_lost;
+
+static void prof_record(uint32_t pc) {
+    uint32_t block = pc & ~0xFu;
+    for (uint32_t i = (block >> 4) * 2654435761u % PROF_SLOTS, n = 0; n < PROF_SLOTS; i = (i + 1) % PROF_SLOTS, n++) {
+        if (prof_buckets[i].block == block || prof_buckets[i].count == 0) {
+            prof_buckets[i].block = block;
+            prof_buckets[i].count++;
+            return;
+        }
+    }
+    prof_lost++;
+}
+
+static void prof_task(void* arg) {
+    while (prof_running) {
+        for (int i = 0; i < 200; i++) {
+            prof_record(DPORT_REG_READ(DPORT_PRO_CPU_RECORD_PDEBUGPC_REG));
+            prof_samples++;
+            esp_rom_delay_us(50);
+        }
+        // the other tasks on this core, and its idle task, get their turn
+        vTaskDelay(1);
+    }
+    vTaskDelete(NULL);
+}
+
+static void prof_start() {
+    if (prof_running) return;
+    // samples go to PSRAM: they are written far less often than the game touches internal RAM
+    prof_buckets = heap_caps_calloc(PROF_SLOTS, sizeof(ProfBucket), MALLOC_CAP_SPIRAM);
+    if (prof_buckets == NULL) {
+        printf("console: no memory for profiling\n");
+        return;
+    }
+    prof_samples = prof_lost = 0;
+    DPORT_REG_SET_BIT(DPORT_PRO_CPU_RECORD_CTRL_REG, DPORT_PRO_CPU_PDEBUG_ENABLE | DPORT_PRO_CPU_RECORD_ENABLE);
+    prof_running = true;
+    xTaskCreatePinnedToCore(prof_task, "prof", 2048, NULL, 1, NULL, 1);
+}
+
+static void prof_stop() {
+    if (!prof_running) return;
+    prof_running = false;
+    // the sampler finishes its batch and exits
+    vTaskDelay(pdMS_TO_TICKS(50));
+    DPORT_REG_CLR_BIT(DPORT_PRO_CPU_RECORD_CTRL_REG, DPORT_PRO_CPU_RECORD_ENABLE);
+    printf("prof samples %lu lost %lu\n", (unsigned long)prof_samples, (unsigned long)prof_lost);
+    for (uint32_t i = 0; i < PROF_SLOTS; i++) {
+        if (prof_buckets[i].count) printf("prof %08lx %lu\n", (unsigned long)prof_buckets[i].block, (unsigned long)prof_buckets[i].count);
+    }
+    printf("prof end\n");
+    free(prof_buckets);
+    prof_buckets = NULL;
 }
 
 static void console_command(char* line) {
@@ -65,6 +135,14 @@ static void console_command(char* line) {
     }
     if (strcmp(line, "perf on") == 0 || strcmp(line, "perf off") == 0) {
         console_perf = line[6] == 'n';
+        return;
+    }
+    if (strcmp(line, "prof on") == 0) {
+        prof_start();
+        return;
+    }
+    if (strcmp(line, "prof off") == 0) {
+        prof_stop();
         return;
     }
     if (strcmp(line, "shot") == 0) {

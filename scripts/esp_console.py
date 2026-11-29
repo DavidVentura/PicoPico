@@ -1,24 +1,111 @@
 """Drives the console's debug protocol (esp/debug_console.c) over its USB serial port, printing what it logs.
 
-Each argument is a command sent as one line, except `sleep SECONDS`, which waits while showing the output, and
-`shot FILE.png`, which asks for the screen and saves it.
+Each argument is a command sent as one line, except:
+  sleep SECONDS     waits while showing the output
+  shot FILE.png     asks for the screen and saves it
+  profile SECONDS   samples the game's core for that long, then prints where the time went by function;
+                    with --detail FUNCTION, also that function's hot source lines and instructions
 """
 import argparse
+import bisect
+import re
 import struct
+import subprocess
 import sys
 import time
 import zlib
+from pathlib import Path
 
 import serial
 
 
-def pump(port: serial.Serial, seconds: float):
+def pump(port: serial.Serial, seconds: float, log: list[str]):
     end = time.time() + seconds
     while time.time() < end:
         data = port.read(4096)
         if data:
-            sys.stdout.write(data.decode("utf-8", "replace"))
+            text = data.decode("utf-8", "replace")
+            log.append(text)
+            sys.stdout.write(text)
             sys.stdout.flush()
+
+
+class Symbols:
+    """Function names by address, from an ELF's symbol table."""
+
+    def __init__(self, elf: Path):
+        out = subprocess.run(["nm", "-n", str(elf)], capture_output=True, text=True, check=True).stdout
+        entries = [(int(a, 16), name) for a, kind, name in (line.split()[:3] for line in out.splitlines() if len(line.split()) >= 3)
+                   if kind in "tTwWA"]
+        self.addrs = [a for a, _ in entries]
+        self.names = [n for _, n in entries]
+
+    def name(self, addr: int) -> str:
+        i = bisect.bisect_right(self.addrs, addr) - 1
+        return self.names[i] if i >= 0 else "?"
+
+
+# the windows esp/cart_layout.h maps carts and the firmware's vector page into
+CART_VECTOR = (0x40380000, 0x40390000)
+CART_TEXT = (0x40390000, 0x40400000)
+
+
+def detail(function: str, samples: dict[int, int], symbols: "Symbols", elf: Path, total: int):
+    """The function's sampled 16-byte blocks: share, source line and instructions."""
+    blocks = sorted((a, c) for a, c in samples.items() if symbols.name(a) == function)
+    if not blocks:
+        print(f"\n{function}: no samples")
+        return
+    print(f"\n{function}: {100 * sum(c for _, c in blocks) / total:.1f}% of all samples")
+    lines = subprocess.run(["addr2line", "-e", str(elf)] + [hex(a) for a, _ in blocks],
+                           capture_output=True, text=True, check=True).stdout.split()
+    # objdump for xtensa only comes with the ESP-IDF toolchain
+    for (addr, count), line in sorted(zip(blocks, lines), key=lambda x: -x[0][1])[:12]:
+        asm = subprocess.run(["docker", "run", "--rm", "-v", f"{elf.parent.resolve()}:/e", "espressif/idf:v5.5.1",
+                              "xtensa-esp32-elf-objdump", "-d", f"--start-address={hex(addr)}",
+                              f"--stop-address={hex(addr + 16)}", f"/e/{elf.name}"],
+                             capture_output=True, text=True).stdout
+        instructions = [l.split("\t", 2)[-1].strip() for l in asm.splitlines() if re.match(r"\s+[0-9a-f]+:\t", l)]
+        print(f"{100 * count / total:6.2f}%  {hex(addr)}  {line.split('/')[-1]}  " + "; ".join(instructions))
+
+
+def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, details: list[str]):
+    port.write(b"prof on\n")
+    pump(port, seconds, log)
+    port.write(b"prof off\n")
+    samples: dict[int, int] = {}
+    total = 0
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        line = port.readline().decode("utf-8", "replace").strip()
+        m = re.match(r"prof ([0-9a-f]{8}) (\d+)$", line)
+        if m:
+            samples[int(m.group(1), 16)] = int(m.group(2))
+            continue
+        if line.startswith("prof samples"):
+            total = int(line.split()[2])
+        if line == "prof end":
+            break
+    carts = re.findall(r"native_cart: cart (\w+):", "".join(log))
+    firmware = Symbols(build / "my_project.elf")
+    cart = Symbols(build / "esp-idf" / "esp" / f"{carts[-1]}.elf") if carts else None
+    by_function: dict[str, int] = {}
+    for addr, count in samples.items():
+        if CART_TEXT[0] <= addr < CART_TEXT[1]:
+            name = f"cart:{cart.name(addr)}" if cart else "cart:?"
+        elif CART_VECTOR[0] <= addr < CART_VECTOR[1]:
+            name = "vector stubs"
+        elif addr < 0x40070000:
+            name = f"ROM:{firmware.name(addr)}"
+        else:
+            name = firmware.name(addr)
+        by_function[name] = by_function.get(name, 0) + count
+    counted = sum(by_function.values())
+    print(f"\nprofile: {counted} samples of {total}" + (f", cart {carts[-1]}" if carts else ""))
+    for name, count in sorted(by_function.items(), key=lambda kv: -kv[1])[:30]:
+        print(f"{100 * count / counted:6.2f}%  {name}")
+    for function in details:
+        detail(function, samples, firmware, build / "my_project.elf", counted)
 
 
 def write_png(path: str, width: int, height: int, raw: bytes):
@@ -59,6 +146,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port", default="/dev/ttyUSB0")
     p.add_argument("--reset", action="store_true", help="reset the board first")
+    p.add_argument("--build", type=Path, default=Path("build"), help="the firmware build, for profile's symbols")
+    p.add_argument("--detail", action="append", default=[], help="a firmware function to break down by line")
     p.add_argument("commands", nargs="*")
     args = p.parse_args()
 
@@ -75,16 +164,20 @@ def main():
         time.sleep(0.1)
         port.rts = False
 
+    log: list[str] = []
     for command in args.commands:
         if command.startswith("sleep "):
-            pump(port, float(command.split()[1]))
+            pump(port, float(command.split()[1]), log)
+            continue
+        if command.startswith("profile "):
+            profile(port, float(command.split()[1]), log, args.build, args.detail)
             continue
         if command.startswith("shot "):
             save_shot(port, command.split()[1])
             continue
         port.write(command.encode() + b"\n")
-        pump(port, 0.05)
-    pump(port, 0.5)
+        pump(port, 0.05, log)
+    pump(port, 0.5, log)
 
 
 if __name__ == "__main__":

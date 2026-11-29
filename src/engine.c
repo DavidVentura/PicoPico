@@ -67,6 +67,7 @@ void cartParser(GameCart* parsingCart) {
 	sound_load(parsingCart->sound, parsingCart->sound_len);
 }
 void flip() {
+    rt_frame_end();
     gfx_flip();
     wants_to_quit = handle_input();
     uint32_t n = now();

@@ -16,34 +16,7 @@ uint8_t* upper_ram;
 typedef uint8_t  palidx_t;
 typedef uint16_t color_t;
 
-struct GameCart {
-    const uint8_t  name_len;
-    const char*    name;
-
-    const uint16_t gff_len;
-    const uint8_t* gff;
-
-    const uint16_t gfx_len;
-    const uint8_t* gfx;
-
-    // pico-8's memory from SOUND_START: music patterns and sfx, in pico-8's layout
-    const uint16_t sound_len;
-    const uint8_t* sound;
-
-    const uint16_t map_len;
-    const uint8_t* map;
-
-    const uint16_t label_len;
-    const uint8_t* label;
-
-    // names the cart's natively compiled code for native_cart_load
-    const char* native_id;
-    // the file it came from, which load(), reload() and ls() name it by
-    const char* filename;
-};
-
-
-typedef struct GameCart GameCart;
+#include "native_cart.h"
 #include "generated/static_game_data.h"
 #define SAMPLE_RATE 22050
 #define BUTTON_COUNT 7

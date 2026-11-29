@@ -1,4 +1,6 @@
 #include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_attr.h"
 #include "esp_log.h"
@@ -11,12 +13,14 @@
 #include "native_cart.h"
 #include "cart.h"
 #include "cart_layout.h"
+#include "cart_assets.h"
 #include "rt.h"
 
 static const char* TAG = "native_cart";
 
-// Carts are linked for fixed addresses (cart_layout.h): loading one is mapping its flash pages there, with the
-// firmware's vector page in front of them, and setting up its RAM. Nothing in the image is patched.
+// Carts run from fixed windows (cart_layout.h): loading one is mapping its flash pages there, with the
+// firmware's vector page in front of them, and setting up its RAM. Its own addresses were adjusted for where in
+// its page it sits when it was placed (scripts/cart_file.py), so loading patches nothing.
 
 SOC_RESERVE_MEMORY_REGION(CART_RAM_ADDR, CART_RAM_ADDR + CART_RAM_SIZE, cart_ram);
 
@@ -62,74 +66,144 @@ static void map_window(uint32_t vaddr, uint32_t paddr, uint32_t len) {
     map_flash(vaddr, paddr, len);
 }
 
-static bool find_image(const esp_partition_t* part, const char* id, uint32_t* offset) {
+// What the catalogue keeps of a cart beyond GameCart: where its image and sections are in the partition.
+typedef struct {
+    uint32_t offset;
+    uint32_t section_offset[CART_SECTION_COUNT];
+} StoredCart;
+
+static const esp_partition_t* carts_partition;
+static GameCart* catalogue;
+static StoredCart* stored;
+static uint16_t catalogue_count;
+
+// where in the partition the image's byte at a data-window address is, if it's in the image
+static bool image_offset_of(uint32_t addr, uint32_t image_offset, const cart_image_header* header, uint32_t* out) {
+    uint32_t base = CART_RODATA_VADDR + header->link_offset;
+    if (addr < base || addr >= base + header->image_size) return false;
+    *out = image_offset + (addr - base);
+    return true;
+}
+
+// a NUL-terminated string from the partition, cut to fit
+static void read_string(uint32_t offset, char* dst, size_t size) {
+    ESP_ERROR_CHECK(esp_partition_read(carts_partition, offset, dst, size - 1));
+    dst[size - 1] = '\0';
+}
+
+// Fills in what the menu and loader need from the cart's header and assets; false when it isn't a cart image
+// this firmware can read at all.
+static bool catalogue_entry(GameCart* cart, StoredCart* where) {
+    cart_image_header header;
+    ESP_ERROR_CHECK(esp_partition_read(carts_partition, where->offset, &header, sizeof(header)));
+    if (header.magic != CART_MAGIC) return false;
+    // the partition starts on a page, so the offset in it is the offset in the page
+    uint32_t in_page = where->offset % CART_PAGE_SIZE;
+    if (header.link_offset != in_page || in_page + header.image_size > CART_IMAGE_MAX) return false;
+    uint32_t at;
+    if (!image_offset_of(header.assets, where->offset, &header, &at)) return false;
+    CartAssets assets;
+    ESP_ERROR_CHECK(esp_partition_read(carts_partition, at, &assets, sizeof(assets)));
+    if (!image_offset_of((uint32_t)assets.name, where->offset, &header, &at)) return false;
+    read_string(at, cart->name, sizeof(cart->name));
+    if (!image_offset_of((uint32_t)assets.filename, where->offset, &header, &at)) return false;
+    read_string(at, cart->filename, sizeof(cart->filename));
+    for (uint8_t k = 0; k < CART_SECTION_COUNT; k++) {
+        const CartSection* section = &assets.sections[k];
+        if (!image_offset_of((uint32_t)section->data, where->offset, &header, &where->section_offset[k])) return false;
+        if (section->len > header.image_size) return false;
+        cart->section_len[k] = section->len;
+    }
+    // built against another firmware's console API, it would call the wrong functions
+    cart->runnable = header.abi == cart_vector[0] &&
+                     header.bss_start + header.bss_size <= CART_RAM_ADDR + CART_RAM_SIZE;
+    return true;
+}
+
+bool cart_catalogue_init(void) {
+    carts_partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "carts");
+    if (carts_partition == NULL) {
+        ESP_LOGE(TAG, "no carts partition");
+        return false;
+    }
+    assert(carts_partition->address % CART_PAGE_SIZE == 0);
     cart_dir_header dir;
-    ESP_ERROR_CHECK(esp_partition_read(part, 0, &dir, sizeof(dir)));
+    ESP_ERROR_CHECK(esp_partition_read(carts_partition, 0, &dir, sizeof(dir)));
     if (dir.magic != CART_DIR_MAGIC) {
         ESP_LOGE(TAG, "the carts partition holds no cart directory; flash carts.bin");
         return false;
     }
+    catalogue = calloc(dir.count, sizeof(GameCart));
+    stored = calloc(dir.count, sizeof(StoredCart));
+    assert(catalogue != NULL && stored != NULL);
     for (uint32_t i = 0; i < dir.count; i++) {
         cart_dir_entry entry;
-        ESP_ERROR_CHECK(esp_partition_read(part, sizeof(dir) + i * sizeof(entry), &entry, sizeof(entry)));
-        if (strncmp(entry.id, id, CART_ID_LEN) == 0) {
-            *offset = entry.offset;
-            return true;
+        ESP_ERROR_CHECK(esp_partition_read(carts_partition, sizeof(dir) + i * sizeof(entry), &entry, sizeof(entry)));
+        GameCart* cart = &catalogue[catalogue_count];
+        StoredCart* where = &stored[catalogue_count];
+        snprintf(cart->id, sizeof(cart->id), "%.*s", CART_ID_LEN, entry.id);
+        where->offset = entry.offset;
+        if (!catalogue_entry(cart, where)) {
+            ESP_LOGW(TAG, "%s isn't a cart image this firmware can read; skipped", cart->id);
+            *cart = (GameCart){0};
+            continue;
         }
+        catalogue_count++;
     }
-    ESP_LOGE(TAG, "cart %s is not in the carts partition", id);
-    return false;
+    return catalogue_count > 0;
 }
 
-bool native_cart_load(const char* id) {
-    assert(cart == NULL);
-    const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "carts");
-    if (part == NULL) {
-        ESP_LOGE(TAG, "no carts partition");
-        return false;
-    }
-    // so an image's offset in the partition is its offset in its flash page
-    assert(part->address % CART_PAGE_SIZE == 0);
-    uint32_t offset;
-    if (!find_image(part, id, &offset)) return false;
+uint16_t cart_count(void) {
+    return catalogue_count;
+}
 
+const GameCart* cart_at(uint16_t i) {
+    assert(i < catalogue_count);
+    return &catalogue[i];
+}
+
+static uint16_t catalogue_index(const GameCart* cart) {
+    size_t i = cart - catalogue;
+    assert(i < catalogue_count);
+    return i;
+}
+
+void cart_section_read(const GameCart* cart, CartSectionKind kind, uint16_t offset, uint8_t* dst, uint16_t len) {
+    uint16_t section_len = cart->section_len[kind];
+    uint16_t available = offset < section_len ? section_len - offset : 0;
+    uint16_t n = len < available ? len : available;
+    if (n > 0) {
+        uint32_t at = stored[catalogue_index(cart)].section_offset[kind] + offset;
+        ESP_ERROR_CHECK(esp_partition_read(carts_partition, at, dst, n));
+    }
+    memset(dst + n, 0, len - n);
+}
+
+bool native_cart_load(const GameCart* c) {
+    assert(cart == NULL);
+    assert(c->runnable);
+    uint32_t offset = stored[catalogue_index(c)].offset;
     cart_image_header header;
-    ESP_ERROR_CHECK(esp_partition_read(part, offset, &header, sizeof(header)));
-    if (header.magic != CART_MAGIC) {
-        ESP_LOGE(TAG, "cart %s has no image header", id);
-        return false;
-    }
-    if (header.abi != cart_vector[0]) {
-        ESP_LOGE(TAG, "cart %s was linked against vector 0x%08lx, the firmware has 0x%08lx; flash carts.bin from this build",
-                 id, header.abi, cart_vector[0]);
-        return false;
-    }
-    uint32_t image_paddr = part->address + offset;
-    uint32_t in_page = image_paddr % CART_PAGE_SIZE;
-    if (header.link_offset != in_page) {
-        ESP_LOGE(TAG, "cart %s was linked to start 0x%lx into its flash page but starts 0x%lx in; flash carts.bin from this build",
-                 id, header.link_offset, in_page);
-        return false;
-    }
-    if (in_page + header.image_size > CART_IMAGE_MAX || header.bss_start + header.bss_size > CART_RAM_ADDR + CART_RAM_SIZE) {
-        ESP_LOGE(TAG, "cart %s doesn't fit its windows", id);
-        return false;
-    }
+    ESP_ERROR_CHECK(esp_partition_read(carts_partition, offset, &header, sizeof(header)));
+    uint32_t image_paddr = carts_partition->address + offset;
+    uint32_t in_page = header.link_offset;
 
     esp_paddr_t vector_paddr;
     mmu_target_t target;
     ESP_ERROR_CHECK(esp_mmu_vaddr_to_paddr((void*)cart_vector, &vector_paddr, &target));
     assert(vector_paddr % CART_PAGE_SIZE == 0);
     map_window(CART_VECTOR_VADDR, vector_paddr, CART_PAGE_SIZE);
-    // whole pages, so the image's neighbours in them are mapped too; it was linked for its place among them
+    // whole pages, so the image's neighbours in them are mapped too; its addresses were adjusted for its place
     map_window(CART_TEXT_VADDR, image_paddr - in_page, in_page + header.image_size);
     map_window(CART_RODATA_VADDR, image_paddr - in_page, in_page + header.image_size);
     mapped_image_len = (in_page + header.image_size + CART_PAGE_SIZE - 1) & ~(CART_PAGE_SIZE - 1);
 
     memcpy((void*)CART_RAM_ADDR, (const uint8_t*)CART_RODATA_VADDR + in_page + header.data_offset, header.data_size);
     memset((void*)header.bss_start, 0, header.bss_size);
-    // scripts/esp_console.py reads this line to find the cart's symbols, so it's printed whatever the log level
-    printf("native_cart: cart %s: %lu bytes mapped, %lu bytes of RAM\n", id, header.image_size, header.data_size + header.bss_size);
+    // scripts/esp_console.py reads this line to find the cart's symbols, which its ELF has lower by the offset
+    // into its page, so it's printed whatever the log level
+    printf("native_cart: cart %s: %lu bytes mapped at 0x%lx into its page, %lu bytes of RAM\n", c->id,
+           header.image_size, in_page, header.data_size + header.bss_size);
 
     const rt_cart* (*entry)(void) = (const rt_cart* (*)(void))header.entry;
     cart = entry();

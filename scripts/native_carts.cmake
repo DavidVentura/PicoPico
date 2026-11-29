@@ -31,18 +31,13 @@ function(native_cart_sources out_var cart)
 	set(${out_var} ${cart_c} PARENT_SCOPE)
 endfunction()
 
-function(static_game_data out_var carts)
-	set(cart_paths)
-	foreach(cart ${carts})
-		get_filename_component(cart_path ${cart} ABSOLUTE BASE_DIR ${PICOPICO_DIR})
-		list(APPEND cart_paths ${cart_path})
-	endforeach()
+function(static_game_data out_var)
 	set(header ${GENERATED_DIR}/generated/static_game_data.h)
 	add_custom_command(
 		OUTPUT ${header}
-		COMMAND ${PYTHON3} scripts/to_c.py --emit-artifacts ${carts} > ${header}
+		COMMAND ${PYTHON3} scripts/to_c.py > ${header}
 		WORKING_DIRECTORY ${PICOPICO_DIR}
-		DEPENDS ${cart_paths} ${PICOPICO_DIR}/scripts/to_c.py ${PICOPICO_DIR}/artifacts/font.lua ${PICOPICO_DIR}/artifacts/hud.p8
+		DEPENDS ${PICOPICO_DIR}/scripts/to_c.py ${PICOPICO_DIR}/artifacts/font.lua ${PICOPICO_DIR}/artifacts/hud.p8
 		)
 	# executables that include the header depend on this target instead of listing the header: every target
 	# listing it would get its own copy of the command, and parallel builds would regenerate it under each other
@@ -68,7 +63,8 @@ function(link_static_carts target variant carts)
 			target_include_directories(${lib} PRIVATE ${LBW_INCLUDE_DIRS})
 			add_custom_command(
 				OUTPUT ${obj}
-				COMMAND ${CMAKE_OBJCOPY} --redefine-sym cart_exports=cart_exports_${id} --keep-global-symbol=cart_exports_${id} $<TARGET_OBJECTS:${lib}> ${obj}
+				COMMAND ${CMAKE_OBJCOPY} --redefine-sym cart_exports=cart_exports_${id} --redefine-sym cart_assets=cart_assets_${id}
+					--keep-global-symbol=cart_exports_${id} --keep-global-symbol=cart_assets_${id} $<TARGET_OBJECTS:${lib}> ${obj}
 				DEPENDS ${lib} $<TARGET_OBJECTS:${lib}>
 				COMMAND_EXPAND_LISTS
 				)
@@ -77,8 +73,8 @@ function(link_static_carts target variant carts)
 		endif()
 		add_dependencies(${target} ${lib}_localized)
 		target_link_libraries(${target} PRIVATE ${obj})
-		string(APPEND decls "const rt_cart* cart_exports_${id}(void);\n")
-		string(APPEND entries "    {\"${id}\", cart_exports_${id}},\n")
+		string(APPEND decls "const rt_cart* cart_exports_${id}(void);\nextern const CartAssets cart_assets_${id};\n")
+		string(APPEND entries "    {\"${id}\", cart_exports_${id}, &cart_assets_${id}},\n")
 	endforeach()
 	list(LENGTH carts count)
 	set(table ${CMAKE_CURRENT_BINARY_DIR}/${target}_carts.c)

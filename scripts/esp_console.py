@@ -86,13 +86,15 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
             total = int(line.split()[2])
         if line == "prof end":
             break
-    carts = re.findall(r"native_cart: cart (\w+):", "".join(log))
+    # the cart's ELF is linked at the start of its window, and the cart runs this far into it
+    carts = re.findall(r"native_cart: cart (\w+): \d+ bytes mapped at (0x[0-9a-f]+)", "".join(log))
     firmware = Symbols(build / "my_project.elf")
-    cart = Symbols(build / "esp-idf" / "esp" / f"{carts[-1]}.elf") if carts else None
+    cart = Symbols(build / "esp-idf" / "esp" / f"{carts[-1][0]}.elf") if carts else None
+    cart_shift = int(carts[-1][1], 16) if carts else 0
     by_function: dict[str, int] = {}
     for addr, count in samples.items():
         if CART_TEXT[0] <= addr < CART_TEXT[1]:
-            name = f"cart:{cart.name(addr)}" if cart else "cart:?"
+            name = f"cart:{cart.name(addr - cart_shift)}" if cart else "cart:?"
         elif CART_VECTOR[0] <= addr < CART_VECTOR[1]:
             name = "vector stubs"
         elif addr < 0x40070000:
@@ -101,7 +103,7 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
             name = firmware.name(addr)
         by_function[name] = by_function.get(name, 0) + count
     counted = sum(by_function.values())
-    print(f"\nprofile: {counted} samples of {total}" + (f", cart {carts[-1]}" if carts else ""))
+    print(f"\nprofile: {counted} samples of {total}" + (f", cart {carts[-1][0]}" if carts else ""))
     for name, count in sorted(by_function.items(), key=lambda kv: -kv[1])[:30]:
         print(f"{100 * count / counted:6.2f}%  {name}")
     for function in details:

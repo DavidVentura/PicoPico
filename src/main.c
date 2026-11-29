@@ -18,8 +18,8 @@
 #endif
 
 int16_t drawMenu() {
-    int8_t highlighted = 0;
-    uint8_t cartCount = sizeof(carts)/sizeof(GameCart*);
+    int16_t highlighted = 0;
+    uint16_t cartCount = cart_count();
     uint8_t cartsToShow = 3;
     bool changed = true;
     uint8_t first, last = 0;
@@ -37,8 +37,10 @@ int16_t drawMenu() {
         }
 
         if(changed) {
-            if (carts[highlighted]->label_len) {
-                unpack_pixels(label.sprite_data, sizeof(label.sprite_data), carts[highlighted]->label, carts[highlighted]->label_len);
+            const GameCart* shown = cart_at(highlighted);
+            if (shown->section_len[CART_LABEL] > 0) {
+                cart_section_read(shown, CART_LABEL, 0, label.sprite_data, sizeof(label.sprite_data) / 2);
+                unpack_pixels_in_place(label.sprite_data, sizeof(label.sprite_data) / 2);
             } else {
                 // dark blue where a cart has no label
                 memset(&label.sprite_data, 1, sizeof(label.sprite_data));
@@ -51,14 +53,17 @@ int16_t drawMenu() {
             first = MAX(0, highlighted - cartsToShow/2);
             last = MIN(cartsToShow, cartCount);
             for(uint8_t i=0; i<last; i++) {
-                uint8_t idx = i+first;
+                uint16_t idx = i+first;
                 if (idx >= cartCount) break;
-                _print(carts[idx]->name, carts[idx]->name_len, 10, 100+i*7, highlighted == idx ? 9 : 7);
+                const GameCart* cart = cart_at(idx);
+                // carts built for another firmware's console API are listed greyed out, and don't start
+                uint8_t color = !cart->runnable ? 5 : highlighted == idx ? 9 : 7;
+                _print(cart->name, strlen(cart->name), 10, 100+i*7, color);
             }
             changed = false;
         }
 
-        if (buttons[4] || buttons[5]) {
+        if ((buttons[4] || buttons[5]) && cart_at(highlighted)->runnable) {
             return highlighted;
         }
 
@@ -79,14 +84,14 @@ _Noreturn void cart_end(CartEnd how) {
 // the cart the handoff names, from scratch as pico-8 starts one: a clean machine, the cart's data, its
 // top-level code and _init
 static bool cart_start(void) {
-    GameCart* cart = handoff.cart;
+    const GameCart* cart = handoff.cart;
     engine_reset_cart();
     // the press that picked the cart
     input_ignore_held();
     printf("Parsing cart %s\n", cart->name);
     cartParser(cart);
     audio_set_active(true);
-    if (!native_cart_load(cart->native_id)) return false;
+    if (!native_cart_load(cart)) return false;
     // call _init first, in case _update / _draw are defined then
     if (native_cart_has(CART_INIT)) native_cart_call(CART_INIT);
     return true;
@@ -193,6 +198,10 @@ int pico8_main() {
         return 1;
     }
     settings_load();
+    if (!cart_catalogue_init()) {
+        printf("No carts found!\n");
+        return 1;
+    }
 
     engine_init();
     init_done = now();
@@ -207,7 +216,7 @@ int pico8_main() {
     while (!wants_to_quit) {
         int16_t game = drawMenu();
         if (game < 0) break;
-        handoff_select(carts[game]);
+        handoff_select(cart_at(game));
         // run(), load() and leaving through the pause menu come back here
         CartEnd end = (CartEnd)setjmp(cart_end_jump);
         if (end != CART_RUNNING) cart_stop();

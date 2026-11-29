@@ -87,21 +87,23 @@ static void mem_write(uint16_t addr, uint8_t value) {
     // writes to unemulated memory (the draw-state registers) have no effect
 }
 
-// A cart's own byte at addr, below 0x4300, as reload() copies it back from the cart's sections.
-static uint8_t rom_read(const GameCart* cart, uint16_t addr) {
-    assert(addr < 0x4300);
-    if (addr < 0x2000) {
-        // kept in pico-8's layout, two pixels per byte; the lower half doubles as the map's bottom half
-        return addr < cart->gfx_len ? cart->gfx[addr] : 0;
+// Copies a cart's own bytes from src, below 0x4300, to memory at dst, as reload() does: each range of the
+// cart's memory comes from the section that holds it.
+static void rom_copy(const GameCart* cart, uint16_t dst, uint16_t src, uint16_t len) {
+    static const struct {
+        uint16_t start;
+        CartSectionKind kind;
+    } regions[] = {{0x0000, CART_GFX}, {0x2000, CART_MAP}, {0x3000, CART_GFF}, {SOUND_START, CART_SOUND}, {0x4300, 0}};
+    uint8_t chunk[128];
+    while (len > 0) {
+        uint8_t r = 0;
+        while (src >= regions[r + 1].start) r++;
+        assert(regions[r + 1].start <= 0x4300 && src < 0x4300);
+        uint16_t n = MIN(MIN(len, sizeof(chunk)), regions[r + 1].start - src);
+        cart_section_read(cart, regions[r].kind, src - regions[r].start, chunk, n);
+        for (uint16_t i = 0; i < n; i++) mem_write(dst + i, chunk[i]);
+        dst += n;
+        src += n;
+        len -= n;
     }
-    if (addr < 0x3000) {
-        uint16_t i = addr - 0x2000;
-        return i < cart->map_len ? cart->map[i] : 0;
-    }
-    if (addr < SOUND_START) {
-        uint16_t i = addr - 0x3000;
-        return i < cart->gff_len ? cart->gff[i] : 0;
-    }
-    uint16_t i = addr - SOUND_START;
-    return i < cart->sound_len ? cart->sound[i] : 0;
 }

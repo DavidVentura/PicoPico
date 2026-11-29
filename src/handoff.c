@@ -7,17 +7,17 @@
 #define BREADCRUMB_MAX 16
 
 typedef struct {
-    GameCart* cart;
+    const GameCart* cart;
     char param[HANDOFF_PARAM_MAX + 1];
     // NULL when there is nothing to go back to
-    GameCart* breadcrumb_cart;
+    const GameCart* breadcrumb_cart;
     char breadcrumb[BREADCRUMB_MAX + 1];
 } Handoff;
 
 static Handoff handoff;
 
 // a cart picked from the console's menu: no parameter and no way back
-void handoff_select(GameCart* cart) {
+void handoff_select(const GameCart* cart) {
     handoff = (Handoff){.cart = cart};
 }
 
@@ -29,9 +29,9 @@ static void copy_text(char* dst, size_t size, const uint8_t* text, uint16_t len)
 }
 
 // ends the running cart and starts `cart`; an empty breadcrumb leaves no way back
-_Noreturn void handoff_load(GameCart* cart, const uint8_t* param, uint16_t param_len, const uint8_t* breadcrumb,
+_Noreturn void handoff_load(const GameCart* cart, const uint8_t* param, uint16_t param_len, const uint8_t* breadcrumb,
                             uint16_t breadcrumb_len) {
-    GameCart* caller = loaded_cart;
+    const GameCart* caller = loaded_cart;
     handoff_select(cart);
     copy_text(handoff.param, sizeof(handoff.param), param, param_len);
     if (breadcrumb_len > 0) {
@@ -62,11 +62,12 @@ static CartName cart_name_stem(const uint8_t* text, uint16_t len) {
 }
 
 // the bundled cart a name refers to, or NULL
-GameCart* cart_by_name(const uint8_t* text, uint16_t len) {
+const GameCart* cart_by_name(const uint8_t* text, uint16_t len) {
     CartName wanted = cart_name_stem(text, len);
-    for (size_t i = 0; i < sizeof(carts) / sizeof(carts[0]); i++) {
-        CartName have = cart_name_stem((const uint8_t*)carts[i]->filename, strlen(carts[i]->filename));
-        if (have.len == wanted.len && memcmp(have.text, wanted.text, wanted.len) == 0) return carts[i];
+    for (uint16_t i = 0; i < cart_count(); i++) {
+        const GameCart* cart = cart_at(i);
+        CartName have = cart_name_stem((const uint8_t*)cart->filename, strlen(cart->filename));
+        if (have.len == wanted.len && memcmp(have.text, wanted.text, wanted.len) == 0) return cart;
     }
     return NULL;
 }

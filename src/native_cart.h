@@ -11,8 +11,31 @@ typedef enum {
     CART_DRAW,
 } CartEntry;
 
-// Loads the natively compiled cart with this id and runs its top-level code. Returns false if it can't be loaded.
-bool native_cart_load(const char* id);
+#include "cart_assets.h"
+
+#define CART_ID_MAX 31
+
+// A cart this console has: what the menu, load() and the loader need to know about it without running it.
+typedef struct {
+    // the backend's name for its code and image
+    char id[CART_ID_MAX + 1];
+    char name[CART_NAME_MAX + 1];
+    char filename[CART_FILENAME_MAX + 1];
+    uint16_t section_len[CART_SECTION_COUNT];
+    // built against this firmware's console API; outdated carts are listed but don't run
+    bool runnable;
+} GameCart;
+
+// Finds the carts, once at boot; false when there are none to be found.
+bool cart_catalogue_init(void);
+// the carts, in the order the menu lists them
+uint16_t cart_count(void);
+const GameCart* cart_at(uint16_t i);
+// len bytes of a cart's section from offset, zeros past the section's end
+void cart_section_read(const GameCart* cart, CartSectionKind kind, uint16_t offset, uint8_t* dst, uint16_t len);
+
+// Loads the cart's native code and runs its top-level code. Returns false if it can't be loaded.
+bool native_cart_load(const GameCart* cart);
 // drops the loaded cart and everything its runtime held, so another (or the same) cart can be loaded
 void native_cart_unload(void);
 bool native_cart_has(CartEntry entry);

@@ -1,0 +1,33 @@
+#ifndef CART_ASSETS_H
+#define CART_ASSETS_H
+#include <stdint.h>
+
+// A cart's own data, compiled into its image next to its code (scripts/compile_native_carts.py), so a cart is
+// one self-contained file. Sections are in pico-8's memory layout; a short one reads as zeros past its end.
+
+#define CART_NAME_MAX 32
+#define CART_FILENAME_MAX 64
+
+typedef struct {
+    const uint8_t* data;
+    uint16_t len;
+} CartSection;
+
+typedef enum {
+    CART_GFX,       // the sprite sheet, two pixels to a byte; its second half is also the map's bottom half
+    CART_GFF,       // sprite flags
+    CART_MAP,       // the map's top half
+    CART_SOUND,     // music patterns and sfx, from 0x3100
+    CART_LABEL,     // the cartridge picture the menu shows, two pixels to a byte
+    CART_SECTION_COUNT,
+} CartSectionKind;
+
+typedef struct {
+    // what the menu shows
+    const char* name;
+    // what load(), reload() and ls() call it
+    const char* filename;
+    CartSection sections[CART_SECTION_COUNT];
+} CartAssets;
+
+#endif

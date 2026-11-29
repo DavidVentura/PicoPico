@@ -73,36 +73,26 @@ void engine_init() {
 //    init_pink_noise_gen(&osc);
 }
 
-static void copy_section(uint8_t* dst, size_t dst_size, const uint8_t* section, uint16_t len) {
-	assert(len <= dst_size);
-	// a cart without this section has a NULL pointer, which memcpy may not be given even for 0 bytes
-	if (len == 0) return;
-	memcpy(dst, section, len);
-}
-
-// pixels stored two to a byte, the left one in the low nibble, spread to a byte each as the engine keeps them
-void unpack_pixels(uint8_t* dst, size_t dst_pixels, const uint8_t* packed, uint16_t len) {
-    assert(len * 2u <= dst_pixels);
-    for (uint16_t i = 0; i < len; i++) {
-        dst[i * 2] = packed[i] & 0x0f;
-        dst[i * 2 + 1] = packed[i] >> 4;
+// Pixels stored two to a byte, the left one in the low nibble, spread to a byte each as the engine keeps them.
+// The packed bytes are at the start of buf, and the last are spread first, so none is overwritten unread.
+void unpack_pixels_in_place(uint8_t* buf, uint16_t packed_len) {
+    for (uint16_t i = packed_len; i-- > 0;) {
+        uint8_t two = buf[i];
+        buf[i * 2] = two & 0x0f;
+        buf[i * 2 + 1] = two >> 4;
     }
-    memset(dst + len * 2, 0, dst_pixels - len * 2);
 }
 
-void cartParser(GameCart* parsingCart) {
+void cartParser(const GameCart* parsingCart) {
 	loaded_cart = parsingCart;
-	unpack_pixels(spritesheet.sprite_data, sizeof(spritesheet.sprite_data), parsingCart->gfx, parsingCart->gfx_len);
-	// a cart whose sections are short has zeros past them, as in pico-8, not the last cart's data
-	memset(spritesheet.flags, 0, sizeof(spritesheet.flags));
-	memset(map_data, 0, sizeof(map_data));
-	copy_section(spritesheet.flags, sizeof(spritesheet.flags), parsingCart->gff, parsingCart->gff_len);
-	copy_section(map_data, sizeof(map_data), parsingCart->map, parsingCart->map_len);
+	_Static_assert(sizeof(spritesheet.sprite_data) == 2 * 0x2000, "the sheet holds the cart's 8KB of sprites unpacked");
+	cart_section_read(parsingCart, CART_GFX, 0, spritesheet.sprite_data, 0x2000);
 	// the map's bottom half is the sprite sheet's: the same bytes, from 0x1000
-	if (parsingCart->gfx_len > 0x1000) {
-		memcpy(map_data + 0x1000, parsingCart->gfx + 0x1000, parsingCart->gfx_len - 0x1000);
-	}
-	sound_load(parsingCart->sound, parsingCart->sound_len);
+	cart_section_read(parsingCart, CART_MAP, 0, map_data, 0x1000);
+	memcpy(map_data + 0x1000, spritesheet.sprite_data + 0x1000, 0x1000);
+	unpack_pixels_in_place(spritesheet.sprite_data, 0x2000);
+	cart_section_read(parsingCart, CART_GFF, 0, spritesheet.flags, sizeof(spritesheet.flags));
+	sound_load(parsingCart);
 }
 // Buttons that went to the console's own screens, as bits of buttons[]: the cart doesn't see them until they
 // have been let go, so the press that picks a menu entry doesn't also act in what comes next.

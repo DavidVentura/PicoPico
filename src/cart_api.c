@@ -103,7 +103,7 @@ void p8_memset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
 // names another; without arguments, all of the running cart's
 void p8_reload(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     ret_none(out, nout);
-    GameCart* cart = loaded_cart;
+    const GameCart* cart = loaded_cart;
     if (nargs > 3 && args[3].tag != RT_NIL) {
         if (args[3].tag != RT_STR) rt_error("reload: the file must be a string");
         cart = cart_by_name(rt_str_data(args[3]), rt_str_len(args[3]));
@@ -115,7 +115,7 @@ void p8_reload(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
     int16_t len = rt_arg_opt_int(args, nargs, 2, 0x4300);
     if (len <= 0) return;
     if (src + len > 0x4300) rt_error("reload: 0x%x+0x%x reaches past the cart's data into its code", src, len);
-    for (int16_t i = 0; i < len; i++) mem_write(dst + i, rom_read(cart, src + i));
+    rom_copy(cart, dst, src, len);
 }
 
 // The carts are read-only flash images, so cstore writes nothing, as pico-8 does for carts it can't write
@@ -127,7 +127,7 @@ void p8_cstore(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
 // load(file, [breadcrumb], [param]): ends this cart and starts the named one; false when there's no such cart
 void p8_load(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     if (nargs < 1 || args[0].tag != RT_STR) rt_error("load: the file must be a string");
-    GameCart* cart = cart_by_name(rt_str_data(args[0]), rt_str_len(args[0]));
+    const GameCart* cart = cart_by_name(rt_str_data(args[0]), rt_str_len(args[0]));
     if (cart == NULL) {
         ret_value(out, nout, RT_FALSE_V);
         return;
@@ -144,9 +144,10 @@ void p8_load(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 
 // the bundled carts, by the file names load() and reload() take
 void p8_ls(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    rt_value files = rt_table_new(sizeof(carts) / sizeof(carts[0]), 0);
-    for (size_t i = 0; i < sizeof(carts) / sizeof(carts[0]); i++) {
-        rt_value name = rt_str_new((const uint8_t*)carts[i]->filename, strlen(carts[i]->filename));
+    rt_value files = rt_table_new(cart_count(), 0);
+    for (uint16_t i = 0; i < cart_count(); i++) {
+        const char* filename = cart_at(i)->filename;
+        rt_value name = rt_str_new((const uint8_t*)filename, strlen(filename));
         rt_rawset(files, RT_INT(i + 1), name);
         rt_release(&name);
     }
@@ -603,6 +604,12 @@ void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     // 16..26 are deprecated aliases of 46..56
     if (n >= 16 && n <= 26) n += 30;
     switch (n) {
+        case 1: case 2: { // CPU used this frame, as a share of the frame; carts draw to a budget with it
+            uint32_t budget = ms_delay > 0 ? ms_delay : 1000 / 30;
+            uint32_t used = now() - frame_start_time;
+            ret_value(out, nout, RT_NUM_BITS((int32_t)((used << 16) / budget)));
+            return;
+        }
         case 6: { // the parameter load() handed this cart
             rt_value param = rt_str_new((const uint8_t*)handoff.param, strlen(handoff.param));
             ret_value(out, nout, param);
@@ -645,7 +652,12 @@ void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
             ret_int(out, nout, 0);
             return;
     }
-    printf("Warn: got stat(%d) which is not implemented\n", n);
+    // once per stat: carts can ask every frame, and printing that much stalls the console
+    static uint32_t warned[256 / 32];
+    if (!(warned[n / 32] & (1u << (n % 32)))) {
+        warned[n / 32] |= 1u << (n % 32);
+        printf("Warn: got stat(%d) which is not implemented\n", n);
+    }
     ret_int(out, nout, 0);
 }
 

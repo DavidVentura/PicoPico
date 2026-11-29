@@ -1,8 +1,8 @@
-"""Packs linked cart images into the carts partition: a directory, then the images back to back.
+"""Packs cart files (scripts/cart_file.py) into the carts partition: a directory, then the files back to back.
 
-The firmware maps images by whole flash pages, so each image is linked for where in its first page it starts.
-That takes two steps: `--offsets` works out every image's place from images linked at offset 0 and writes a
-cart_offset.ld for each, and the images linked with those are then packed at the same places.
+Each file is placed on a CART_IMAGE_ALIGN boundary and its own addresses adjusted for where in its flash page
+it lands, as the console does when it installs a cart. The relocations stay with the image, so a cart can be
+moved again later.
 """
 import argparse
 import re
@@ -10,6 +10,10 @@ import struct
 from pathlib import Path
 
 PICOPICO = Path(__file__).resolve().parent.parent
+RELOC_MAGIC = 0x434C4552
+# cart_image_header: the word holding the offset into its page the image was adjusted for, and its size
+LINK_OFFSET_WORD = 8
+IMAGE_SIZE_WORD = 12
 
 
 def layout_constant(name: str) -> int:
@@ -30,65 +34,66 @@ def align(value: int, to: int) -> int:
     return value + (-value % to)
 
 
-def layout(sizes: list[int]) -> list[int]:
-    """Where in the partition each image of these sizes starts."""
-    step = layout_constant("CART_IMAGE_ALIGN")
-    offsets = []
-    offset = layout_constant("CART_DIR_SIZE")
-    for size in sizes:
-        offsets.append(offset)
-        offset = align(offset + size, step)
-    return offsets
+def relocations(cart: bytes) -> tuple[list[int], list[int]]:
+    """Image offsets of the cart's address words and of its call8s into the vector (scripts/cart_file.py)."""
+    image_size = struct.unpack_from("<I", cart, IMAGE_SIZE_WORD)[0]
+    at = align(image_size, 4)
+    magic, count = struct.unpack_from("<II", cart, at)
+    assert magic == RELOC_MAGIC, "no relocations after the image; is it a cart file?"
+    words = list(struct.unpack_from(f"<{count}I", cart, at + 8))
+    at += 8 + 4 * count
+    (count,) = struct.unpack_from("<I", cart, at)
+    return words, list(struct.unpack_from(f"<{count}I", cart, at + 4))
 
 
-def pack(images: list[tuple[str, bytes]]) -> bytes:
+def place(cart: bytes, in_page: int) -> bytes:
+    """The cart file adjusted for an image starting in_page into its page: its own addresses move by in_page,
+    and its calls into the vector, which doesn't move, reach back that much further."""
+    placed = bytearray(cart)
+    assert struct.unpack_from("<I", placed, LINK_OFFSET_WORD)[0] == 0, "already placed"
+    words, calls = relocations(cart)
+    for offset in words:
+        struct.pack_into("<I", placed, offset, struct.unpack_from("<I", placed, offset)[0] + in_page)
+    for offset in calls:
+        insn = placed[offset] | placed[offset + 1] << 8 | placed[offset + 2] << 16
+        displacement = insn >> 6
+        displacement = (displacement - 0x40000 if displacement & 0x20000 else displacement) - in_page // 4
+        assert -0x20000 <= displacement < 0x20000, "a call into the vector out of call8's reach"
+        insn = (insn & 0x3f) | (displacement & 0x3ffff) << 6
+        placed[offset:offset + 3] = bytes((insn & 0xff, insn >> 8 & 0xff, insn >> 16))
+    struct.pack_into("<I", placed, LINK_OFFSET_WORD, in_page)
+    return bytes(placed)
+
+
+def pack(carts: list[tuple[str, bytes]]) -> bytes:
     page = layout_constant("CART_PAGE_SIZE")
     id_len = layout_constant("CART_ID_LEN")
     dir_size = layout_constant("CART_DIR_SIZE")
-    offsets = layout([len(image) for _, image in images])
-    directory = struct.pack("<II", layout_constant("CART_DIR_MAGIC"), len(images))
+    step = layout_constant("CART_IMAGE_ALIGN")
+    directory = struct.pack("<II", layout_constant("CART_DIR_MAGIC"), len(carts))
     body = bytearray()
-    for (cart_id, image), offset in zip(images, offsets):
+    for cart_id, cart in carts:
         encoded = cart_id.encode()
         assert len(encoded) < id_len, f"cart id {cart_id} is too long"
-        # the header's third word is the offset in its page the image was linked for
-        linked_for = struct.unpack_from("<I", image, 8)[0]
-        assert linked_for == offset % page, \
-            f"{cart_id} was linked for 0x{linked_for:x} into its page but lands at 0x{offset % page:x}"
-        directory += struct.pack(f"<{id_len}sI", encoded, offset)
+        offset = align(dir_size + len(body), step)
         body += b"\xff" * (offset - dir_size - len(body))
-        body += image
+        directory += struct.pack(f"<{id_len}sI", encoded, offset)
+        # the partition starts on a page, so the offset in it is the offset in the page
+        body += place(cart, offset % page)
     assert len(directory) <= dir_size, "too many carts for the directory"
     return directory + b"\xff" * (dir_size - len(directory)) + bytes(body)
 
 
-def write_offsets(probes: list[Path], out_dir: Path):
-    """A cart_offset.ld per image, in out_dir/<cart id>/, from the images linked at offset 0."""
-    page = layout_constant("CART_PAGE_SIZE")
-    for probe, offset in zip(probes, layout([probe.stat().st_size for probe in probes])):
-        script = out_dir / probe.stem / "cart_offset.ld"
-        text = f"cart_offset = 0x{offset % page:x};\n"
-        # left alone when unchanged, so carts whose place didn't move aren't linked again
-        if script.exists() and script.read_text() == text:
-            continue
-        script.parent.mkdir(parents=True, exist_ok=True)
-        script.write_text(text)
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--out", type=Path, help="the packed partition image")
-    p.add_argument("--offsets", type=Path, help="instead, write each image's cart_offset.ld under this directory")
-    p.add_argument("images", nargs="+", type=Path, help="linked cart images, named <cart id>.bin")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("carts", nargs="+", type=Path, help="cart files, named <cart id>.cart")
     args = p.parse_args()
-    if args.offsets:
-        write_offsets(args.images, args.offsets)
-        return
-    images = [(img.stem, img.read_bytes()) for img in args.images]
-    packed = pack(images)
+    carts = [(c.stem, c.read_bytes()) for c in args.carts]
+    packed = pack(carts)
     capacity = partition_size("carts")
     if len(packed) > capacity:
-        sizes = "\n".join(f"  {len(image) >> 10:5}KB {cart_id}" for cart_id, image in sorted(images, key=lambda kv: -len(kv[1])))
+        sizes = "\n".join(f"  {len(cart) >> 10:5}KB {cart_id}" for cart_id, cart in sorted(carts, key=lambda kv: -len(kv[1])))
         raise SystemExit(f"the carts take {len(packed) >> 10}KB, but the carts partition holds {capacity >> 10}KB:\n{sizes}")
     args.out.write_bytes(packed)
 

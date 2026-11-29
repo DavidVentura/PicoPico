@@ -2,7 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from to_c import LUA_HEADER, cart_identifier, cart_sections
+from to_c import LUA_HEADER, cart_identifier, cart_sections, process_cart
 
 PICOPICO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
@@ -16,6 +16,36 @@ def cart_lua(cart: Path) -> str:
     return b'\n'.join(sections[LUA_HEADER]).decode("utf-8")
 
 
+def c_bytes(name: str, data: bytes) -> str:
+    rows = [", ".join(f"0x{b:02x}" for b in data[i:i + 16]) for i in range(0, len(data), 16)]
+    return f"static const uint8_t {name}[{max(len(data), 1)}] = {{\n    " + ",\n    ".join(rows or ["0"]) + "\n};\n"
+
+
+def c_string(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def cart_assets(cart: Path) -> str:
+    """The cart's assets as C, after its code: a CartAssets named cart_assets that the image header points at."""
+    assets = process_cart(cart_identifier(cart), cart.read_bytes())
+    name, filename = cart.stem, cart.name
+    if len(name.encode()) > 32 or len(filename.encode()) > 64:
+        sys.exit(f"{cart}: name or file name too long for CartAssets (CART_NAME_MAX, CART_FILENAME_MAX)")
+    sections = {"CART_GFX": assets.gfx, "CART_GFF": assets.gff, "CART_MAP": assets.map, "CART_SOUND": assets.sound,
+                "CART_LABEL": assets.label}
+    out = ["", "// ---- assets ----", '#include "cart_assets.h"']
+    fields = []
+    for kind, data in sections.items():
+        array = f"asset_{kind[5:].lower()}"
+        out.append(c_bytes(array, data))
+        fields.append(f"        [{kind}] = {{{array}, {len(data)}}},")
+    out += ["const CartAssets cart_assets = {",
+            f"    .name = {c_string(name)},",
+            f"    .filename = {c_string(filename)},",
+            "    .sections = {", *fields, "    },", "};", ""]
+    return "\n".join(out)
+
+
 def main():
     p = argparse.ArgumentParser(description='Compile pico-8 carts to C with lbw, for native execution')
     p.add_argument('--out-dir', type=Path, required=True)
@@ -25,7 +55,7 @@ def main():
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for cart in args.carts:
         out = args.out_dir / f'{cart_identifier(cart)}.c'
-        out.write_text(compile_source(cart_lua(cart), [CONSOLE_API], source_name=f"{cart.stem}.lua"))
+        out.write_text(compile_source(cart_lua(cart), [CONSOLE_API], source_name=f"{cart.stem}.lua") + cart_assets(cart))
         print(f'{cart} -> {out}', file=sys.stderr)
 
 

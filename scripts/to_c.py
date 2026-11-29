@@ -170,48 +170,6 @@ def _chunk(data: bytes, join: str='\n', brace_enclosed=True) -> str:
         output.append('}')
     return join.join(output)
 
-def _type(varname: str, uniq: str, data: bytes) -> str:
-    if not data:
-        return ''
-    return f'const uint8_t {varname}_{uniq}[] = {_chunk(data)};'
-
-def _ref(varname: str, uniq: str, data: bytes) -> str:
-    # an empty section has no array; a NULL pointer variable wouldn't be a constant initializer in C
-    return f'{varname}_{uniq}' if data else 'NULL'
-
-def parse_cart(fname: Path) -> str:
-    bname = cart_identifier(fname)
-    cart = process_cart(bname, fname.read_bytes())
-    return textwrap.dedent(f'''
-    {_type('gfx', bname, cart.gfx)}
-    {_type('gff', bname, cart.gff)}
-    {_type('sound', bname, cart.sound)}
-    {_type('map', bname, cart.map)}
-    {_type('label', bname, cart.label)}
-    GameCart cart_{bname} = {{
-        // name_len
-        {len(cart.name)},
-        "{cart.name}",
-        // gff_len
-        {len(cart.gff)},
-        {_ref('gff', bname, cart.gff)},
-        // gfx_len
-        {len(cart.gfx)},
-        {_ref('gfx', bname, cart.gfx)},
-        // sound_len
-        {len(cart.sound)},
-        {_ref('sound', bname, cart.sound)},
-        // map_len
-        {len(cart.map)},
-        {_ref('map', bname, cart.map)},
-        // label_len
-        {len(cart.label)},
-        {_ref('label', bname, cart.label)},
-        "{bname}",
-        "{fname.name}",
-    }};
-    ''')
-
 def parse_raw(fname: Path) -> str:
     bname = path_to_identifier(fname)
     # newlines are formatting only; every other byte is a 0-f digit
@@ -224,27 +182,15 @@ def parse_raw(fname: Path) -> str:
     ])
 
 def parse_args():
-    p = argparse.ArgumentParser(description='Embed pico-8 cart assets as C; each cart must also be compiled natively')
-    p.add_argument('--emit-artifacts', action='store_true', help='also embed the console font and HUD sprites')
-    p.add_argument('--cart-prefix', required=False, default='')
-    p.add_argument('carts', nargs='+', type=Path)
+    p = argparse.ArgumentParser(description="Embed the console's own font and HUD sprites as C; carts carry their "
+                                            "assets in their own images (compile_native_carts.py)")
     return p.parse_args()
 
 def main():
-    args = parse_args()
-    if args.emit_artifacts:
-        print(parse_raw(Path('artifacts/font.lua')))
-        print(parse_raw(Path('artifacts/hud.p8')))
+    parse_args()
+    print(parse_raw(Path('artifacts/font.lua')))
+    print(parse_raw(Path('artifacts/hud.p8')))
 
-    for cart in args.carts:
-        if not cart.is_file():
-            sys.exit(f"'{cart}' does not exist or is not a file")
-        print(parse_cart(cart))
-
-    print(f'GameCart* {args.cart_prefix}carts[] = {{')
-    for cart in args.carts:
-        print(f'&cart_{cart_identifier(cart)},')
-    print('};')
 
 if __name__ == '__main__':
     main()

@@ -53,7 +53,7 @@ if(BACKEND STREQUAL "PC")
 	# every cart, picked from the menu; z / x are O / X, arrows the d-pad, p saves a screenshot
 	find_package(SDL2 REQUIRED)
 	file(GLOB PC_CARTS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/carts/*.p8)
-	static_game_data(game_data "${PC_CARTS}")
+	static_game_data(game_data)
 	set(pc_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined
 		-DSDL_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12 -DW_SCREEN_WIDTH=512 -DW_SCREEN_HEIGHT=560)
 	add_executable(pc_pico src/entrypoint.c src/native_cart_static.c ${LBW_RUNTIME})
@@ -273,7 +273,7 @@ elseif(BACKEND STREQUAL "TEST")
 	# carts that can't live in the repository, such as ones from the BBS, as absolute paths
 	set(EXTRA_CARTS "" CACHE STRING "more .p8 carts to build test and play executables for")
 	list(APPEND TEST_CARTS ${EXTRA_CARTS})
-	static_game_data(game_data "${TEST_CARTS}")
+	static_game_data(game_data)
 	set(test_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined
 		-DTEST_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
 

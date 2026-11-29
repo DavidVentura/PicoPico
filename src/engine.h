@@ -17,9 +17,9 @@ void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_
 void render_many(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int paletteIdx, bool flip_x, bool flip_y, fix32_t width, fix32_t height);
 inline void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0);
 void reset_transparency();
-void cartParser(GameCart* parsingCart);
+void cartParser(const GameCart* parsingCart);
 // the cart whose data cartParser loaded last, for reload()
-static GameCart* loaded_cart;
+static const GameCart* loaded_cart;
 void flip();
 
 // how a running cart ends: CART_RUNNING is the main loop's first pass, run() restarts the cart, leaving

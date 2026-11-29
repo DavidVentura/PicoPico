@@ -1,6 +1,7 @@
 # Name,   Type, SubType, Offset,   Size, Flags
 nvs,      data, nvs,     ,         0x6000,
 phy_init, data, phy,     ,         0x1000,
-factory,  app,  factory, ,         1500K,
+# room for the network stack the cart downloads will need, so the carts don't have to move again
+factory,  app,  factory, ,         0x140000,
 # compiled cart images, mapped page by page: the offset must be page (64KB) aligned
-carts,    data, 0x40,    0x190000, 0x270000,
+carts,    data, 0x40,    0x150000, 0x2B0000,

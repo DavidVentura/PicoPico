@@ -40,9 +40,10 @@ bool handle_input() {
     return false;
 }
 
-static GameCart* find_cart(const char* id) {
-    for (size_t i = 0; i < sizeof(carts) / sizeof(carts[0]); i++) {
-        if (strcmp(carts[i]->native_id, id) == 0) return carts[i];
+static const GameCart* find_cart(const char* id) {
+    assert(cart_catalogue_init());
+    for (uint16_t i = 0; i < cart_count(); i++) {
+        if (strcmp(cart_at(i)->id, id) == 0) return cart_at(i);
     }
     printf("cart %s is not in the game data\n", id);
     abort();
@@ -53,7 +54,7 @@ int main() {
     setvbuf(stdout, NULL, _IONBF, 0);
     engine_init();
     settings_load();
-    GameCart* cart = find_cart(CART_ID);
+    const GameCart* cart = find_cart(CART_ID);
     printf("running %s for %d frames\n", CART_ID, FRAMES);
     // run() and load() come back here and start a cart; the frames keep counting
     handoff_select(cart);

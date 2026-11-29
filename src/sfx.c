@@ -675,10 +675,9 @@ SoundStatus sound_status(void) {
     return status;
 }
 
-void sound_load(const uint8_t* data, uint16_t len) {
-    assert(len == SOUND_SIZE);
+void sound_load(const GameCart* cart) {
     sound_lock();
-    memcpy(sound_mem, data, SOUND_SIZE);
+    cart_section_read(cart, CART_SOUND, 0, sound_mem, SOUND_SIZE);
     sound_unlock();
 }
 

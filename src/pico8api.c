@@ -39,6 +39,21 @@ void fill_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
     if (x0 < x1) memset(&row[x0 / 2], c | (c << 4), (x1 - x0 + 1) / 2);
 }
 
+// a color already through the draw palette, at a position known to be on screen
+static inline void plot(int16_t x, int16_t y, uint8_t c) {
+    uint8_t* b = &frontbuffer[y * SCREEN_WIDTH / 2 + x / 2];
+    *b = (x & 1) ? (*b & 0x0f) | (c << 4) : (*b & 0xf0) | c;
+}
+
+#define SPRITE_TRANSPARENT 0xFF
+// what each sprite color draws as: its draw palette color, or nothing when transparent; worked out once per
+// sprite instead of for every pixel. A paletteIdx other than -1 draws every opaque pixel in that color.
+static void sprite_colors(uint8_t lut[16], int paletteIdx) {
+    for (uint8_t i = 0; i < 16; i++) {
+        lut[i] = drawstate.transparent[i] ? SPRITE_TRANSPARENT : pal_map[paletteIdx != -1 ? paletteIdx : i];
+    }
+}
+
 void guarded_put_pixel(int16_t x, int16_t y, palidx_t p){
 	if(x>=0&&x<SCREEN_WIDTH && y<SCREEN_HEIGHT&&y>=0) {
 		put_pixel(x, y, p);
@@ -285,12 +300,41 @@ static void print_bits(const PrintState* ps, int16_t x, int16_t y, const uint8_t
     }
 }
 
+// the built-in font as a bitmask per glyph row, bit 0 on the left, so plain text only visits a glyph's set
+// pixels instead of its whole 8x6 cell; the font never changes once loaded
+static uint8_t font_rows[256][6];
+
+void font_rows_init(void) {
+    for (uint16_t c = 0; c < 256; c++) {
+        uint16_t cell = (c / 16) * 8 * 128 + (c % 16) * 8;
+        for (uint8_t row = 0; row < 6; row++) {
+            uint8_t bits = 0;
+            for (uint8_t col = 0; col < 8; col++) {
+                if (fontsheet.sprite_data[cell + row * 128 + col] != 0) bits |= 1 << col;
+            }
+            font_rows[c][row] = bits;
+        }
+    }
+}
+
 static void print_glyph(PrintState* ps, uint8_t c) {
     int16_t advance = glyph_width(ps, c) * ps->scale_x;
     if (ps->has_bg) {
-        for (int16_t y = ps->y - 1; y < ps->y + line_height(ps) - 1; y++) {
-            for (int16_t x = ps->x - 1; x < ps->x + advance - 1; x++) guarded_put_pixel(x, y, ps->bg);
+        for (int16_t y = ps->y - 1; y < ps->y + line_height(ps) - 1; y++) fill_span(ps->x - 1, ps->x + advance - 2, y, ps->bg);
+    }
+    if (!ps->custom_font && ps->scale_x == 1 && ps->scale_y == 1 && !ps->invert) {
+        uint8_t color = pal_map[ps->fg];
+        for (uint8_t row = 0; row < 6; row++) {
+            int16_t y = ps->y + row;
+            if (y < 0 || y >= SCREEN_HEIGHT) continue;
+            for (uint8_t bits = font_rows[c][row]; bits; bits &= bits - 1) {
+                int16_t x = ps->x + __builtin_ctz(bits);
+                if (x >= 0 && x < SCREEN_WIDTH) plot(x, y, color);
+            }
         }
+        ps->x += advance;
+        ps->right = MAX(ps->right, ps->x);
+        return;
     }
     if (ps->custom_font) {
         uint8_t rows[8];
@@ -451,57 +495,38 @@ void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t col
     }
 }
 
-void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, uint8_t cellW, uint8_t cellH, uint8_t layerFlags) {
-    if(mapX<0) return;
-    if(mapY<0) return;
-    const uint8_t sprite_count = 16;
-
-    for(uint8_t y = mapY; y < mapY+cellH; y++) {
-        int16_t ty = screenY+(y-mapY)*8;
-
-        for(uint8_t x = mapX; x < mapX+cellW; x++) {
-            uint8_t sprite = map_data[x+y*128];
-            if(sprite==0) continue;
-
-            int16_t tx = screenX+(x-mapX)*8;
-            uint8_t flags = spritesheet.flags[sprite];
-            const uint8_t xIndex = sprite % sprite_count;
-            const uint8_t yIndex = sprite / sprite_count;
-
-            if ((flags & layerFlags) == layerFlags && sprite != 0) {
-                render(&spritesheet, sprite, tx, ty, -1, false, false);
-            }
+void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t cellW, int16_t cellH, uint8_t layerFlags) {
+    for (int16_t cy = 0; cy < cellH; cy++) {
+        int16_t y = mapY + cy;
+        int16_t ty = screenY + cy * 8;
+        // cells outside the 128x64 map are empty, and cells off screen draw nothing
+        if (y < 0 || y >= 64) continue;
+        if (ty - drawstate.camera_y <= -8 || ty - drawstate.camera_y >= SCREEN_HEIGHT) continue;
+        for (int16_t cx = 0; cx < cellW; cx++) {
+            int16_t x = mapX + cx;
+            int16_t tx = screenX + cx * 8;
+            if (x < 0 || x >= 128) continue;
+            if (tx - drawstate.camera_x <= -8 || tx - drawstate.camera_x >= SCREEN_WIDTH) continue;
+            uint8_t sprite = map_data[x + y * 128];
+            if (sprite == 0) continue;
+            if ((spritesheet.flags[sprite] & layerFlags) != layerFlags) continue;
+            _fast_render(&spritesheet, (sprite % 16) * 8, (sprite / 16) * 8, tx, ty);
         }
     }
 }
 
 void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0) {
-    uint16_t val;
-
-    int16_t ymin = MAX(0, -(y0-drawstate.camera_y));
-    int16_t xmin = MAX(0, -(x0-drawstate.camera_x));
-
-    int16_t ymax = 8;
-    int16_t xmax = 8;
-
-    ymax = MAX(0, MIN(SCREEN_HEIGHT-(int16_t)(y0-drawstate.camera_y), ymax));
-    xmax = MAX(0, MIN(SCREEN_WIDTH -(int16_t)(x0-drawstate.camera_x), xmax));
-
-    xmin = MIN(xmin, xmax);
-    ymin = MIN(ymin, ymax);
-
-    if(xmin>=xmax) return;
-
-    for (uint16_t y=ymin; y<ymax; y++) {
-        int16_t screen_y = y0+y-drawstate.camera_y;
-
-        for (uint16_t x=xmin; x<xmax; x++) {
-            uint16_t screen_x = x0+x-drawstate.camera_x;
-            // if (screen_x >= SCREEN_WIDTH) break;
-            val = s->sprite_data[(sy+y)*128 + x + sx];
-            if (drawstate.transparent[val] == 0) {
-                put_pixel(screen_x, screen_y, val);
-            }
+    int16_t dx = x0 - drawstate.camera_x, dy = y0 - drawstate.camera_y;
+    int16_t xmin = MAX(0, -dx), xmax = MIN(8, SCREEN_WIDTH - dx);
+    int16_t ymin = MAX(0, -dy), ymax = MIN(8, SCREEN_HEIGHT - dy);
+    if (xmin >= xmax || ymin >= ymax) return;
+    uint8_t lut[16];
+    sprite_colors(lut, -1);
+    for (int16_t y = ymin; y < ymax; y++) {
+        const uint8_t* src = &s->sprite_data[(sy + y) * 128 + sx];
+        for (int16_t x = xmin; x < xmax; x++) {
+            uint8_t c = lut[src[x]];
+            if (c != SPRITE_TRANSPARENT) plot(dx + x, dy + y, c);
         }
     }
 }
@@ -517,13 +542,14 @@ void _render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0, i
     int16_t xmin = MAX(0, -dx), xmax = MIN(pw, SCREEN_WIDTH - dx);
     int16_t ymin = MAX(0, -dy), ymax = MIN(ph, SCREEN_HEIGHT - dy);
 
+    uint8_t lut[16];
+    sprite_colors(lut, paletteIdx);
     for (int16_t y = ymin; y < ymax; y++) {
         // flipping mirrors which sprite pixel lands here, so the sprite keeps its place on screen
         uint16_t row = (sy + (flip_y ? ph - 1 - y : y)) * 128;
         for (int16_t x = xmin; x < xmax; x++) {
-            uint8_t val = s->sprite_data[row + sx + (flip_x ? pw - 1 - x : x)];
-            if (drawstate.transparent[val] != 0) continue;
-            put_pixel(dx + x, dy + y, paletteIdx != -1 ? paletteIdx : val);
+            uint8_t c = lut[s->sprite_data[row + sx + (flip_x ? pw - 1 - x : x)]];
+            if (c != SPRITE_TRANSPARENT) plot(dx + x, dy + y, c);
         }
     }
 }
@@ -536,6 +562,8 @@ void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_
     int16_t xmin = MAX(0, -screen_x0), xmax = MIN(dw, SCREEN_WIDTH - screen_x0);
     int16_t ymin = MAX(0, -screen_y0), ymax = MIN(dh, SCREEN_HEIGHT - screen_y0);
 
+    uint8_t lut[16];
+    sprite_colors(lut, -1);
     // 16.16 steps through the source per screen pixel
     uint32_t ratio_x = ((uint32_t)sw << 16) / dw;
     uint32_t ratio_y = ((uint32_t)sh << 16) / dh;
@@ -546,10 +574,8 @@ void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_
         for (int16_t x = xmin; x < xmax; x++) {
             int16_t src_x = sx + (int16_t)(((uint32_t)(flip_x ? dw - 1 - x : x) * ratio_x) >> 16);
             if (src_x < 0 || src_x >= 128) continue;
-            uint8_t val = s->sprite_data[src_y * 128 + src_x];
-            if (drawstate.transparent[val] == 0) {
-                put_pixel(screen_x0 + x, screen_y0 + y, val);
-            }
+            uint8_t c = lut[s->sprite_data[src_y * 128 + src_x]];
+            if (c != SPRITE_TRANSPARENT) plot(screen_x0 + x, screen_y0 + y, c);
         }
     }
 }
@@ -565,7 +591,7 @@ void render_many(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int palette
 	}
 }
 
-void render(Spritesheet* s, uint16_t n, uint16_t x0, uint16_t y0, int paletteIdx, bool flip_x, bool flip_y) {
+void render(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int paletteIdx, bool flip_x, bool flip_y) {
     const uint8_t sprite_count = 16;
     const uint8_t xIndex = n % sprite_count;
     const uint8_t yIndex = n / sprite_count;

@@ -136,8 +136,7 @@ void p8_map(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t cells_w = rt_arg_opt_int(args, nargs, 4, 128);
     int16_t cells_h = rt_arg_opt_int(args, nargs, 5, 32);
     uint8_t layer_flags = rt_arg_opt_int(args, nargs, 6, 0);
-    // the map draw covers at most 63 cells per axis
-    map(map_x, map_y, screen_x, screen_y, MIN(cells_w, 63), MIN(cells_h, 63), layer_flags);
+    map(map_x, map_y, screen_x, screen_y, cells_w, cells_h, layer_flags);
     ret_none(out, nout);
 }
 

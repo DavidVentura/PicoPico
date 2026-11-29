@@ -37,6 +37,7 @@ void engine_init() {
     printf("Parsing font \n");
     assert(artifacts_font_lua_len <= sizeof(fontsheet.sprite_data));
     memcpy(fontsheet.sprite_data, artifacts_font_lua, artifacts_font_lua_len);
+    font_rows_init();
 
     printf("Parsing HUD \n");
     assert(artifacts_hud_p8_len <= sizeof(hud_sprites.sprite_data));

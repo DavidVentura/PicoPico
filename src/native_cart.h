@@ -26,8 +26,11 @@ typedef struct {
     bool runnable;
 } GameCart;
 
-// Finds the carts, once at boot; false when there are none to be found.
+// Finds the carts, at boot and again when they changed; false when there's nowhere to find them. Holding on
+// to a GameCart across a call is not allowed.
 bool cart_catalogue_init(void);
+// whether carts were installed or removed since the last call
+bool cart_catalogue_changed(void);
 // the carts, in the order the menu lists them
 uint16_t cart_count(void);
 const GameCart* cart_at(uint16_t i);

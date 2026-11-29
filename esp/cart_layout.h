@@ -27,11 +27,13 @@
 // Images are packed back to back on these boundaries rather than a page each (scripts/cart_file.py explains how
 // they run from anywhere in their page).
 #define CART_IMAGE_ALIGN 0x1000
-// the directory at the start of the partition
+// The partition starts with two copies of the directory, a sector each. A change is written to the copy not in
+// use, with the next sequence number, so losing power halfway leaves the other intact.
 #define CART_DIR_SIZE 0x1000
+#define CART_DIR_COPIES 2
 // identifies the image format, header and CartAssets included; bumped when either changes
 #define CART_MAGIC 0x32434350  // "PCC2"
-#define CART_DIR_MAGIC 0x52494443  // "CDIR"
+#define CART_DIR_MAGIC 0x32524944  // "DIR2"
 #define CART_ID_LEN 32
 
 #ifndef CART_LAYOUT_LD
@@ -55,16 +57,22 @@ typedef struct {
     uint32_t bss_size;
 } cart_image_header;
 
-// At the start of the carts partition, written by scripts/pack_carts.py.
+// At the start of each directory copy, written by scripts/pack_carts.py and the console's installer.
+typedef struct {
+    uint32_t magic;
+    // the copy with the higher one is current
+    uint32_t seq;
+    uint32_t count;
+    // CRC-32 (zlib's) of the entries; a copy that doesn't match was cut short
+    uint32_t crc;
+} cart_dir_header;
+
+// A cart file: where it starts in the partition, on a CART_IMAGE_ALIGN boundary, and its whole length.
 typedef struct {
     char id[CART_ID_LEN];
     uint32_t offset;
+    uint32_t size;
 } cart_dir_entry;
-
-typedef struct {
-    uint32_t magic;
-    uint32_t count;
-} cart_dir_header;
 #endif
 
 #endif

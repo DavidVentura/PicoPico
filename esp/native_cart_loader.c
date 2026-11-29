@@ -14,6 +14,7 @@
 #include "cart.h"
 #include "cart_layout.h"
 #include "cart_assets.h"
+#include "cart_store.h"
 #include "rt.h"
 
 static const char* TAG = "native_cart";
@@ -121,28 +122,25 @@ static bool catalogue_entry(GameCart* cart, StoredCart* where) {
 }
 
 bool cart_catalogue_init(void) {
-    carts_partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "carts");
     if (carts_partition == NULL) {
-        ESP_LOGE(TAG, "no carts partition");
-        return false;
+        if (!cart_store_open()) return false;
+        carts_partition = cart_store_partition();
     }
-    assert(carts_partition->address % CART_PAGE_SIZE == 0);
-    cart_dir_header dir;
-    ESP_ERROR_CHECK(esp_partition_read(carts_partition, 0, &dir, sizeof(dir)));
-    if (dir.magic != CART_DIR_MAGIC) {
-        ESP_LOGE(TAG, "the carts partition holds no cart directory; flash carts.bin");
-        return false;
-    }
-    catalogue = calloc(dir.count, sizeof(GameCart));
-    stored = calloc(dir.count, sizeof(StoredCart));
+    // read again after the store changed; nothing holds entries of the old one by then (the menu asks)
+    free(catalogue);
+    free(stored);
+    catalogue_count = 0;
+    uint32_t count;
+    cart_dir_entry* dir = cart_store_entries(&count);
+    catalogue = calloc(count + 1, sizeof(GameCart));
+    stored = calloc(count + 1, sizeof(StoredCart));
     assert(catalogue != NULL && stored != NULL);
-    for (uint32_t i = 0; i < dir.count; i++) {
-        cart_dir_entry entry;
-        ESP_ERROR_CHECK(esp_partition_read(carts_partition, sizeof(dir) + i * sizeof(entry), &entry, sizeof(entry)));
+    for (uint32_t i = 0; i < count; i++) {
         GameCart* cart = &catalogue[catalogue_count];
         StoredCart* where = &stored[catalogue_count];
-        snprintf(cart->id, sizeof(cart->id), "%.*s", CART_ID_LEN, entry.id);
-        where->offset = entry.offset;
+        // ids are shorter than CART_ID_LEN, which leaves room for their NUL
+        snprintf(cart->id, sizeof(cart->id), "%.*s", CART_ID_LEN - 1, dir[i].id);
+        where->offset = dir[i].offset;
         if (!catalogue_entry(cart, where)) {
             ESP_LOGW(TAG, "%s isn't a cart image this firmware can read; skipped", cart->id);
             *cart = (GameCart){0};
@@ -150,7 +148,12 @@ bool cart_catalogue_init(void) {
         }
         catalogue_count++;
     }
-    return catalogue_count > 0;
+    free(dir);
+    return true;
+}
+
+bool cart_catalogue_changed(void) {
+    return cart_store_take_changed();
 }
 
 uint16_t cart_count(void) {

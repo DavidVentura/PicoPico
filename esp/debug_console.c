@@ -5,6 +5,7 @@
 #include "soc/dport_reg.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "cart_store.h"
 
 // Lets a host drive the console over the USB serial port, one command per line:
 //   press BUTTONS [POLLS]   press for that many input polls (default 2); BUTTONS is any of l r u d o x p (pause)
@@ -19,6 +20,10 @@
 //   speaker stats           how many times the sound ran dry since boot
 //   speaker SHIFT DRIVE     drive the speaker differently while it plays: samples scaled down by 2^SHIFT (0-4),
 //                           pin drive strength DRIVE (0-3)
+//   carts                   list the cart store: "cart ID OFFSET SIZE" each, then "carts end"
+//   install ID SIZE CRC     receive a cart file (scripts/cart_file.py) of SIZE bytes and that CRC-32 into the
+//                           store as ID: after "install: ready", the raw bytes; then "install: ..." with the result
+//   remove ID               take a cart out of the store
 // Remote buttons add to the physical ones, so everything that reads input sees them.
 
 #define CONSOLE_UART UART_NUM_0
@@ -105,7 +110,66 @@ static void prof_stop() {
     prof_buckets = NULL;
 }
 
+static void console_install(char* args) {
+    char* id = strtok(args, " ");
+    char* size_text = strtok(NULL, " ");
+    char* crc_text = strtok(NULL, " ");
+    if (id == NULL || size_text == NULL || crc_text == NULL) {
+        printf("install: expected ID SIZE CRC\n");
+        return;
+    }
+    uint32_t size = strtoul(size_text, NULL, 10);
+    uint32_t crc = strtoul(crc_text, NULL, 16);
+    uint8_t* file = heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+    if (file == NULL) {
+        printf("install: no memory for %lu bytes\n", (unsigned long)size);
+        return;
+    }
+    // the sender waits for this, so no byte arrives before there's somewhere to put it
+    printf("install: ready\n");
+    uint32_t got = 0;
+    while (got < size) {
+        int n = uart_read_bytes(CONSOLE_UART, file + got, size - got, pdMS_TO_TICKS(3000));
+        if (n <= 0) break;
+        got += n;
+    }
+    if (got < size) {
+        printf("install: got %lu of %lu bytes\n", (unsigned long)got, (unsigned long)size);
+    } else if (cart_store_crc32(file, size) != crc) {
+        printf("install: the file arrived damaged\n");
+    } else {
+        uint32_t offset;
+        CartInstallResult result = cart_store_install(id, file, size, &offset);
+        if (result == INSTALL_OK) {
+            printf("install: %s installed at 0x%lx\n", id, (unsigned long)offset);
+        } else {
+            printf("install: %s\n", cart_install_result_text(result));
+        }
+    }
+    free(file);
+}
+
 static void console_command(char* line) {
+    if (strcmp(line, "carts") == 0) {
+        uint32_t count;
+        cart_dir_entry* entries = cart_store_entries(&count);
+        for (uint32_t i = 0; i < count; i++) {
+            printf("cart %.*s 0x%lx %lu\n", CART_ID_LEN, entries[i].id, (unsigned long)entries[i].offset,
+                   (unsigned long)entries[i].size);
+        }
+        free(entries);
+        printf("carts end\n");
+        return;
+    }
+    if (strncmp(line, "install ", 8) == 0) {
+        console_install(line + 8);
+        return;
+    }
+    if (strncmp(line, "remove ", 7) == 0) {
+        CartRemoveResult result = cart_store_remove(line + 7);
+        printf("remove: %s\n", result == REMOVE_OK ? "removed" : result == REMOVE_NOT_FOUND ? "no such cart" : "writing flash failed");
+        return;
+    }
     uint8_t mask;
     if (strncmp(line, "press ", 6) == 0) {
         if (!parse_buttons(line + 6, &mask)) {
@@ -205,7 +269,8 @@ static void console_task(void* arg) {
 
 void debug_console_start() {
     // the driver makes reads block; output keeps going through the same UART
-    ESP_ERROR_CHECK(uart_driver_install(CONSOLE_UART, 256, 0, 0, NULL, 0));
+    // room for a cart file's bytes to wait while the console is busy
+    ESP_ERROR_CHECK(uart_driver_install(CONSOLE_UART, 8192, 0, 0, NULL, 0));
     xTaskCreatePinnedToCore(console_task, "console", 3072, NULL, 1, NULL, 1);
 }
 

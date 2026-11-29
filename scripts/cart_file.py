@@ -9,8 +9,10 @@ or the console installing a downloaded cart) can adjust them for the image's off
   displacement shrinks by the offset.
 Calls and literal loads within the cart move with it and need nothing.
 
-Layout, little-endian: the image (header first, cart_layout.h), then RELOC_MAGIC, a count and that many image
-offsets of address words, then a count and that many image offsets of call8 instructions.
+Layout, little-endian: the image (header first, cart_layout.h), padded to 4 bytes, then RELOC_MAGIC, the number
+of address words and the number of call8s, then their image offsets in increasing order, each as the gap from
+the one before in ULEB128 (the first from 0): the words' gaps counted in words, the calls' in bytes. The lists
+are long and dense, so most gaps take a byte.
 """
 import argparse
 import re
@@ -24,7 +26,7 @@ PICOPICO = Path(__file__).resolve().parent.parent
 
 R_XTENSA_32 = 1
 R_XTENSA_SLOT0_OP = 20
-RELOC_MAGIC = 0x434C4552  # "RELC"
+RELOC_MAGIC = 0x324C4552  # "REL2"
 # the header words the linker script fills with the cart's own addresses: the entry point and its assets
 HEADER_ADDRESS_WORDS = (16, 20)
 
@@ -94,6 +96,25 @@ def relocations(elf: ELFFile, image: bytes) -> tuple[list[int], list[int]]:
     return sorted(offsets), sorted(calls)
 
 
+def uleb128(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7f
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def gaps(offsets: list[int], unit: int) -> bytes:
+    out, previous = bytearray(), 0
+    for offset in offsets:
+        assert (offset - previous) % unit == 0
+        out += uleb128((offset - previous) // unit)
+        previous = offset
+    return bytes(out)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--elf", type=Path, required=True, help="the cart linked with --emit-relocs")
@@ -104,8 +125,8 @@ def main():
     with args.elf.open("rb") as f:
         offsets, calls = relocations(ELFFile(f), image)
     padded = image + b"\0" * (-len(image) % 4)
-    args.out.write_bytes(padded + struct.pack(f"<II{len(offsets)}I", RELOC_MAGIC, len(offsets), *offsets)
-                         + struct.pack(f"<I{len(calls)}I", len(calls), *calls))
+    args.out.write_bytes(padded + struct.pack("<III", RELOC_MAGIC, len(offsets), len(calls))
+                         + gaps(offsets, 4) + gaps(calls, 1))
 
 
 if __name__ == "__main__":

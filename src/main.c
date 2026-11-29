@@ -25,6 +25,22 @@ int16_t drawMenu() {
     uint8_t first, last = 0;
     delay(10);
     while(!wants_to_quit) {
+        // carts were installed or removed: the list starts over
+        if (cart_catalogue_changed()) {
+            assert(cart_catalogue_init());
+            cartCount = cart_count();
+            highlighted = 0;
+            changed = true;
+        }
+        if (cartCount == 0) {
+            if (changed) {
+                gfx_cls(original_palette[0]);
+                _print("no carts installed", 18, 10, 60, 7);
+                changed = false;
+            }
+            flip();
+            continue;
+        }
 
         if (buttons_frame[BTN_IDX_DOWN]) {
             highlighted = (highlighted + 1) % cartCount;
@@ -199,7 +215,7 @@ int pico8_main() {
     }
     settings_load();
     if (!cart_catalogue_init()) {
-        printf("No carts found!\n");
+        printf("No cart store!\n");
         return 1;
     }
 

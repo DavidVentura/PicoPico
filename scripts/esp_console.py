@@ -5,6 +5,7 @@ Each argument is a command sent as one line, except:
   shot FILE.png     asks for the screen and saves it
   profile SECONDS   samples the game's core for that long, then prints where the time went by function;
                     with --detail FUNCTION, also that function's hot source lines and instructions
+  install FILE      sends a cart file (scripts/cart_file.py) to the console's cart store, named after the file
 """
 import argparse
 import bisect
@@ -110,6 +111,37 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
         detail(function, samples, firmware, build / "my_project.elf", counted)
 
 
+def wait_line(port: serial.Serial, prefix: str, seconds: float, log: list[str]) -> str | None:
+    """The first line starting with prefix, echoing everything until then."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        line = port.readline().decode("utf-8", "replace")
+        if not line:
+            continue
+        log.append(line)
+        sys.stdout.write(line)
+        if line.startswith(prefix):
+            return line.strip()
+    return None
+
+
+def install(port: serial.Serial, path: Path, log: list[str]):
+    data = path.read_bytes()
+    port.write(f"install {path.stem} {len(data)} {zlib.crc32(data):08x}\n".encode())
+    if wait_line(port, "install:", 10, log) != "install: ready":
+        print("install: the console didn't get ready")
+        return
+    start = time.time()
+    port.write(data)
+    port.flush()
+    # what the console says once it's placed the cart: sending takes about 1s per 11KB at 115200 baud
+    result = wait_line(port, "install:", 30, log)
+    if result is None:
+        print("install: no answer from the console")
+        return
+    print(f"({len(data) >> 10}KB in {time.time() - start:.1f}s)")
+
+
 def write_png(path: str, width: int, height: int, raw: bytes):
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -177,6 +209,9 @@ def main():
             continue
         if command.startswith("shot "):
             save_shot(port, command.split()[1])
+            continue
+        if command.startswith("install "):
+            install(port, Path(command.split(maxsplit=1)[1]), log)
             continue
         port.write(command.encode() + b"\n")
         pump(port, 0.05, log)

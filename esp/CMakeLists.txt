@@ -20,7 +20,7 @@ add_custom_command(OUTPUT ${cart_vector_asm} ${cart_vector_ld}
     DEPENDS ${PICOPICO_DIR}/scripts/cart_vector.py ${cart_headers}
     VERBATIM)
 
-idf_component_register(SRCS "hello_world_main.c" "native_cart_loader.c" ${LBW_RUNTIME} ${game_data} ${cart_vector_asm}
+idf_component_register(SRCS "hello_world_main.c" "native_cart_loader.c" "cart_store.c" ${LBW_RUNTIME} ${game_data} ${cart_vector_asm}
         INCLUDE_DIRS ".." ${LBW_INCLUDE_DIRS} "${GENERATED_DIR}"
         LDFRAGMENTS "linker.lf"
         REQUIRES ${requires})

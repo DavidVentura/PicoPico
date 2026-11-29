@@ -26,7 +26,12 @@ bool cart_catalogue_init(void) {
         // linked against these very headers
         c->runnable = true;
     }
-    return static_cart_count > 0;
+    return true;
+}
+
+// the carts linked in are all there is
+bool cart_catalogue_changed(void) {
+    return false;
 }
 
 uint16_t cart_count(void) {

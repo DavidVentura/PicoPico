@@ -1,4 +1,5 @@
-"""Packs cart files (scripts/cart_file.py) into the carts partition: a directory, then the files back to back.
+"""Packs cart files (scripts/cart_file.py) into the carts partition: the directory's two copies, then the files
+back to back. It's the store the console installs into, filled in advance.
 
 Each file is placed on a CART_IMAGE_ALIGN boundary and its own addresses adjusted for where in its flash page
 it lands, as the console does when it installs a cart. The relocations stay with the image, so a cart can be
@@ -7,10 +8,11 @@ moved again later.
 import argparse
 import re
 import struct
+import zlib
 from pathlib import Path
 
 PICOPICO = Path(__file__).resolve().parent.parent
-RELOC_MAGIC = 0x434C4552
+RELOC_MAGIC = 0x324C4552
 # cart_image_header: the word holding the offset into its page the image was adjusted for, and its size
 LINK_OFFSET_WORD = 8
 IMAGE_SIZE_WORD = 12
@@ -38,12 +40,29 @@ def relocations(cart: bytes) -> tuple[list[int], list[int]]:
     """Image offsets of the cart's address words and of its call8s into the vector (scripts/cart_file.py)."""
     image_size = struct.unpack_from("<I", cart, IMAGE_SIZE_WORD)[0]
     at = align(image_size, 4)
-    magic, count = struct.unpack_from("<II", cart, at)
+    magic, word_count, call_count = struct.unpack_from("<III", cart, at)
     assert magic == RELOC_MAGIC, "no relocations after the image; is it a cart file?"
-    words = list(struct.unpack_from(f"<{count}I", cart, at + 8))
-    at += 8 + 4 * count
-    (count,) = struct.unpack_from("<I", cart, at)
-    return words, list(struct.unpack_from(f"<{count}I", cart, at + 4))
+    at += 12
+
+    def offsets(count: int, unit: int) -> list[int]:
+        nonlocal at
+        out, previous = [], 0
+        for _ in range(count):
+            value, shift = 0, 0
+            while True:
+                byte = cart[at]
+                at += 1
+                value |= (byte & 0x7f) << shift
+                shift += 7
+                if not byte & 0x80:
+                    break
+            previous += value * unit
+            out.append(previous)
+        return out
+
+    words, calls = offsets(word_count, 4), offsets(call_count, 1)
+    assert at == len(cart), "bytes after the relocations"
+    return words, calls
 
 
 def place(cart: bytes, in_page: int) -> bytes:
@@ -69,19 +88,23 @@ def pack(carts: list[tuple[str, bytes]]) -> bytes:
     page = layout_constant("CART_PAGE_SIZE")
     id_len = layout_constant("CART_ID_LEN")
     dir_size = layout_constant("CART_DIR_SIZE")
+    files_start = dir_size * layout_constant("CART_DIR_COPIES")
     step = layout_constant("CART_IMAGE_ALIGN")
-    directory = struct.pack("<II", layout_constant("CART_DIR_MAGIC"), len(carts))
+    entries = b""
     body = bytearray()
     for cart_id, cart in carts:
         encoded = cart_id.encode()
         assert len(encoded) < id_len, f"cart id {cart_id} is too long"
-        offset = align(dir_size + len(body), step)
-        body += b"\xff" * (offset - dir_size - len(body))
-        directory += struct.pack(f"<{id_len}sI", encoded, offset)
+        offset = align(files_start + len(body), step)
+        body += b"\xff" * (offset - files_start - len(body))
+        entries += struct.pack(f"<{id_len}sII", encoded, offset, len(cart))
         # the partition starts on a page, so the offset in it is the offset in the page
         body += place(cart, offset % page)
+    # the first copy, as the first in its sequence; the second stays erased until the console writes it
+    directory = struct.pack("<IIII", layout_constant("CART_DIR_MAGIC"), 1, len(carts), zlib.crc32(entries)) + entries
     assert len(directory) <= dir_size, "too many carts for the directory"
-    return directory + b"\xff" * (dir_size - len(directory)) + bytes(body)
+    erased = b"\xff" * (files_start - len(directory))
+    return directory + erased + bytes(body)
 
 
 def main():

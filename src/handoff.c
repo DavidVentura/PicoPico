@@ -1,0 +1,72 @@
+// Which cart starts next, and what a cart that load()ed it hands over: the parameter stat(6) reads, and a
+// breadcrumb, the pause menu entry that goes back to the cart that called load().
+
+// pico-8's limit on load()'s parameter
+#define HANDOFF_PARAM_MAX 1024
+// what the pause menu shows of a breadcrumb
+#define BREADCRUMB_MAX 16
+
+typedef struct {
+    GameCart* cart;
+    char param[HANDOFF_PARAM_MAX + 1];
+    // NULL when there is nothing to go back to
+    GameCart* breadcrumb_cart;
+    char breadcrumb[BREADCRUMB_MAX + 1];
+} Handoff;
+
+static Handoff handoff;
+
+// a cart picked from the console's menu: no parameter and no way back
+void handoff_select(GameCart* cart) {
+    handoff = (Handoff){.cart = cart};
+}
+
+static void copy_text(char* dst, size_t size, const uint8_t* text, uint16_t len) {
+    size_t n = len < size - 1 ? len : size - 1;
+    // the breadcrumb hands no text, as NULL
+    if (n > 0) memcpy(dst, text, n);
+    dst[n] = '\0';
+}
+
+// ends the running cart and starts `cart`; an empty breadcrumb leaves no way back
+_Noreturn void handoff_load(GameCart* cart, const uint8_t* param, uint16_t param_len, const uint8_t* breadcrumb,
+                            uint16_t breadcrumb_len) {
+    GameCart* caller = loaded_cart;
+    handoff_select(cart);
+    copy_text(handoff.param, sizeof(handoff.param), param, param_len);
+    if (breadcrumb_len > 0) {
+        handoff.breadcrumb_cart = caller;
+        copy_text(handoff.breadcrumb, sizeof(handoff.breadcrumb), breadcrumb, breadcrumb_len);
+    }
+    cart_end(CART_LOAD);
+}
+
+typedef struct {
+    const uint8_t* text;
+    uint16_t len;
+} CartName;
+
+// a name as carts write it, down to what identifies the cart: "#sabre_duel", "sabre_duel.p8" and
+// "sabre_duel.p8.png" all name sabre_duel, and BBS versions ("loop-4") name their cart without the version
+static CartName cart_name_stem(const uint8_t* text, uint16_t len) {
+    if (len > 0 && text[0] == '#') {
+        text++;
+        len--;
+    }
+    if (len >= 7 && memcmp(text + len - 7, ".p8.png", 7) == 0) len -= 7;
+    else if (len >= 3 && memcmp(text + len - 3, ".p8", 3) == 0) len -= 3;
+    uint16_t digits = len;
+    while (digits > 0 && text[digits - 1] >= '0' && text[digits - 1] <= '9') digits--;
+    if (digits > 0 && digits < len && text[digits - 1] == '-') len = digits - 1;
+    return (CartName){text, len};
+}
+
+// the bundled cart a name refers to, or NULL
+GameCart* cart_by_name(const uint8_t* text, uint16_t len) {
+    CartName wanted = cart_name_stem(text, len);
+    for (size_t i = 0; i < sizeof(carts) / sizeof(carts[0]); i++) {
+        CartName have = cart_name_stem((const uint8_t*)carts[i]->filename, strlen(carts[i]->filename));
+        if (have.len == wanted.len && memcmp(have.text, wanted.text, wanted.len) == 0) return carts[i];
+    }
+    return NULL;
+}

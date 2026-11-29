@@ -38,6 +38,8 @@ struct GameCart {
 
     // names the cart's natively compiled code for native_cart_load
     const char* native_id;
+    // the file it came from, which load(), reload() and ls() name it by
+    const char* filename;
 };
 
 

@@ -51,10 +51,11 @@ static uint32_t mapped_image_len;
 
 static void map_window(uint32_t vaddr, uint32_t paddr, uint32_t len) {
     len = (len + CART_PAGE_SIZE - 1) & ~(CART_PAGE_SIZE - 1);
-    // the windows are outside what esp_mm hands out; finding them mapped means something else claimed them
-    esp_paddr_t existing;
+    // the windows are outside what esp_mm hands out; finding them mapped means something else claimed them.
+    // Asked of the MMU itself: esp_mmu_vaddr_to_paddr logs an error for every address that isn't mapped.
+    uint32_t existing;
     mmu_target_t target;
-    if (esp_mmu_vaddr_to_paddr((void*)vaddr, &existing, &target) == ESP_OK) {
+    if (mmu_hal_vaddr_to_paddr(0, vaddr, &existing, &target)) {
         ESP_LOGE(TAG, "cart window 0x%08lx is already mapped", vaddr);
         abort();
     }
@@ -87,6 +88,8 @@ bool native_cart_load(const char* id) {
         ESP_LOGE(TAG, "no carts partition");
         return false;
     }
+    // so an image's offset in the partition is its offset in its flash page
+    assert(part->address % CART_PAGE_SIZE == 0);
     uint32_t offset;
     if (!find_image(part, id, &offset)) return false;
 
@@ -101,7 +104,14 @@ bool native_cart_load(const char* id) {
                  id, header.abi, cart_vector[0]);
         return false;
     }
-    if (header.image_size > CART_IMAGE_MAX || header.bss_start + header.bss_size > CART_RAM_ADDR + CART_RAM_SIZE) {
+    uint32_t image_paddr = part->address + offset;
+    uint32_t in_page = image_paddr % CART_PAGE_SIZE;
+    if (header.link_offset != in_page) {
+        ESP_LOGE(TAG, "cart %s was linked to start 0x%lx into its flash page but starts 0x%lx in; flash carts.bin from this build",
+                 id, header.link_offset, in_page);
+        return false;
+    }
+    if (in_page + header.image_size > CART_IMAGE_MAX || header.bss_start + header.bss_size > CART_RAM_ADDR + CART_RAM_SIZE) {
         ESP_LOGE(TAG, "cart %s doesn't fit its windows", id);
         return false;
     }
@@ -111,12 +121,12 @@ bool native_cart_load(const char* id) {
     ESP_ERROR_CHECK(esp_mmu_vaddr_to_paddr((void*)cart_vector, &vector_paddr, &target));
     assert(vector_paddr % CART_PAGE_SIZE == 0);
     map_window(CART_VECTOR_VADDR, vector_paddr, CART_PAGE_SIZE);
-    uint32_t image_paddr = part->address + offset;
-    map_window(CART_TEXT_VADDR, image_paddr, header.image_size);
-    map_window(CART_RODATA_VADDR, image_paddr, header.image_size);
-    mapped_image_len = (header.image_size + CART_PAGE_SIZE - 1) & ~(CART_PAGE_SIZE - 1);
+    // whole pages, so the image's neighbours in them are mapped too; it was linked for its place among them
+    map_window(CART_TEXT_VADDR, image_paddr - in_page, in_page + header.image_size);
+    map_window(CART_RODATA_VADDR, image_paddr - in_page, in_page + header.image_size);
+    mapped_image_len = (in_page + header.image_size + CART_PAGE_SIZE - 1) & ~(CART_PAGE_SIZE - 1);
 
-    memcpy((void*)CART_RAM_ADDR, (const uint8_t*)CART_RODATA_VADDR + header.data_offset, header.data_size);
+    memcpy((void*)CART_RAM_ADDR, (const uint8_t*)CART_RODATA_VADDR + in_page + header.data_offset, header.data_size);
     memset((void*)header.bss_start, 0, header.bss_size);
     // scripts/esp_console.py reads this line to find the cart's symbols, so it's printed whatever the log level
     printf("native_cart: cart %s: %lu bytes mapped, %lu bytes of RAM\n", id, header.image_size, header.data_size + header.bss_size);

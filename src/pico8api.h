@@ -9,6 +9,8 @@ Spritesheet fontsheet;
 uint8_t map_data[64 * 128];
 uint32_t bootup_time;
 palidx_t frontbuffer[SCREEN_WIDTH/2*SCREEN_HEIGHT];
+// where drawing goes: the screen, or upper memory when a cart moves it there with poke(0x5f55)
+palidx_t* draw_target = frontbuffer;
 
 color_t palette[] = {
     to_rgb565(0, 0, 0),         //	black

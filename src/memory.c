@@ -1,7 +1,22 @@
+#include "rt.h"
+
 // pico-8's memory map, which peek, poke, memcpy and print's poke commands go through
 
 // The engine keeps its state unpacked (one byte per sprite pixel, map cells in a 128x64 array), so the
 // documented memory layout is translated on access rather than stored.
+
+#define SCREEN_ADDR_REGISTER 0x5f55
+
+// pico-8 0.2.4's screen address register: drawing goes to the 8KB at value << 8
+static void set_draw_target(uint8_t value) {
+    if (value == 0x60) {
+        draw_target = frontbuffer;
+        return;
+    }
+    // the sprite sheet is kept unpacked, so of the rest only upper memory has the screen's layout
+    if (value < 0x80 || value > 0xe0) rt_error("poke(0x5f55, 0x%02x): drawing goes to the screen or upper memory only", value);
+    draw_target = &upper_ram[(value << 8) - UPPER_RAM_START];
+}
 
 static uint8_t mem_read(uint16_t addr) {
     if (addr < 0x2000) {
@@ -58,6 +73,7 @@ static void mem_write(uint16_t addr, uint8_t value) {
     if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {
         ram[addr - 0x4300] = value;
         if (addr >= CARTDATA_ADDR && addr < CARTDATA_ADDR + CARTDATA_SIZE) cartdata_touch();
+        if (addr == SCREEN_ADDR_REGISTER) set_draw_target(value);
         return;
     }
     if (addr >= UPPER_RAM_START) {
@@ -71,16 +87,12 @@ static void mem_write(uint16_t addr, uint8_t value) {
     // writes to unemulated memory (the draw-state registers) have no effect
 }
 
-// The loaded cart's own byte at addr, below 0x4300, as reload() copies it back: the cart's sections are kept
-// in the engine's unpacked forms, so the layout is translated like mem_read's.
+// A cart's own byte at addr, below 0x4300, as reload() copies it back from the cart's sections.
 static uint8_t rom_read(const GameCart* cart, uint16_t addr) {
     assert(addr < 0x4300);
     if (addr < 0x2000) {
-        // two pixels per byte, low nibble on the left; the lower half doubles as the map's bottom half
-        uint16_t pixel = addr * 2;
-        uint8_t left = pixel < cart->gfx_len ? cart->gfx[pixel] : 0;
-        uint8_t right = pixel + 1 < cart->gfx_len ? cart->gfx[pixel + 1] : 0;
-        return left | (right << 4);
+        // kept in pico-8's layout, two pixels per byte; the lower half doubles as the map's bottom half
+        return addr < cart->gfx_len ? cart->gfx[addr] : 0;
     }
     if (addr < 0x3000) {
         uint16_t i = addr - 0x2000;

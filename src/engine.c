@@ -9,7 +9,6 @@ static uint8_t  ms_delay = 33;
 static uint32_t frame_start_time;
 static uint32_t frame_end_time;
 
-#include "parser.c"
 //#include "synth.c"
 #include "hud.c"
 #include "sfx.c"
@@ -17,6 +16,7 @@ static uint32_t frame_end_time;
 #include "memory.c"
 #include "pico8api.c"
 #include "settings.c"
+#include "handoff.c"
 #include "pause_menu.c"
 #include "cart_api.c"
 #include <string.h>
@@ -32,6 +32,7 @@ static DrawState_t drawstate_at_boot;
 
 void engine_boot_look(void) {
     drawstate = drawstate_at_boot;
+    draw_target = frontbuffer;
     memcpy(pal_map, orig_pal_map, sizeof(pal_map));
     memcpy(palette, original_palette, sizeof(palette));
     reset_transparency();
@@ -41,6 +42,10 @@ void engine_reset_cart(void) {
     engine_boot_look();
     pause_menu_forget();
     memset(ram, 0, sizeof(ram));
+    // the registers that place the sprite sheet, screen and map start where pico-8 boots with them
+    mem_write(0x5f54, 0x00);
+    mem_write(SCREEN_ADDR_REGISTER, 0x60);
+    mem_write(0x5f56, 0x20);
     memset(upper_ram, 0, 0x10000 - UPPER_RAM_START);
     gfx_cls(0);
     sound_apply((SoundCommand){.kind = SOUND_STOP_ALL_SFX});
@@ -75,17 +80,27 @@ static void copy_section(uint8_t* dst, size_t dst_size, const uint8_t* section, 
 	memcpy(dst, section, len);
 }
 
+// pixels stored two to a byte, the left one in the low nibble, spread to a byte each as the engine keeps them
+void unpack_pixels(uint8_t* dst, size_t dst_pixels, const uint8_t* packed, uint16_t len) {
+    assert(len * 2u <= dst_pixels);
+    for (uint16_t i = 0; i < len; i++) {
+        dst[i * 2] = packed[i] & 0x0f;
+        dst[i * 2 + 1] = packed[i] >> 4;
+    }
+    memset(dst + len * 2, 0, dst_pixels - len * 2);
+}
+
 void cartParser(GameCart* parsingCart) {
 	loaded_cart = parsingCart;
-	copy_section(spritesheet.sprite_data, sizeof(spritesheet.sprite_data), parsingCart->gfx, parsingCart->gfx_len);
+	unpack_pixels(spritesheet.sprite_data, sizeof(spritesheet.sprite_data), parsingCart->gfx, parsingCart->gfx_len);
+	// a cart whose sections are short has zeros past them, as in pico-8, not the last cart's data
+	memset(spritesheet.flags, 0, sizeof(spritesheet.flags));
+	memset(map_data, 0, sizeof(map_data));
 	copy_section(spritesheet.flags, sizeof(spritesheet.flags), parsingCart->gff, parsingCart->gff_len);
 	copy_section(map_data, sizeof(map_data), parsingCart->map, parsingCart->map_len);
-
-	if (parsingCart->gfx_len > (64*128)) { // 64 half-sized lines (128bytes) == 32 256 lines
-										   // these are LSB and have to be flipped
-		for(uint16_t i=32; i<(parsingCart->gfx_len/256); i++) {
-			mapParser(parsingCart->gfx+(i*256), i, map_data);
-		}
+	// the map's bottom half is the sprite sheet's: the same bytes, from 0x1000
+	if (parsingCart->gfx_len > 0x1000) {
+		memcpy(map_data + 0x1000, parsingCart->gfx + 0x1000, parsingCart->gfx_len - 0x1000);
 	}
 	sound_load(parsingCart->sound, parsingCart->sound_len);
 }

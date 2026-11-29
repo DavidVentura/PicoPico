@@ -22,9 +22,9 @@ void cartParser(GameCart* parsingCart);
 static GameCart* loaded_cart;
 void flip();
 
-// how a running cart ends: CART_RUNNING is the main loop's first pass, run() restarts the cart, and leaving
-// through the pause menu exits to the cart menu
-typedef enum { CART_RUNNING, CART_RESTART, CART_EXIT } CartEnd;
+// how a running cart ends: CART_RUNNING is the main loop's first pass, run() restarts the cart, leaving
+// through the pause menu exits to the cart menu, and load() starts the cart the handoff names
+typedef enum { CART_RUNNING, CART_RESTART, CART_EXIT, CART_LOAD } CartEnd;
 _Noreturn void cart_end(CartEnd how);
 // the machine as pico-8 starts a cart: drawing state, palettes, memory and sound
 void engine_reset_cart(void);

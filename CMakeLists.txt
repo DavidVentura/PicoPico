@@ -283,14 +283,15 @@ elseif(BACKEND STREQUAL "TEST")
 		string(REPLACE "-" "_" cart_name ${cart_name})
 		set(test_name test_native_${cart_name})
 		add_executable(${test_name} tests/test_native_cart.c src/native_cart_static.c ${LBW_RUNTIME})
-		link_static_carts(${test_name} test "${cart}" ${test_compile_options})
+		# every cart, so one can load() another
+		link_static_carts(${test_name} test "${TEST_CARTS}" ${test_compile_options})
 		add_test(NAME ${test_name} COMMAND ${test_name})
 		set_tests_properties(${test_name} PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
 
 		# the same cart under tests/play.c: scripted input and screenshots
 		set(play_name play_${cart_name})
 		add_executable(${play_name} tests/play.c src/native_cart_static.c ${LBW_RUNTIME})
-		link_static_carts(${play_name} test "${cart}" ${test_compile_options})
+		link_static_carts(${play_name} test "${TEST_CARTS}" ${test_compile_options})
 
 		native_cart_sources(cart_c ${cart})
 		get_filename_component(cart_id ${cart_c} NAME_WE)

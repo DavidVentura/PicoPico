@@ -21,20 +21,36 @@ uint8_t rt_peek(uint16_t addr) {
     return mem_read(addr);
 }
 
+// peek, peek2 and peek4: the value of `width` bytes at an address, little-endian; given a count, that many
+// values from consecutive addresses (pico-8 0.2), as carts read back a save in one call
+static void peek_values(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs, const char* name,
+                        uint8_t width) {
+    uint16_t addr = (uint16_t)rt_arg_int(args, nargs, 0, name);
+    int16_t n = rt_arg_opt_int(args, nargs, 1, 1);
+    // only the values the caller takes are read
+    uint16_t count = n <= 0 ? 0 : nout == RT_MULTRET ? (uint16_t)n : MIN((uint16_t)n, nout);
+    rt_value inline_values[8];
+    rt_value* values = count <= 8 ? inline_values : malloc(count * sizeof(rt_value));
+    assert(values != NULL);
+    for (uint16_t i = 0; i < count; i++) {
+        uint32_t v = 0;
+        for (uint8_t b = 0; b < width; b++) v |= (uint32_t)mem_read(addr + i * width + b) << (8 * b);
+        values[i] = width == 4 ? RT_NUM_BITS(v) : width == 2 ? RT_INT((int16_t)v) : RT_INT(v);
+    }
+    rt_return(out, nout, values, count);
+    if (values != inline_values) free(values);
+}
+
 void p8_peek(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    ret_int(out, nout, mem_read((uint16_t)rt_arg_int(args, nargs, 0, "peek")));
+    peek_values(out, nout, args, nargs, "peek", 1);
 }
 
 void p8_peek2(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0, "peek2");
-    ret_int(out, nout, (int16_t)(mem_read(a) | (mem_read(a + 1) << 8)));
+    peek_values(out, nout, args, nargs, "peek2", 2);
 }
 
 void p8_peek4(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0, "peek4");
-    uint32_t v = 0;
-    for (uint8_t i = 0; i < 4; i++) v |= (uint32_t)mem_read(a + i) << (8 * i);
-    ret_value(out, nout, RT_NUM_BITS(v));
+    peek_values(out, nout, args, nargs, "peek4", 4);
 }
 
 void p8_poke(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -83,16 +99,59 @@ void p8_memset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
     ret_none(out, nout);
 }
 
-// reload(dest, source, length): copies the cart's own data back into memory; without arguments, all of it
+// reload(dest, source, length, [file]): copies a cart's data into memory, the running cart's unless a file
+// names another; without arguments, all of the running cart's
 void p8_reload(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     ret_none(out, nout);
-    if (nargs > 3 && args[3].tag != RT_NIL) rt_error("reload: reading another cart's file isn't supported");
+    GameCart* cart = loaded_cart;
+    if (nargs > 3 && args[3].tag != RT_NIL) {
+        if (args[3].tag != RT_STR) rt_error("reload: the file must be a string");
+        cart = cart_by_name(rt_str_data(args[3]), rt_str_len(args[3]));
+        // like a file that isn't there: carts probe for the files they might have
+        if (cart == NULL) return;
+    }
     uint16_t dst = (uint16_t)rt_arg_opt_int(args, nargs, 0, 0);
     uint16_t src = (uint16_t)rt_arg_opt_int(args, nargs, 1, 0);
     int16_t len = rt_arg_opt_int(args, nargs, 2, 0x4300);
     if (len <= 0) return;
     if (src + len > 0x4300) rt_error("reload: 0x%x+0x%x reaches past the cart's data into its code", src, len);
-    for (int16_t i = 0; i < len; i++) mem_write(dst + i, rom_read(loaded_cart, src + i));
+    for (int16_t i = 0; i < len; i++) mem_write(dst + i, rom_read(cart, src + i));
+}
+
+// The carts are read-only flash images, so cstore writes nothing, as pico-8 does for carts it can't write
+// (ones on the BBS). Carts that care read back what they stored.
+void p8_cstore(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    ret_none(out, nout);
+}
+
+// load(file, [breadcrumb], [param]): ends this cart and starts the named one; false when there's no such cart
+void p8_load(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    if (nargs < 1 || args[0].tag != RT_STR) rt_error("load: the file must be a string");
+    GameCart* cart = cart_by_name(rt_str_data(args[0]), rt_str_len(args[0]));
+    if (cart == NULL) {
+        ret_value(out, nout, RT_FALSE_V);
+        return;
+    }
+    rt_value breadcrumb = nargs > 1 ? args[1] : RT_NIL_V;
+    rt_value param = nargs > 2 ? args[2] : RT_NIL_V;
+    if (breadcrumb.tag != RT_STR && breadcrumb.tag != RT_NIL) rt_error("load: the breadcrumb must be a string");
+    if (param.tag != RT_STR && param.tag != RT_NIL) rt_error("load: the parameter must be a string");
+    handoff_load(cart,
+                 param.tag == RT_STR ? rt_str_data(param) : NULL, param.tag == RT_STR ? rt_str_len(param) : 0,
+                 breadcrumb.tag == RT_STR ? rt_str_data(breadcrumb) : NULL,
+                 breadcrumb.tag == RT_STR ? rt_str_len(breadcrumb) : 0);
+}
+
+// the bundled carts, by the file names load() and reload() take
+void p8_ls(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    rt_value files = rt_table_new(sizeof(carts) / sizeof(carts[0]), 0);
+    for (size_t i = 0; i < sizeof(carts) / sizeof(carts[0]); i++) {
+        rt_value name = rt_str_new((const uint8_t*)carts[i]->filename, strlen(carts[i]->filename));
+        rt_rawset(files, RT_INT(i + 1), name);
+        rt_release(&name);
+    }
+    ret_value(out, nout, files);
+    rt_release(&files);
 }
 
 // ---- drawing ----
@@ -136,8 +195,9 @@ void p8_map(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t map_y = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t screen_x = rt_arg_opt_int(args, nargs, 2, 0);
     int16_t screen_y = rt_arg_opt_int(args, nargs, 3, 0);
+    // without a size, the whole map, its bottom half (shared with the sprite sheet) included
     int16_t cells_w = rt_arg_opt_int(args, nargs, 4, 128);
-    int16_t cells_h = rt_arg_opt_int(args, nargs, 5, 32);
+    int16_t cells_h = rt_arg_opt_int(args, nargs, 5, 64);
     uint8_t layer_flags = rt_arg_opt_int(args, nargs, 6, 0);
     map(map_x, map_y, screen_x, screen_y, cells_w, cells_h, layer_flags);
     ret_none(out, nout);
@@ -543,6 +603,22 @@ void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     // 16..26 are deprecated aliases of 46..56
     if (n >= 16 && n <= 26) n += 30;
     switch (n) {
+        case 6: { // the parameter load() handed this cart
+            rt_value param = rt_str_new((const uint8_t*)handoff.param, strlen(handoff.param));
+            ret_value(out, nout, param);
+            rt_release(&param);
+            return;
+        }
+        // the devkit keyboard: this console has none, so no key is ever down and nothing was typed
+        case 28: case 30:
+            ret_value(out, nout, RT_FALSE_V);
+            return;
+        case 31: {
+            rt_value typed = rt_str_new((const uint8_t*)"", 0);
+            ret_value(out, nout, typed);
+            rt_release(&typed);
+            return;
+        }
         case 46: case 47: case 48: case 49: // sfx id on channels 0..3
             ret_int(out, nout, sound_status().sfx[n - 46]);
             return;

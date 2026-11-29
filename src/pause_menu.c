@@ -20,7 +20,9 @@ typedef struct {
 
 static MenuItem menu_items[MENU_ITEM_SLOTS];
 
-typedef enum { ENTRY_CONTINUE, ENTRY_ITEM, ENTRY_VOLUME, ENTRY_BRIGHTNESS, ENTRY_RESET, ENTRY_EXIT } EntryKind;
+typedef enum {
+    ENTRY_CONTINUE, ENTRY_ITEM, ENTRY_BREADCRUMB, ENTRY_VOLUME, ENTRY_BRIGHTNESS, ENTRY_RESET, ENTRY_EXIT
+} EntryKind;
 
 typedef struct {
     EntryKind kind;
@@ -28,11 +30,11 @@ typedef struct {
 } MenuEntry;
 
 typedef struct {
-    MenuEntry entries[MENU_ITEM_SLOTS + 5];
+    MenuEntry entries[MENU_ITEM_SLOTS + 6];
     uint8_t count;
 } MenuEntries;
 
-typedef enum { MENU_STAY, MENU_CONTINUE, MENU_RESET, MENU_EXIT, MENU_CALLBACK, MENU_ADJUST } MenuOutcome;
+typedef enum { MENU_STAY, MENU_CONTINUE, MENU_RESET, MENU_EXIT, MENU_BACK, MENU_CALLBACK, MENU_ADJUST } MenuOutcome;
 
 typedef struct {
     MenuOutcome outcome;
@@ -63,12 +65,13 @@ void pause_menu_forget(void) {
     memset(menu_items, 0, sizeof(menu_items));
 }
 
-static MenuEntries menu_entries(const MenuItem items[MENU_ITEM_SLOTS]) {
+static MenuEntries menu_entries(const MenuItem items[MENU_ITEM_SLOTS], bool has_breadcrumb) {
     MenuEntries e = {.count = 0};
     e.entries[e.count++] = (MenuEntry){ENTRY_CONTINUE, 0};
     for (uint8_t i = 0; i < MENU_ITEM_SLOTS; i++) {
         if (items[i].used) e.entries[e.count++] = (MenuEntry){ENTRY_ITEM, i};
     }
+    if (has_breadcrumb) e.entries[e.count++] = (MenuEntry){ENTRY_BREADCRUMB, 0};
     e.entries[e.count++] = (MenuEntry){ENTRY_VOLUME, 0};
     e.entries[e.count++] = (MenuEntry){ENTRY_BRIGHTNESS, 0};
     e.entries[e.count++] = (MenuEntry){ENTRY_RESET, 0};
@@ -102,6 +105,8 @@ static MenuStep menu_step(const MenuEntries* e, uint8_t selected, const uint8_t 
             return (MenuStep){.outcome = confirm ? MENU_RESET : MENU_STAY, .selected = selected};
         case ENTRY_EXIT:
             return (MenuStep){.outcome = confirm ? MENU_EXIT : MENU_STAY, .selected = selected};
+        case ENTRY_BREADCRUMB:
+            return (MenuStep){.outcome = confirm ? MENU_BACK : MENU_STAY, .selected = selected};
     }
     assert(false);
 }
@@ -109,6 +114,7 @@ static MenuStep menu_step(const MenuEntries* e, uint8_t selected, const uint8_t 
 // "brightness < 10 >" is the longest built-in label
 #define MENU_TEXT_MAX 17
 _Static_assert(MENU_LABEL_MAX <= MENU_TEXT_MAX, "menuitem labels are copied into MenuLabel");
+_Static_assert(BREADCRUMB_MAX <= MENU_TEXT_MAX, "breadcrumbs are copied into MenuLabel");
 
 typedef struct {
     char text[MENU_TEXT_MAX + 1];
@@ -127,6 +133,7 @@ static MenuLabel menu_entry_label(const MenuEntry* entry) {
         case ENTRY_CONTINUE: return menu_label_text("continue");
         case ENTRY_RESET: return menu_label_text("reset cart");
         case ENTRY_EXIT: return menu_label_text("exit");
+        case ENTRY_BREADCRUMB: return menu_label_text(handoff.breadcrumb);
         case ENTRY_VOLUME:
             label.len = snprintf(label.text, sizeof(label.text), "volume < %u >", setting_level(SETTING_VOLUME));
             return label;
@@ -161,10 +168,11 @@ typedef struct {
     DrawState_t draw;
     palidx_t pal_map[16];
     color_t palette[16];
+    palidx_t* target;
 } CartLook;
 
 static CartLook cart_look_save(void) {
-    CartLook look = {.draw = drawstate};
+    CartLook look = {.draw = drawstate, .target = draw_target};
     memcpy(look.pal_map, pal_map, sizeof(look.pal_map));
     memcpy(look.palette, palette, sizeof(look.palette));
     return look;
@@ -172,6 +180,7 @@ static CartLook cart_look_save(void) {
 
 static void cart_look_restore(const CartLook* look) {
     drawstate = look->draw;
+    draw_target = look->target;
     memcpy(pal_map, look->pal_map, sizeof(pal_map));
     memcpy(palette, look->palette, sizeof(palette));
 }
@@ -201,7 +210,7 @@ static void pause_menu_run(void) {
     MenuOutcome outcome = MENU_STAY;
     while (outcome == MENU_STAY && !wants_to_quit) {
         // entries can change under the menu: a callback may add or remove items
-        MenuEntries entries = menu_entries(menu_items);
+        MenuEntries entries = menu_entries(menu_items, handoff.breadcrumb_cart != NULL);
         selected = MIN(selected, entries.count - 1);
         memcpy(frontbuffer, frozen, sizeof(frontbuffer));
         engine_boot_look();
@@ -226,6 +235,8 @@ static void pause_menu_run(void) {
     bootup_time += now() - paused_at;
     if (outcome == MENU_RESET) cart_end(CART_RESTART);
     if (outcome == MENU_EXIT) cart_end(CART_EXIT);
+    // back to the cart that loaded this one, as it would start from the console's menu
+    if (outcome == MENU_BACK) handoff_load(handoff.breadcrumb_cart, NULL, 0, NULL, 0);
 }
 
 // called after each frame's input poll

@@ -43,9 +43,9 @@ def cart_sections(data: bytes) -> dict:
 def process_cart(name: str, data: bytes) -> GameCart:
     sections = cart_sections(data)
     return GameCart(name=name,
-                    gfx=to_char_value(b''.join(sections.get(b'__gfx__', []))),
+                    gfx=pack_pixels(to_char_value(b''.join(sections.get(b'__gfx__', [])))),
                     gff=hex_digits_to_bytes(b''.join(sections.get(b'__gff__', []))),
-                    label=label_pixels(b''.join(sections.get(LABEL_HEADER, []))),
+                    label=pack_pixels(label_pixels(b''.join(sections.get(LABEL_HEADER, [])))),
                     map=hex_digits_to_bytes(b''.join(sections.get(b'__map__', []))),
                     sound=music_bytes(non_empty(sections, b'__music__')) + sfx_bytes(non_empty(sections, b'__sfx__')),
                     )
@@ -107,6 +107,11 @@ def _to_char(c: int) -> int:
     elif c >= 48 and c <= 57:
         return c - 48 # '0'-9' -> 0-9
     raise ValueError(f"Can't convert {c}")
+
+def pack_pixels(pixels: bytes) -> bytes:
+    """Pixels two to a byte, the left one in the low nibble: pico-8's own layout for the sprite sheet."""
+    assert len(pixels) % 2 == 0, "pixel rows are 128 wide"
+    return bytes(pixels[i] | (pixels[i + 1] << 4) for i in range(0, len(pixels), 2))
 
 def to_char_value(data: bytes) -> bytes:
     """
@@ -203,6 +208,7 @@ def parse_cart(fname: Path) -> str:
         {len(cart.label)},
         {_ref('label', bname, cart.label)},
         "{bname}",
+        "{fname.name}",
     }};
     ''')
 

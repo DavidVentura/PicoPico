@@ -212,13 +212,17 @@ int main(int argc, char** argv) {
     engine_init();
     settings_load();
     GameCart* cart = find_cart(CART_ID);
-    // run() comes back here and starts the cart over; the frames keep counting
-    if ((CartEnd)setjmp(cart_end_jump) != CART_RUNNING) cart_stop();
+    // run() and load() come back here and start a cart; the frames keep counting
+    handoff_select(cart);
+    CartEnd end = (CartEnd)setjmp(cart_end_jump);
+    if (end != CART_RUNNING) cart_stop();
+    // leaving for the console's menu starts the cart over, as the harness has no menu
+    if (end == CART_EXIT) handoff_select(cart);
     // flip() paces frames with the backend clock, which in tests only advances by these delays. Top-level code
     // that loops on flip() runs at 30fps, like pico-8.
     fps = 30;
     ms_delay = 1000 / fps;
-    assert(cart_start(cart));
+    assert(cart_start());
 
     bool update = native_cart_has(CART_UPDATE), update60 = native_cart_has(CART_UPDATE60);
     fps = update60 ? 60 : 30;

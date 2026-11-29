@@ -36,24 +36,51 @@ add_custom_command(OUTPUT ${cart_ld}
 
 string(REPLACE "-elf-gcc" "-elf-objcopy" cart_objcopy ${CMAKE_C_COMPILER})
 list(TRANSFORM LBW_INCLUDE_DIRS PREPEND -I OUTPUT_VARIABLE cart_includes)
+# An image is linked twice: at offset 0, which tells its size, then for where pack_carts.py places it in its
+# first flash page (cart_offset.ld, which cart.ld includes from the first directory it's found in).
+set(cart_probe_dir ${CMAKE_CURRENT_BINARY_DIR}/carts/probe)
+set(cart_offsets_dir ${CMAKE_CURRENT_BINARY_DIR}/carts/offsets)
+file(WRITE ${cart_probe_dir}/cart_offset.ld "cart_offset = 0;\n")
+set(cart_link_flags -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--orphan-handling=error)
+set(cart_probes)
+set(cart_offset_scripts)
 set(cart_images)
 foreach(cart ${ESP_CARTS})
     native_cart_sources(cart_source ${cart})
     get_filename_component(cart_name ${cart_source} NAME_WE)
+    set(cart_obj ${CMAKE_CURRENT_BINARY_DIR}/carts/${cart_name}.o)
+    set(cart_probe ${cart_probe_dir}/${cart_name}.bin)
+    set(cart_offset_ld ${cart_offsets_dir}/${cart_name}/cart_offset.ld)
     set(cart_elf ${CMAKE_CURRENT_BINARY_DIR}/${cart_name}.elf)
     set(cart_image ${CMAKE_CURRENT_BINARY_DIR}/carts/${cart_name}.bin)
     # linked for the fixed windows in cart_layout.h, so the image needs no relocation; calls to the firmware are
     # call8s to the vector, which is why -mlongcalls stays off
-    add_custom_command(OUTPUT ${cart_image}
-        COMMAND ${CMAKE_C_COMPILER} -std=gnu11 -Os -nostdlib -nostartfiles
-                -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--orphan-handling=error
-                -Wl,-L,${CMAKE_CURRENT_BINARY_DIR} -Wl,-T,${cart_ld}
-                ${cart_includes} ${cart_source} -o ${cart_elf}
-        COMMAND ${cart_objcopy} -O binary ${cart_elf} ${cart_image}
-        DEPENDS ${cart_source} ${cart_headers} ${cart_ld} ${cart_vector_ld}
+    add_custom_command(OUTPUT ${cart_obj}
+        COMMAND ${CMAKE_C_COMPILER} -std=gnu11 -Os -ffunction-sections -fdata-sections ${cart_includes}
+                -c ${cart_source} -o ${cart_obj}
+        DEPENDS ${cart_source} ${cart_headers}
         VERBATIM)
+    add_custom_command(OUTPUT ${cart_probe}
+        COMMAND ${CMAKE_C_COMPILER} ${cart_link_flags} -Wl,-L,${cart_probe_dir} -Wl,-L,${CMAKE_CURRENT_BINARY_DIR}
+                -Wl,-T,${cart_ld} ${cart_obj} -o ${cart_probe_dir}/${cart_name}.elf
+        COMMAND ${cart_objcopy} -O binary ${cart_probe_dir}/${cart_name}.elf ${cart_probe}
+        DEPENDS ${cart_obj} ${cart_ld} ${cart_vector_ld}
+        VERBATIM)
+    add_custom_command(OUTPUT ${cart_image}
+        COMMAND ${CMAKE_C_COMPILER} ${cart_link_flags} -Wl,-L,${cart_offsets_dir}/${cart_name} -Wl,-L,${CMAKE_CURRENT_BINARY_DIR}
+                -Wl,-T,${cart_ld} ${cart_obj} -o ${cart_elf}
+        COMMAND ${cart_objcopy} -O binary ${cart_elf} ${cart_image}
+        DEPENDS ${cart_obj} ${cart_ld} ${cart_vector_ld} ${cart_offset_ld}
+        VERBATIM)
+    list(APPEND cart_probes ${cart_probe})
+    list(APPEND cart_offset_scripts ${cart_offset_ld})
     list(APPEND cart_images ${cart_image})
 endforeach()
+
+add_custom_command(OUTPUT ${cart_offset_scripts}
+    COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/pack_carts.py --offsets ${cart_offsets_dir} ${cart_probes}
+    DEPENDS ${PICOPICO_DIR}/scripts/pack_carts.py ${CMAKE_CURRENT_LIST_DIR}/cart_layout.h ${cart_probes}
+    VERBATIM)
 
 set(carts_bin ${CMAKE_BINARY_DIR}/carts.bin)
 add_custom_command(OUTPUT ${carts_bin}

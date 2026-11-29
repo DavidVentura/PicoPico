@@ -10,11 +10,11 @@ void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t col
 // callers have to ensure this is not called with x > SCREEN_WIDTH or y > SCREEN_HEIGHT
 void put_pixel(uint8_t x, uint8_t y, palidx_t p){
     if (x&0x1) {
-        frontbuffer[(y*SCREEN_WIDTH/2+x/2)] &= 0x0f;
-        frontbuffer[(y*SCREEN_WIDTH/2+x/2)] |= (pal_map[p] << 4);
+        draw_target[(y*SCREEN_WIDTH/2+x/2)] &= 0x0f;
+        draw_target[(y*SCREEN_WIDTH/2+x/2)] |= (pal_map[p] << 4);
     } else {
-        frontbuffer[(y*SCREEN_WIDTH/2+x/2)] &= 0xf0;
-        frontbuffer[(y*SCREEN_WIDTH/2+x/2)] |= pal_map[p];
+        draw_target[(y*SCREEN_WIDTH/2+x/2)] &= 0xf0;
+        draw_target[(y*SCREEN_WIDTH/2+x/2)] |= pal_map[p];
     }
 }
 
@@ -26,7 +26,7 @@ void fill_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
     x1 = MIN(x1, SCREEN_WIDTH - 1);
     if (x0 > x1) return;
     uint8_t c = pal_map[color];
-    uint8_t* row = &frontbuffer[y * SCREEN_WIDTH / 2];
+    uint8_t* row = &draw_target[y * SCREEN_WIDTH / 2];
     // odd x is a byte's high nibble
     if (x0 & 1) {
         row[x0 / 2] = (row[x0 / 2] & 0x0f) | (c << 4);
@@ -41,7 +41,7 @@ void fill_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
 
 // a color already through the draw palette, at a position known to be on screen
 static inline void plot(int16_t x, int16_t y, uint8_t c) {
-    uint8_t* b = &frontbuffer[y * SCREEN_WIDTH / 2 + x / 2];
+    uint8_t* b = &draw_target[y * SCREEN_WIDTH / 2 + x / 2];
     *b = (x & 1) ? (*b & 0x0f) | (c << 4) : (*b & 0xf0) | c;
 }
 
@@ -204,7 +204,7 @@ void gfx_circle(int32_t centreX, int32_t centreY, int32_t radius, palidx_t color
 }
 
 void gfx_cls(palidx_t c) {
-    memset(frontbuffer, ((c & 0xf) << 4) | (c & 0xf), sizeof(frontbuffer));
+    memset(draw_target, ((c & 0xf) << 4) | (c & 0xf), sizeof(frontbuffer));
 }
 
 void gfx_rect(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t color) {
@@ -255,9 +255,9 @@ void gfx_rectfill(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t
 
 palidx_t get_pixel(uint8_t x, uint8_t y) {
     if (x&0x1) {
-        return (frontbuffer[(y*SCREEN_WIDTH/2+x/2)] & 0xf0) >> 4;
+        return (draw_target[(y*SCREEN_WIDTH/2+x/2)] & 0xf0) >> 4;
     } else {
-        return (frontbuffer[(y*SCREEN_WIDTH/2+x/2)] & 0x0f);
+        return (draw_target[(y*SCREEN_WIDTH/2+x/2)] & 0x0f);
     }
 }
 

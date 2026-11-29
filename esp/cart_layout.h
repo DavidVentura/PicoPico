@@ -24,6 +24,11 @@
 #define CART_RAM_SIZE 0x4000
 
 #define CART_PAGE_SIZE 0x10000
+// Images are packed back to back on these boundaries rather than a page each, and linked for where in its first
+// page theirs starts. A multiple of every section alignment, so moving an image by it never changes its size.
+#define CART_IMAGE_ALIGN 0x1000
+// the directory at the start of the partition
+#define CART_DIR_SIZE 0x1000
 #define CART_MAGIC 0x31434350  // "PCC1"
 #define CART_DIR_MAGIC 0x52494443  // "CDIR"
 #define CART_ID_LEN 32
@@ -36,6 +41,8 @@ typedef struct {
     uint32_t magic;
     // the vector the cart was linked against; it must match the firmware's
     uint32_t abi;
+    // where in its first flash page the image was linked to start; the windows map whole pages
+    uint32_t link_offset;
     uint32_t image_size;
     uint32_t entry;
     uint32_t data_offset;
@@ -44,7 +51,7 @@ typedef struct {
     uint32_t bss_size;
 } cart_image_header;
 
-// At the start of the carts partition, written by scripts/pack_carts.py; images start on page boundaries.
+// At the start of the carts partition, written by scripts/pack_carts.py.
 typedef struct {
     char id[CART_ID_LEN];
     uint32_t offset;

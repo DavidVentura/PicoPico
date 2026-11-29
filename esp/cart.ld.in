@@ -9,17 +9,22 @@ MEMORY
 }
 cart_vector = CART_VECTOR_VADDR;
 INCLUDE cart_vector.ld
+/* cart_offset: where in its first flash page the image starts, so where in the windows it runs; written by
+   scripts/pack_carts.py once it knows every image's size */
+INCLUDE cart_offset.ld
+_cart_base = CART_TEXT_VADDR + cart_offset;
 
 SECTIONS
 {
-    .text CART_TEXT_VADDR : AT(CART_TEXT_VADDR)
+    .text _cart_base : AT(_cart_base)
     {
         /* cart_image_header */
         LONG(CART_MAGIC)
         LONG(CART_ABI)
-        LONG(_cart_image_end - CART_TEXT_VADDR)
+        LONG(cart_offset)
+        LONG(_cart_image_end - _cart_base)
         LONG(cart_exports)
-        LONG(LOADADDR(.data) - CART_TEXT_VADDR)
+        LONG(LOADADDR(.data) - _cart_base)
         LONG(SIZEOF(.data))
         LONG(ADDR(.bss))
         LONG(SIZEOF(.bss))
@@ -29,7 +34,7 @@ SECTIONS
     _cart_text_end = .;
 
     /* the same pages seen through the data bus: each byte keeps its offset from the image start */
-    .rodata (CART_RODATA_VADDR + ALIGN(_cart_text_end - CART_TEXT_VADDR, 16)) : AT(CART_TEXT_VADDR + ALIGN(_cart_text_end - CART_TEXT_VADDR, 16))
+    .rodata (CART_RODATA_VADDR + cart_offset + ALIGN(_cart_text_end - _cart_base, 16)) : AT(_cart_base + ALIGN(_cart_text_end - _cart_base, 16))
     {
         *(.rodata .rodata.* .data.rel.ro .data.rel.ro.*)
     }
@@ -49,6 +54,7 @@ SECTIONS
     _cart_image_end = LOADADDR(.data) + SIZEOF(.data);
 
     ASSERT(_cart_image_end - CART_TEXT_VADDR <= CART_IMAGE_MAX, "cart image too large for its windows")
+    ASSERT(cart_offset % CART_IMAGE_ALIGN == 0 && cart_offset < CART_PAGE_SIZE, "cart_offset must be a CART_IMAGE_ALIGN step within a page")
 
     /DISCARD/ : { *(.comment) *(.xtensa.info) *(.xt.lit .xt.lit.*) *(.xt.prop .xt.prop.*) *(.note.GNU-stack) }
 }

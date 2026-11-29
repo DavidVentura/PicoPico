@@ -38,7 +38,7 @@ int16_t drawMenu() {
 
         if(changed) {
             if (carts[highlighted]->label_len) {
-                memcpy(&label.sprite_data, carts[highlighted]->label, carts[highlighted]->label_len);
+                unpack_pixels(label.sprite_data, sizeof(label.sprite_data), carts[highlighted]->label, carts[highlighted]->label_len);
             } else {
                 // dark blue where a cart has no label
                 memset(&label.sprite_data, 1, sizeof(label.sprite_data));
@@ -76,8 +76,10 @@ _Noreturn void cart_end(CartEnd how) {
     longjmp(cart_end_jump, how);
 }
 
-// a cart from scratch, as pico-8 starts one: a clean machine, the cart's data, its top-level code and _init
-static bool cart_start(GameCart* cart) {
+// the cart the handoff names, from scratch as pico-8 starts one: a clean machine, the cart's data, its
+// top-level code and _init
+static bool cart_start(void) {
+    GameCart* cart = handoff.cart;
     engine_reset_cart();
     // the press that picked the cart
     input_ignore_held();
@@ -205,13 +207,13 @@ int pico8_main() {
     while (!wants_to_quit) {
         int16_t game = drawMenu();
         if (game < 0) break;
-        GameCart* cart = carts[game];
-        // run() and leaving through the pause menu come back here
+        handoff_select(carts[game]);
+        // run(), load() and leaving through the pause menu come back here
         CartEnd end = (CartEnd)setjmp(cart_end_jump);
         if (end != CART_RUNNING) cart_stop();
         if (end == CART_EXIT) continue;
         bootup_time = now();
-        if (!cart_start(cart)) {
+        if (!cart_start()) {
             printf("Failed to load the cart!\n");
             return 1;
         }

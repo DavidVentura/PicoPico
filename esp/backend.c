@@ -127,7 +127,7 @@ static void speaker_tone(int16_t* out, size_t samples, uint16_t hz) {
     }
 }
 
-static SpeakerTuning speaker_tuning = {.shift = 0, .drive = GPIO_DRIVE_CAP_1};
+static SpeakerTuning speaker_tuning = {.shift = 0, .drive = GPIO_DRIVE_CAP_2};
 // set by the console; the audio task applies it between writes
 static volatile bool speaker_retune;
 static portMUX_TYPE speaker_tuning_mux = portMUX_INITIALIZER_UNLOCKED;

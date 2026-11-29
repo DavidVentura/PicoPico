@@ -51,6 +51,7 @@ void spi_master_init(TFT_t * dev, gpio_num_t GPIO_MOSI, gpio_num_t GPIO_SCLK, gp
 	gpio_set_level((gpio_num_t) GPIO_DC, 0 );
 
 	ESP_LOGI(TAG, "GPIO_RESET=%d",GPIO_RESET);
+	dev->_reset_by_pin = GPIO_RESET >= 0;
 	if ( GPIO_RESET >= 0 ) {
 		//gpio_pad_select_gpio( GPIO_RESET );
 		gpio_reset_pin( GPIO_RESET );
@@ -60,7 +61,8 @@ void spi_master_init(TFT_t * dev, gpio_num_t GPIO_MOSI, gpio_num_t GPIO_SCLK, gp
 		gpio_set_level((gpio_num_t) GPIO_RESET, 0 );
 		vTaskDelay( pdMS_TO_TICKS( 10 ) );
 		gpio_set_level( (gpio_num_t)GPIO_RESET, 1 );
-		// ST7735S ignores commands for up to 120ms after reset is released
+		// ST7735S ignores commands for up to 120ms after reset is released while it's awake, which is the case
+		// after a warm reboot; from power-on it would only need 5ms
 		vTaskDelay( pdMS_TO_TICKS( 120 ) );
 	}
 
@@ -191,11 +193,13 @@ void lcdInit(TFT_t * dev, uint16_t model, int width, int height, int offsetx, in
 		ESP_LOGI(TAG,"Your TFT is ST7735");
 		ESP_LOGI(TAG,"Screen width:%d",width);
 		ESP_LOGI(TAG,"Screen height:%d",height);
-		spi_master_write_comm_byte(dev, 0x01);	//Software Reset
-		delayMS(150);
-		// ST7735S needs 120ms after Sleep Out before it accepts further commands
+		if (!dev->_reset_by_pin) {
+			spi_master_write_comm_byte(dev, 0x01);	//Software Reset
+			delayMS(150);
+		}
+		// ST7735S accepts commands 5ms after Sleep Out; its 120ms wait only applies to a later Sleep In
 		spi_master_write_comm_byte(dev, 0x11);	//Sleep Out
-		delayMS(120);
+		delayMS(5);
 
 		spi_master_write_comm_byte(dev, 0x3A);	//Interface Pixel Format
 		spi_master_write_data_byte(dev, 0x05);	//16-bit/pixel
@@ -288,9 +292,6 @@ void lcdInit(TFT_t * dev, uint16_t model, int width, int height, int offsetx, in
 		spi_master_write_data_byte(dev, 0x02);
 		spi_master_write_data_byte(dev, 0x10);
 
-
-		spi_master_write_comm_byte(dev, 0x11);	//Sleep Out
-		delayMS(10);
 
 		spi_master_write_comm_byte(dev, 0x29);	//Display ON
 	}

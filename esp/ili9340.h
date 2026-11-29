@@ -32,6 +32,8 @@ typedef struct {
 	uint16_t _font_underline_color;
 	gpio_num_t _dc;
 	gpio_num_t _bl;
+	// spi_master_init already reset the panel through its pin, so lcdInit needn't send a software reset
+	bool _reset_by_pin;
 	int16_t _irq;
 	spi_device_handle_t _TFT_Handle;
 	bool _calibration;

@@ -118,7 +118,8 @@ bool native_cart_load(const char* id) {
 
     memcpy((void*)CART_RAM_ADDR, (const uint8_t*)CART_RODATA_VADDR + header.data_offset, header.data_size);
     memset((void*)header.bss_start, 0, header.bss_size);
-    ESP_LOGI(TAG, "cart %s: %lu bytes mapped, %lu bytes of RAM", id, header.image_size, header.data_size + header.bss_size);
+    // scripts/esp_console.py reads this line to find the cart's symbols, so it's printed whatever the log level
+    printf("native_cart: cart %s: %lu bytes mapped, %lu bytes of RAM\n", id, header.image_size, header.data_size + header.bss_size);
 
     const rt_cart* (*entry)(void) = (const rt_cart* (*)(void))header.entry;
     cart = entry();

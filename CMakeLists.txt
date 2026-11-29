@@ -59,6 +59,7 @@ if(BACKEND STREQUAL "PC")
 	add_executable(pc_pico src/entrypoint.c src/native_cart_static.c ${LBW_RUNTIME})
 	add_dependencies(pc_pico static_game_data)
 	link_static_carts(pc_pico pc "${PC_CARTS}" ${pc_compile_options})
+	target_link_libraries(pc_pico PRIVATE z)
 	target_compile_options(pc_pico PRIVATE ${pc_compile_options})
 	target_link_options(pc_pico PRIVATE -fsanitize=address,undefined)
 	target_include_directories(pc_pico PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
@@ -285,6 +286,8 @@ elseif(BACKEND STREQUAL "TEST")
 		add_executable(${test_name} tests/test_native_cart.c src/native_cart_static.c ${LBW_RUNTIME})
 		# every cart, so one can load() another
 		link_static_carts(${test_name} test "${TEST_CARTS}" ${test_compile_options})
+		# carts' assets are zlib streams
+		target_link_libraries(${test_name} PRIVATE z)
 		add_test(NAME ${test_name} COMMAND ${test_name})
 		set_tests_properties(${test_name} PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
 
@@ -292,6 +295,8 @@ elseif(BACKEND STREQUAL "TEST")
 		set(play_name play_${cart_name})
 		add_executable(${play_name} tests/play.c src/native_cart_static.c ${LBW_RUNTIME})
 		link_static_carts(${play_name} test "${TEST_CARTS}" ${test_compile_options})
+		# carts' assets are zlib streams
+		target_link_libraries(${play_name} PRIVATE z)
 
 		native_cart_sources(cart_c ${cart})
 		get_filename_component(cart_id ${cart_c} NAME_WE)

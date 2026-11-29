@@ -16,6 +16,8 @@
 #include "cart_assets.h"
 #include "cart_store.h"
 #include "rt.h"
+#include "miniz.h"
+#include "esp_heap_caps.h"
 
 static const char* TAG = "native_cart";
 
@@ -71,6 +73,7 @@ static void map_window(uint32_t vaddr, uint32_t paddr, uint32_t len) {
 typedef struct {
     uint32_t offset;
     uint32_t section_offset[CART_SECTION_COUNT];
+    uint16_t section_packed_len[CART_SECTION_COUNT];
 } StoredCart;
 
 static const esp_partition_t* carts_partition;
@@ -112,8 +115,11 @@ static bool catalogue_entry(GameCart* cart, StoredCart* where) {
     for (uint8_t k = 0; k < CART_SECTION_COUNT; k++) {
         const CartSection* section = &assets.sections[k];
         if (!image_offset_of((uint32_t)section->data, where->offset, &header, &where->section_offset[k])) return false;
-        if (section->len > header.image_size) return false;
+        // the packed bytes have to be in the image too, and nothing unpacks to more than the sprite sheet
+        uint32_t packed_end = where->section_offset[k] + section->packed_len;
+        if (packed_end > where->offset + header.image_size || section->len > 0x2000) return false;
         cart->section_len[k] = section->len;
+        where->section_packed_len[k] = section->packed_len;
     }
     // built against another firmware's console API, it would call the wrong functions
     cart->runnable = header.abi == cart_vector[0] &&
@@ -171,13 +177,37 @@ static uint16_t catalogue_index(const GameCart* cart) {
     return i;
 }
 
+// The section inflated into `out`, which holds its whole length. The decompressor's state and the packed bytes
+// go to PSRAM: the state alone is 11KB, more than the caller's stack has.
+static void inflate_section(const StoredCart* where, CartSectionKind kind, uint16_t len, uint8_t* out) {
+    uint16_t packed_len = where->section_packed_len[kind];
+    uint8_t* packed = heap_caps_malloc(packed_len, MALLOC_CAP_SPIRAM);
+    tinfl_decompressor* inflater = heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_SPIRAM);
+    assert(packed != NULL && inflater != NULL);
+    ESP_ERROR_CHECK(esp_partition_read(carts_partition, where->section_offset[kind], packed, packed_len));
+    tinfl_init(inflater);
+    size_t in = packed_len, inflated = len;
+    tinfl_status status = tinfl_decompress(inflater, packed, &in, out, out, &inflated,
+                                           TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    // the image was checked when it was installed, so a section that doesn't inflate is damaged flash
+    assert(status == TINFL_STATUS_DONE && inflated == len);
+    free(inflater);
+    free(packed);
+}
+
 void cart_section_read(const GameCart* cart, CartSectionKind kind, uint16_t offset, uint8_t* dst, uint16_t len) {
+    const StoredCart* where = &stored[catalogue_index(cart)];
     uint16_t section_len = cart->section_len[kind];
     uint16_t available = offset < section_len ? section_len - offset : 0;
     uint16_t n = len < available ? len : available;
-    if (n > 0) {
-        uint32_t at = stored[catalogue_index(cart)].section_offset[kind] + offset;
-        ESP_ERROR_CHECK(esp_partition_read(carts_partition, at, dst, n));
+    // a whole section inflates straight into place; part of one comes from a whole copy
+    bool whole_read = offset == 0 && n == section_len;
+    uint8_t* whole = whole_read ? dst : heap_caps_malloc(section_len + 1, MALLOC_CAP_SPIRAM);
+    assert(whole != NULL);
+    if (section_len > 0) inflate_section(where, kind, section_len, whole);
+    if (!whole_read) {
+        if (n > 0) memcpy(dst, whole + offset, n);
+        free(whole);
     }
     memset(dst + n, 0, len - n);
 }

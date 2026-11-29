@@ -1,5 +1,6 @@
 import argparse
 import sys
+import zlib
 from pathlib import Path
 
 from to_c import LUA_HEADER, cart_identifier, cart_sections, process_cart
@@ -37,8 +38,9 @@ def cart_assets(cart: Path) -> str:
     fields = []
     for kind, data in sections.items():
         array = f"asset_{kind[5:].lower()}"
-        out.append(c_bytes(array, data))
-        fields.append(f"        [{kind}] = {{{array}, {len(data)}}},")
+        packed = zlib.compress(data, 9) if data else b""
+        out.append(c_bytes(array, packed))
+        fields.append(f"        [{kind}] = {{{array}, {len(packed)}, {len(data)}}},")
     out += ["const CartAssets cart_assets = {",
             f"    .name = {c_string(name)},",
             f"    .filename = {c_string(filename)},",

@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <zlib.h>
 #include "native_cart.h"
 #include "native_cart_static.h"
 #include "rt.h"
@@ -53,7 +54,19 @@ void cart_section_read(const GameCart* c, CartSectionKind kind, uint16_t offset,
     const CartSection* section = &static_cart_of(c)->assets->sections[kind];
     uint16_t available = offset < section->len ? section->len - offset : 0;
     uint16_t n = len < available ? len : available;
-    if (n > 0) memcpy(dst, section->data + offset, n);
+    // a whole section inflates straight into place; part of one comes from a whole copy
+    bool whole_read = offset == 0 && n == section->len;
+    uint8_t* whole = whole_read ? dst : malloc(section->len + 1);
+    assert(whole != NULL);
+    if (section->len > 0) {
+        uLongf inflated = section->len;
+        int result = uncompress(whole, &inflated, section->data, section->packed_len);
+        assert(result == Z_OK && inflated == section->len);
+    }
+    if (!whole_read) {
+        if (n > 0) memcpy(dst, whole + offset, n);
+        free(whole);
+    }
     memset(dst + n, 0, len - n);
 }
 

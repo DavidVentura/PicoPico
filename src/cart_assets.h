@@ -3,13 +3,16 @@
 #include <stdint.h>
 
 // A cart's own data, compiled into its image next to its code (scripts/compile_native_carts.py), so a cart is
-// one self-contained file. Sections are in pico-8's memory layout; a short one reads as zeros past its end.
+// one self-contained file. Sections are in pico-8's memory layout, stored as zlib streams: they're mostly runs
+// and repeats, and decoding a few KB when a cart starts is quick. A short one reads as zeros past its end.
 
 #define CART_NAME_MAX 32
 #define CART_FILENAME_MAX 64
 
 typedef struct {
+    // a zlib stream of packed_len bytes that inflates to len
     const uint8_t* data;
+    uint16_t packed_len;
     uint16_t len;
 } CartSection;
 

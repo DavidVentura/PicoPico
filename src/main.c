@@ -146,6 +146,9 @@ int pico8_main() {
 			delay(50);
 			continue;
 		}
+#ifdef ESP_BACKEND
+        int64_t frame_start_us = esp_timer_get_time();
+#endif
         update_start_time = now();
         (void)update_start_time;
         (void)update_end_time; // logging is conditional, this makes the unused warning go away
@@ -153,9 +156,15 @@ int pico8_main() {
         if (call_update60) native_cart_call(CART_UPDATE60);
         update_end_time = now();
 
+#ifdef ESP_BACKEND
+        int64_t draw_start_us = esp_timer_get_time();
+#endif
         draw_start_time = now();
         if (call_draw && !skip_next_render) native_cart_call(CART_DRAW);
         draw_end_time = now();
+#ifdef ESP_BACKEND
+        int64_t draw_end_us = esp_timer_get_time();
+#endif
 
         if (draw_end_time - draw_start_time > ms_delay)
             skip_next_render = true;
@@ -171,6 +180,10 @@ int pico8_main() {
             draw_hud();
         }
 		flip();
+#ifdef ESP_BACKEND
+        // flip() is mostly waiting for the next frame, which is the time left over
+        debug_console_frame(draw_start_us - frame_start_us, draw_end_us - draw_start_us, esp_timer_get_time() - draw_end_us);
+#endif
     }
 
     video_close();

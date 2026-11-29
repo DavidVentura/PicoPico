@@ -7,6 +7,7 @@
 #include "data.h"
 #include "engine.c"
 #include "esp_timer.h"
+#include "debug_console.c"
 #include "esp_wifi.h"
 #include <time.h>
 
@@ -185,12 +186,13 @@ bool handle_input() {
     buttons_prev[5] = buttons[5];
 
     // buttons short the line to GND against the pull-ups, so pressed reads 0
-    buttons[BTN_IDX_LEFT] = left == 0;
-    buttons[BTN_IDX_RIGHT] = right == 0;
-    buttons[BTN_IDX_UP] = up == 0;
-    buttons[BTN_IDX_DOWN] = down == 0;
-    buttons[BTN_IDX_A] = a == 0;
-    buttons[BTN_IDX_B] = b == 0;
+    uint8_t remote = debug_console_buttons();
+    buttons[BTN_IDX_LEFT] = left == 0 || (remote >> BTN_IDX_LEFT & 1);
+    buttons[BTN_IDX_RIGHT] = right == 0 || (remote >> BTN_IDX_RIGHT & 1);
+    buttons[BTN_IDX_UP] = up == 0 || (remote >> BTN_IDX_UP & 1);
+    buttons[BTN_IDX_DOWN] = down == 0 || (remote >> BTN_IDX_DOWN & 1);
+    buttons[BTN_IDX_A] = a == 0 || (remote >> BTN_IDX_A & 1);
+    buttons[BTN_IDX_B] = b == 0 || (remote >> BTN_IDX_B & 1);
 
     buttons_frame[0] = (buttons[0] == 1) && (buttons_prev[0] == 0);
     buttons_frame[1] = (buttons[1] == 1) && (buttons_prev[1] == 0);

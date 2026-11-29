@@ -1,0 +1,8 @@
+# The lbw runtime runs every table access, call and refcount of every cart, so it lives in IRAM instead of
+# competing with cart code and PSRAM data for the flash cache.
+[mapping:lbw_runtime]
+archive: libesp.a
+entries:
+    rt (noflash)
+    builtins (noflash)
+    fix32 (noflash)

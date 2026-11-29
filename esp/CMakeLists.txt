@@ -1,4 +1,4 @@
-set(requires esp_timer esp_psram driver esp_driver_i2s esp_driver_spi esp_driver_gpio esp_wifi spi_flash log esp_mm esp_partition hal heap)
+set(requires esp_timer esp_psram driver esp_driver_i2s esp_driver_spi esp_driver_gpio esp_driver_uart esp_wifi spi_flash log esp_mm esp_partition hal heap)
 if(CMAKE_BUILD_EARLY_EXPANSION)
     # IDF first evaluates this file in script mode only to collect requirements; custom commands aren't allowed there
     idf_component_register(REQUIRES ${requires})
@@ -22,6 +22,7 @@ add_custom_command(OUTPUT ${cart_vector_asm} ${cart_vector_ld}
 
 idf_component_register(SRCS "hello_world_main.c" "native_cart_loader.c" ${LBW_RUNTIME} ${game_data} ${cart_vector_asm}
         INCLUDE_DIRS ".." ${LBW_INCLUDE_DIRS} "${GENERATED_DIR}"
+        LDFRAGMENTS "linker.lf"
         REQUIRES ${requires})
 target_compile_options(${COMPONENT_LIB} PRIVATE -std=gnu11)
 # nothing in the firmware calls the vector; the loader only reads its ABI word

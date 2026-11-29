@@ -1,0 +1,6 @@
+# Name,   Type, SubType, Offset,   Size, Flags
+nvs,      data, nvs,     ,         0x6000,
+phy_init, data, phy,     ,         0x1000,
+factory,  app,  factory, ,         1500K,
+# compiled cart images, mapped page by page: the offset must be page (64KB) aligned
+carts,    data, 0x40,    0x190000, 0x270000,

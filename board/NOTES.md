@@ -25,6 +25,50 @@ v3 todo:
   - better solution than stacking daughterboard and filling it with garbgae solder
 - battery %: not connected, add charging pin + voltage read? or better chip that reports %? voltage is ass 
 - PWM backlight, is wayy too bright
+  - BC817-16 (have 25) low-side on LED-K, 1k base (or 3-4x 10k in parallel), 47k base->GND so it stays off at boot
+  - backlight is 2x15mA @ 3.2V: from 3v3 there's ~no headroom for a series resistor; LED-A from VBAT via ~33R is properly limited but dims as batt drains (could compensate duty from VBAT adc)
+
+v3 ideas (undecided):
+- MCU: ESP32-S3-WROOM-1-N8R2
+  - quad psram costs no gpio (octal R8 eats GPIO33-37); keeps current CONFIG_SPIRAM_MODE_QUAD + malloc-to-psram setup
+  - still xtensa (LX7), same toolchain/AOT output; idf.py set-target esp32s3 + redo gpio numbers
+  - native USB serial/jtag on GPIO19 (D-) / GPIO20 (D+): flashing w/ auto-reset, monitor, openocd/gdb -> drop CH340C + auto-reset transistors (also fixes RX/TX inversion)
+  - if firmware dies early / USB disappears, need GPIO0 low on reset: put START on GPIO0, keep EN reset button or pad
+  - strapping pins: GPIO0, 3, 45, 46; flash on 26-32
+- USB-C: 16-pin USB2 receptacle (6-pin power-only has no D+/D-)
+  - separate 5.1k pulldown on CC1 and CC2 each, else C-to-C chargers give no power
+  - both D+ pads to D+, both D- to D-, SBU unconnected; through-hole shell legs
+  - 0.5mm center pads: stencil + paste + hot air
+- charger: TP4056 (ESOP-8, 1.27mm) instead of STC4054 (SOT-23-5 0.95mm was hard)
+  - RPROG ~2.4k = ~500mA; CHRG/STDBY open drain -> gpio for charging status
+  - power path: PMOS (SOT-23) + schottky (SOD-123), avoid MCP73871 (QFN-20)
+  - or keep STC4054 with SOT-23-5_HandSoldering footprint
+- 3v3: buck w/ 100% duty-cycle mode, e.g. TLV62569 (SOT-23-5, 2A) instead of AP7333
+  - near empty it passes batt straight through: below ~3.4V output follows batt, S3 module ok down to 3.0V, ST7735 lower
+  - one inductor + few caps; handles wifi bursts
+  - buck-boost (TPS630xx etc) only gains the 3.4->3.0V tail and is all QFN/WCSP
+  - efficiency vs LDO is only ~5% (LDO is ~85-88% averaged over a LiPo discharge); gain is current headroom + no sag
+  - fallback: LDL1117S33R (have 10, SOT-223, 1.2A), sags under ~3.5V batt like any LDO
+- battery cutoff: cell's own PCM (DW01-type, check under tape) cuts at ~2.4-2.5V, too deep for cell life
+  - VBAT divider (2x 1M + ~100nF on adc pin) for battery % and firmware cutoff: warn ~3.3V, deep sleep ~3.2V
+  - optional hw backup: 3-pin SOT-23 voltage detector (~3.0-3.1V, with hysteresis) driving buck EN
+  - SW1 already cuts +BATT from the load; only charger BAT pin remains (~uA)
+  - R10 (charger PROG) value is unset "R" in schematic
+- battery life (1100mAh): now ~8-12h est (CH340C on 3v3 also draws on batt); v3 w/ backlight PWM ~30% + frame pacing/PM ~15-20h
+- audio: NS4168 on main board, no daughterboard (I2S w/ built-in DAC, class-D mono, ESOP-8 1.27mm, no MCLK)
+  - plain NS4168 (B/C suffixes on aliexpress are other parts: NS4150B etc); LCSC C910588 for genuine nsiway
+  - VDD 3.0-5.5V -> run from VBAT, not 3v3; 10uF + 100nF decoupling, CTRL resistor selects L/R/shutdown (check datasheet)
+  - route BCLK, LRC, DOUT; current i2s config (philips, no mclk) works as is
+  - software volume with a max cap (speaker can't take full amp output), drop the pot
+  - speaker: 8 ohm 0.5-1W, rectangular cavity/box speaker (15x11, 20x15) sounds fuller than bare 20mm round
+- exposed pads (NS4168, TP4056): big via under pad, solder from back, or paste
+- display: keep 'B' panel (0.5mm plug-in tail w/ stiffener) + 10p 0.5mm dual-contact (top+bottom) ZIF connector
+  - handles both copper-side flex variants, no heat on flex, long tail allows placement off-center
+  - alternative maybe-parallel: 'D'/'E' panels are parallel with 1mm pads (solderable directly)
+    - check if flex exposes IM0-2: if so strap to 4-wire SPI, keep current driver
+    - true parallel ok on S3: spare gpio, dedicated LCD_CAM peripheral (no conflict with I2S audio); ~8 extra traces, no real gain since SPI push is already async DMA
+  - 'A' is 0.8mm solder tail, worse than D/E
+- assembly: hand-solder all 5, buy stencil (fab setup fee not worth it for 5)
 
 
 v2 notes:

@@ -16,6 +16,9 @@ void render_stretched(Spritesheet* s, uint16_t sx, uint16_t sy, uint16_t sw, uin
 void render_many(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int paletteIdx, bool flip_x, bool flip_y, fix32_t width, fix32_t height);
 inline void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0);
 void reset_transparency();
+void cartParser(GameCart* parsingCart);
+// the cart whose data cartParser loaded last, for reload()
+static GameCart* loaded_cart;
 void flip();
 //static inline void put_pixel(uint8_t x, uint8_t y, const color_t p);
 //uint16_t get_pixel(uint8_t x, uint8_t y);

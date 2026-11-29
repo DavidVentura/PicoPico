@@ -48,6 +48,7 @@ void app_main(void)
     snapshot_ready = xSemaphoreCreateBinary();
     xSemaphoreGive(snapshot_free);
     display_lock = xSemaphoreCreateMutex();
-    xTaskCreate(_main, "main", 1024*6, NULL, 2, NULL);
+    // compiled carts keep their locals in on-stack slot arrays, and nested Lua calls stack them up
+    xTaskCreate(_main, "main", 1024*24, NULL, 2, NULL);
     xTaskCreatePinnedToCore(put_buffer, "put_buffer", 1024*6, NULL, 2, NULL, 1);
 }

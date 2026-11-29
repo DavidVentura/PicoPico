@@ -1,341 +1,503 @@
-#include "native_cart_api.h"
+#include "console_api.h"
 
-// The pico-8 console API as called by natively compiled carts. Each function is exported to the
-// ELF loader under its pico-8 name; arithmetic, tables, strings and rnd/sub/shl/shr/... live in the runtime.
-// Calls with multiple return values (camera, clip, ...) return nothing: the compiler has no multiple returns.
+// The pico-8 console API, called by compiled carts with the lbw builtin calling convention: arguments are
+// borrowed, results are written with rt_return. Part of the engine's translation unit, so it works directly
+// on engine state. Functions pico-8 defines with several results (camera, clip, ...) return only the first.
 
-TValue_t cart_api_cls(TVSlice_t args) {
-    gfx_cls(__opt_int(args, 0, 0));
+static void ret_none(rt_value* out, uint8_t nout) {
+    rt_return(out, nout, NULL, 0);
+}
+
+static void ret_value(rt_value* out, uint8_t nout, rt_value v) {
+    rt_return(out, nout, &v, 1);
+}
+
+static void ret_int(rt_value* out, uint8_t nout, int32_t v) {
+    ret_value(out, nout, RT_INT(v));
+}
+
+// ---- pico-8 memory ----
+// The engine keeps its state unpacked (one byte per sprite pixel, map cells in a 128x64 array), so the
+// documented memory layout is translated on access rather than stored.
+
+static uint8_t mem_read(uint16_t addr) {
+    if (addr < 0x2000) {
+        // sprite sheet: two pixels per byte, low nibble on the left
+        uint16_t pixel = addr * 2;
+        return spritesheet.sprite_data[pixel] | (spritesheet.sprite_data[pixel + 1] << 4);
+    }
+    if (addr < 0x3000) {
+        return map_data[addr - 0x2000];
+    }
+    if (addr < 0x3100) {
+        return spritesheet.flags[addr - 0x3000];
+    }
+    if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {
+        return ram[addr - 0x4300];
+    }
+    if (addr >= 0x6000) {
+        // the frontbuffer already uses pico-8's screen layout
+        return frontbuffer[addr - 0x6000];
+    }
+    // music, sfx and the draw-state registers aren't emulated
+    return 0;
+}
+
+static void mem_write(uint16_t addr, uint8_t value) {
+    if (addr < 0x2000) {
+        uint16_t pixel = addr * 2;
+        spritesheet.sprite_data[pixel] = value & 0x0f;
+        spritesheet.sprite_data[pixel + 1] = value >> 4;
+        // the lower half of the sprite sheet is shared with the bottom half of the map
+        if (addr >= 0x1000) {
+            map_data[0x1000 + (addr - 0x1000)] = value;
+        }
+        return;
+    }
+    if (addr < 0x3000) {
+        map_data[addr - 0x2000] = value;
+        return;
+    }
+    if (addr < 0x3100) {
+        spritesheet.flags[addr - 0x3000] = value;
+        return;
+    }
+    if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {
+        ram[addr - 0x4300] = value;
+        return;
+    }
+    if (addr >= 0x6000) {
+        frontbuffer[addr - 0x6000] = value;
+        return;
+    }
+    // writes to unemulated memory (music, sfx, draw-state registers) have no effect
+}
+
+uint8_t rt_peek(uint16_t addr) {
+    return mem_read(addr);
+}
+
+void p8_peek(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    ret_int(out, nout, mem_read((uint16_t)rt_arg_int(args, nargs, 0, "peek")));
+}
+
+void p8_peek2(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0, "peek2");
+    ret_int(out, nout, (int16_t)(mem_read(a) | (mem_read(a + 1) << 8)));
+}
+
+void p8_peek4(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0, "peek4");
+    uint32_t v = 0;
+    for (uint8_t i = 0; i < 4; i++) v |= (uint32_t)mem_read(a + i) << (8 * i);
+    ret_value(out, nout, RT_NUM_BITS(v));
+}
+
+void p8_poke(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0, "poke");
+    for (uint8_t i = 1; i < nargs; i++) mem_write(a + i - 1, (uint8_t)rt_arg_int(args, nargs, i, "poke"));
+    ret_none(out, nout);
+}
+
+void p8_poke2(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0, "poke2");
+    for (uint8_t i = 1; i < nargs; i++) {
+        uint16_t v = (uint16_t)rt_arg_int(args, nargs, i, "poke2");
+        mem_write(a + (i - 1) * 2, v & 0xff);
+        mem_write(a + (i - 1) * 2 + 1, v >> 8);
+    }
+    ret_none(out, nout);
+}
+
+void p8_poke4(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0, "poke4");
+    for (uint8_t i = 1; i < nargs; i++) {
+        uint32_t v = (uint32_t)rt_arg_num(args, nargs, i, "poke4").bits;
+        for (uint8_t b = 0; b < 4; b++) mem_write(a + (i - 1) * 4 + b, (v >> (8 * b)) & 0xff);
+    }
+    ret_none(out, nout);
+}
+
+void p8_memcpy(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    uint16_t dst = (uint16_t)rt_arg_int(args, nargs, 0, "memcpy");
+    uint16_t src = (uint16_t)rt_arg_int(args, nargs, 1, "memcpy");
+    int16_t len = rt_arg_int(args, nargs, 2, "memcpy");
+    // overlapping ranges copy like memmove
+    if (dst <= src) {
+        for (int16_t i = 0; i < len; i++) mem_write(dst + i, mem_read(src + i));
+    } else {
+        for (int16_t i = len - 1; i >= 0; i--) mem_write(dst + i, mem_read(src + i));
+    }
+    ret_none(out, nout);
+}
+
+void p8_memset(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    uint16_t dst = (uint16_t)rt_arg_int(args, nargs, 0, "memset");
+    uint8_t value = (uint8_t)rt_arg_int(args, nargs, 1, "memset");
+    int16_t len = rt_arg_int(args, nargs, 2, "memset");
+    for (int16_t i = 0; i < len; i++) mem_write(dst + i, value);
+    ret_none(out, nout);
+}
+
+void p8_reload(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    // pico-8's reload() restores memory from the cart; with no arguments that is everything up to user data
+    if (nargs > 0) {
+        printf("Warn: reload with arguments isn't supported, reloading all cart data\n");
+    }
+    cartParser(loaded_cart);
+    ret_none(out, nout);
+}
+
+// ---- drawing ----
+
+void p8_cls(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    gfx_cls(rt_arg_opt_int(args, nargs, 0, 0));
     drawstate.cursor_x = 0;
     drawstate.cursor_y = 0;
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_spr(TVSlice_t args) {
-    uint16_t n = __get_int(args, 0);
-    int16_t x = __opt_int(args, 1, 0);
-    int16_t y = __opt_int(args, 2, 0);
-    fix32_t w = __opt_num(args, 3, __ONE);
-    fix32_t h = __opt_num(args, 4, __ONE);
-    bool flip_x = __opt_bool(args, 5, false);
-    bool flip_y = __opt_bool(args, 6, false);
+void p8_spr(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t n = rt_arg_int(args, nargs, 0, "spr");
+    int16_t x = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t y = rt_arg_opt_int(args, nargs, 2, 0);
+    fix32_t w = rt_arg_opt_num(args, nargs, 3, __ONE);
+    fix32_t h = rt_arg_opt_num(args, nargs, 4, __ONE);
+    bool flip_x = rt_arg_opt_bool(args, nargs, 5, false);
+    bool flip_y = rt_arg_opt_bool(args, nargs, 6, false);
     render_many(&spritesheet, n, x, y, -1, flip_x, flip_y, w, h);
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_sspr(TVSlice_t args) {
-    int16_t sx = __get_int(args, 0);
-    int16_t sy = __get_int(args, 1);
-    int16_t sw = __get_int(args, 2);
-    int16_t sh = __get_int(args, 3);
-    int16_t dx = __get_int(args, 4);
-    int16_t dy = __get_int(args, 5);
-    int16_t dw = __opt_int(args, 6, sw);
-    int16_t dh = __opt_int(args, 7, sh);
+void p8_sspr(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t sx = rt_arg_int(args, nargs, 0, "sspr");
+    int16_t sy = rt_arg_int(args, nargs, 1, "sspr");
+    int16_t sw = rt_arg_int(args, nargs, 2, "sspr");
+    int16_t sh = rt_arg_int(args, nargs, 3, "sspr");
+    int16_t dx = rt_arg_int(args, nargs, 4, "sspr");
+    int16_t dy = rt_arg_int(args, nargs, 5, "sspr");
+    int16_t dw = rt_arg_opt_int(args, nargs, 6, sw);
+    int16_t dh = rt_arg_opt_int(args, nargs, 7, sh);
     render_stretched(&spritesheet, sx, sy, sw, sh, dx, dy, dw, dh);
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_map(TVSlice_t args) {
-    int16_t map_x = __opt_int(args, 0, 0);
-    int16_t map_y = __opt_int(args, 1, 0);
-    int16_t screen_x = __opt_int(args, 2, 0);
-    int16_t screen_y = __opt_int(args, 3, 0);
-    int16_t cells_w = __opt_int(args, 4, 128);
-    int16_t cells_h = __opt_int(args, 5, 32);
-    uint8_t layer_flags = __opt_int(args, 6, 0);
+void p8_map(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t map_x = rt_arg_opt_int(args, nargs, 0, 0);
+    int16_t map_y = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t screen_x = rt_arg_opt_int(args, nargs, 2, 0);
+    int16_t screen_y = rt_arg_opt_int(args, nargs, 3, 0);
+    int16_t cells_w = rt_arg_opt_int(args, nargs, 4, 128);
+    int16_t cells_h = rt_arg_opt_int(args, nargs, 5, 32);
+    uint8_t layer_flags = rt_arg_opt_int(args, nargs, 6, 0);
     // the map draw covers at most 63 cells per axis
     map(map_x, map_y, screen_x, screen_y, MIN(cells_w, 63), MIN(cells_h, 63), layer_flags);
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_mget(TVSlice_t args) {
-    int16_t x = __get_int(args, 0);
-    int16_t y = __get_int(args, 1);
+void p8_mget(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
+    int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
     if (x < 0 || y < 0 || x > 127 || y > 63) {
-        return TNUM16(0);
+        ret_int(out, nout, 0);
+        return;
     }
-    return TNUM16(map_data[y*128+x]);
+    ret_int(out, nout, map_data[y*128+x]);
 }
 
-TValue_t cart_api_mset(TVSlice_t args) {
-    int16_t x = __get_int(args, 0);
-    int16_t y = __get_int(args, 1);
-    uint8_t n = __get_int(args, 2);
-    if (x < 0 || y < 0 || x > 127 || y > 63) {
-        return T_NULL;
+void p8_mset(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
+    int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
+    uint8_t n = rt_arg_opt_int(args, nargs, 2, 0);
+    if (x >= 0 && y >= 0 && x <= 127 && y <= 63) {
+        map_data[y*128+x] = n;
     }
-    map_data[y*128+x] = n;
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_fget(TVSlice_t args) {
-    uint8_t flags = spritesheet.flags[__get_int(args, 0) & 0xFF];
-    if (args.num < 2) {
-        return TNUM16(flags);
+void p8_fget(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    uint8_t flags = spritesheet.flags[rt_arg_opt_int(args, nargs, 0, 0) & 0xFF];
+    if (nargs < 2) {
+        ret_int(out, nout, flags);
+        return;
     }
-    uint8_t bit = __get_int(args, 1);
-    return (flags & (1 << bit)) ? T_TRUE : T_FALSE;
+    uint8_t bit = rt_arg_int(args, nargs, 1, "fget");
+    ret_value(out, nout, RT_BOOL_V(flags & (1 << bit)));
 }
 
-static TValue_t buttons_query(TVSlice_t args, const uint8_t* pressed) {
-    if (args.num == 0) {
-        uint8_t bitfield = 0;
-        for (uint8_t i = 0; i < 6; i++) {
-            bitfield |= pressed[i] << i;
+void p8_fset(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    uint8_t n = rt_arg_int(args, nargs, 0, "fset") & 0xFF;
+    if (nargs < 3) {
+        spritesheet.flags[n] = rt_arg_int(args, nargs, 1, "fset");
+    } else {
+        uint8_t bit = rt_arg_int(args, nargs, 1, "fset");
+        if (rt_arg_opt_bool(args, nargs, 2, false)) {
+            spritesheet.flags[n] |= 1 << bit;
+        } else {
+            spritesheet.flags[n] &= ~(1 << bit);
         }
-        return TNUM16(bitfield);
     }
-    int16_t idx = __get_int(args, 0);
-    // there is only one player on this console; other players never have buttons held
-    if (__opt_int(args, 1, 0) != 0) {
-        return T_FALSE;
-    }
-    assert(idx >= 0 && idx < 6);
-    return pressed[idx] ? T_TRUE : T_FALSE;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_btn(TVSlice_t args) {
-    return buttons_query(args, buttons);
-}
-
-TValue_t cart_api_btnp(TVSlice_t args) {
-    return buttons_query(args, buttons_frame);
-}
-
-TValue_t cart_api_line(TVSlice_t args) {
-    int16_t x0 = __opt_int(args, 0, drawstate.line_x);
-    int16_t y0 = __opt_int(args, 1, drawstate.line_y);
-    int16_t x1 = __opt_int(args, 2, 0);
-    int16_t y1 = __opt_int(args, 3, 0);
-    uint8_t color = __opt_int(args, 4, drawstate.pen_color);
+static uint8_t pen(const rt_value* args, uint8_t nargs, uint8_t i) {
+    uint8_t color = rt_arg_opt_int(args, nargs, i, drawstate.pen_color);
     drawstate.pen_color = color;
+    return color;
+}
+
+void p8_line(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t x0, y0, x1, y1;
+    if (nargs <= 3) {
+        // line(x1, y1, [col]) continues from the end of the previous line
+        x0 = drawstate.line_x;
+        y0 = drawstate.line_y;
+        x1 = rt_arg_opt_int(args, nargs, 0, 0);
+        y1 = rt_arg_opt_int(args, nargs, 1, 0);
+        pen(args, nargs, 2);
+    } else {
+        x0 = rt_arg_opt_int(args, nargs, 0, 0);
+        y0 = rt_arg_opt_int(args, nargs, 1, 0);
+        x1 = rt_arg_opt_int(args, nargs, 2, 0);
+        y1 = rt_arg_opt_int(args, nargs, 3, 0);
+        pen(args, nargs, 4);
+    }
     drawstate.line_x = x1;
     drawstate.line_y = y1;
-    gfx_line(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, color);
-    return T_NULL;
+    gfx_line(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, drawstate.pen_color);
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_rect(TVSlice_t args) {
-    int16_t x0 = __get_int(args, 0);
-    int16_t y0 = __get_int(args, 1);
-    int16_t x1 = __get_int(args, 2);
-    int16_t y1 = __get_int(args, 3);
-    uint8_t color = __opt_int(args, 4, drawstate.pen_color);
-    drawstate.pen_color = color;
+void p8_rect(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t x0 = rt_arg_opt_int(args, nargs, 0, 0), y0 = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0), y1 = rt_arg_opt_int(args, nargs, 3, 0);
+    uint8_t color = pen(args, nargs, 4);
     gfx_rect(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, color);
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_rectfill(TVSlice_t args) {
-    int16_t x0 = __get_int(args, 0);
-    int16_t y0 = __get_int(args, 1);
-    int16_t x1 = __get_int(args, 2);
-    int16_t y1 = __get_int(args, 3);
-    uint8_t color = __opt_int(args, 4, drawstate.pen_color);
-    drawstate.pen_color = color;
+void p8_rectfill(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t x0 = rt_arg_opt_int(args, nargs, 0, 0), y0 = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0), y1 = rt_arg_opt_int(args, nargs, 3, 0);
+    uint8_t color = pen(args, nargs, 4);
     gfx_rectfill(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, color);
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_circ(TVSlice_t args) {
-    int16_t x = __get_int(args, 0);
-    int16_t y = __get_int(args, 1);
-    int16_t r = __opt_int(args, 2, 4);
-    uint8_t color = __opt_int(args, 3, drawstate.pen_color);
-    drawstate.pen_color = color;
+void p8_circ(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t r = rt_arg_opt_int(args, nargs, 2, 4);
+    uint8_t color = pen(args, nargs, 3);
     gfx_circle(x-drawstate.camera_x, y-drawstate.camera_y, r, color);
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_circfill(TVSlice_t args) {
-    int16_t x = __get_int(args, 0);
-    int16_t y = __get_int(args, 1);
-    int16_t r = __opt_int(args, 2, 4);
-    uint8_t color = __opt_int(args, 3, drawstate.pen_color);
-    drawstate.pen_color = color;
+void p8_circfill(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t r = rt_arg_opt_int(args, nargs, 2, 4);
+    uint8_t color = pen(args, nargs, 3);
     gfx_circlefill(x-drawstate.camera_x, y-drawstate.camera_y, r, color);
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_oval(TVSlice_t args) {
-    int16_t x0 = __get_int(args, 0);
-    int16_t y0 = __get_int(args, 1);
-    int16_t x1 = __get_int(args, 2);
-    int16_t y1 = __get_int(args, 3);
-    uint8_t color = __opt_int(args, 4, drawstate.pen_color);
-    drawstate.pen_color = color;
+void p8_oval(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t x0 = rt_arg_opt_int(args, nargs, 0, 0), y0 = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0), y1 = rt_arg_opt_int(args, nargs, 3, 0);
+    uint8_t color = pen(args, nargs, 4);
     gfx_oval(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, color);
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_ovalfill(TVSlice_t args) {
-    int16_t x0 = __get_int(args, 0);
-    int16_t y0 = __get_int(args, 1);
-    int16_t x1 = __get_int(args, 2);
-    int16_t y1 = __get_int(args, 3);
-    uint8_t color = __opt_int(args, 4, drawstate.pen_color);
-    drawstate.pen_color = color;
+void p8_ovalfill(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t x0 = rt_arg_opt_int(args, nargs, 0, 0), y0 = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0), y1 = rt_arg_opt_int(args, nargs, 3, 0);
+    uint8_t color = pen(args, nargs, 4);
     gfx_ovalfill(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, color);
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_print(TVSlice_t args) {
+void p8_print(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
     // pico-8 prints any value, numbers and booleans included
-    TValue_t gc text = tostring(__opt_value(args, 0, T_NULL));
-    Str_t* s = GETSTRP(text);
-    if (args.num < 3) {
+    rt_value text = RT_NIL_V;
+    rt_tostring(&text, rt_arg(args, nargs, 0));
+    const char* data = (const char*)rt_str_data(text);
+    uint16_t len = rt_str_len(text);
+    if (nargs < 3) {
         // without coordinates, print at the cursor and move it to the next line
-        uint8_t color = __opt_int(args, 1, drawstate.pen_color);
-        _print((const char*)s->data, s->len, drawstate.cursor_x, drawstate.cursor_y, color);
+        uint8_t color = rt_arg_opt_int(args, nargs, 1, drawstate.pen_color);
+        _print(data, len, drawstate.cursor_x, drawstate.cursor_y, color);
         drawstate.cursor_y += 6;
-        return T_NULL;
+        rt_release(&text);
+        ret_none(out, nout);
+        return;
     }
-    int16_t x = __get_int(args, 1);
-    int16_t y = __get_int(args, 2);
-    uint8_t color = __opt_int(args, 3, drawstate.pen_color);
-    return TNUM16(_print((const char*)s->data, s->len, x-drawstate.camera_x, y-drawstate.camera_y, color) + drawstate.camera_x);
+    int16_t x = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t y = rt_arg_opt_int(args, nargs, 2, 0);
+    uint8_t color = rt_arg_opt_int(args, nargs, 3, drawstate.pen_color);
+    int16_t end = _print(data, len, x-drawstate.camera_x, y-drawstate.camera_y, color) + drawstate.camera_x;
+    rt_release(&text);
+    ret_int(out, nout, end);
 }
 
-TValue_t cart_api_cursor(TVSlice_t args) {
-    drawstate.cursor_x = __opt_int(args, 0, 0);
-    drawstate.cursor_y = __opt_int(args, 1, 0);
-    drawstate.pen_color = __opt_int(args, 2, drawstate.pen_color);
-    return T_NULL;
+void p8_cursor(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    drawstate.cursor_x = rt_arg_opt_int(args, nargs, 0, 0);
+    drawstate.cursor_y = rt_arg_opt_int(args, nargs, 1, 0);
+    drawstate.pen_color = rt_arg_opt_int(args, nargs, 2, drawstate.pen_color);
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_color(TVSlice_t args) {
+void p8_color(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
     uint8_t old_color = drawstate.pen_color;
-    drawstate.pen_color = __opt_int(args, 0, 6);
-    return TNUM16(old_color);
+    drawstate.pen_color = rt_arg_opt_int(args, nargs, 0, 6);
+    ret_int(out, nout, old_color);
 }
 
-TValue_t cart_api_pal(TVSlice_t args) {
-    if (args.num == 0) {
+void p8_pal(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    if (nargs == 0) {
         memcpy(pal_map, orig_pal_map, sizeof(orig_pal_map));
         reset_transparency();
-        return T_NULL;
+        ret_none(out, nout);
+        return;
     }
-    pal_map[__get_int(args, 0) & 0xF] = __get_int(args, 1) & 0xF;
-    return T_NULL;
+    if (args[0].tag == RT_TAB) {
+        // pal(table): each key -> value pair remaps a color
+        rt_value k = RT_NIL_V, v = RT_NIL_V;
+        while (rt_next(args[0], k, &k, &v)) {
+            if (k.tag == RT_NUM && v.tag == RT_NUM) pal_map[k.num.i & 0xF] = v.num.i & 0xF;
+        }
+        rt_release(&k);
+        rt_release(&v);
+        ret_none(out, nout);
+        return;
+    }
+    pal_map[rt_arg_int(args, nargs, 0, "pal") & 0xF] = rt_arg_opt_int(args, nargs, 1, 0) & 0xF;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_palt(TVSlice_t args) {
-    if (args.num == 0) {
+void p8_palt(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    if (nargs == 0) {
         reset_transparency();
-        return T_NULL;
+        ret_none(out, nout);
+        return;
     }
-    if (args.num == 1) {
-        uint16_t bits = __get_int(args, 0);
+    if (nargs == 1) {
+        uint16_t bits = rt_arg_int(args, nargs, 0, "palt");
         // bit 15 is color 0
         for (uint8_t idx = 0; idx < 16; idx++) {
             drawstate.transparent[15 - idx] = (bits >> idx) & 1;
         }
-        return T_NULL;
+        ret_none(out, nout);
+        return;
     }
-    drawstate.transparent[__get_int(args, 0) & 0xF] = __get_bool(args, 1);
-    return T_NULL;
+    drawstate.transparent[rt_arg_int(args, nargs, 0, "palt") & 0xF] = rt_arg_opt_bool(args, nargs, 1, false);
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_pset(TVSlice_t args) {
-    int16_t x = __get_int(args, 0);
-    int16_t y = __get_int(args, 1);
-    _pset(x, y, __opt_int(args, 2, drawstate.pen_color));
-    return T_NULL;
+void p8_pset(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
+    int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
+    _pset(x, y, rt_arg_opt_int(args, nargs, 2, drawstate.pen_color));
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_pget(TVSlice_t args) {
-    int16_t x = __get_int(args, 0) - drawstate.camera_x;
-    int16_t y = __get_int(args, 1) - drawstate.camera_y;
+void p8_pget(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t x = rt_arg_opt_int(args, nargs, 0, 0) - drawstate.camera_x;
+    int16_t y = rt_arg_opt_int(args, nargs, 1, 0) - drawstate.camera_y;
     if (x < 0 || y < 0 || x >= SCREEN_WIDTH || y >= SCREEN_HEIGHT) {
-        return TNUM16(0);
+        ret_int(out, nout, 0);
+        return;
     }
-    return TNUM16(get_pixel(x, y));
+    ret_int(out, nout, get_pixel(x, y));
 }
 
-TValue_t cart_api_sget(TVSlice_t args) {
-    return TNUM16(_sget(__get_int(args, 0), __get_int(args, 1)));
+void p8_sget(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    ret_int(out, nout, _sget(rt_arg_opt_int(args, nargs, 0, 0), rt_arg_opt_int(args, nargs, 1, 0)));
 }
 
-TValue_t cart_api_sset(TVSlice_t args) {
-    int16_t x = __get_int(args, 0);
-    int16_t y = __get_int(args, 1);
-    uint8_t color = __opt_int(args, 2, drawstate.pen_color);
+void p8_sset(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
+    int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
+    uint8_t color = rt_arg_opt_int(args, nargs, 2, drawstate.pen_color);
     if (x >= 0 && x < 128 && y >= 0 && y < 128) {
         spritesheet.sprite_data[y*128+x] = color;
     }
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_camera(TVSlice_t args) {
-    drawstate.camera_x = __opt_int(args, 0, 0);
-    drawstate.camera_y = __opt_int(args, 1, 0);
-    return T_NULL;
+void p8_camera(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t old_x = drawstate.camera_x;
+    drawstate.camera_x = rt_arg_opt_int(args, nargs, 0, 0);
+    drawstate.camera_y = rt_arg_opt_int(args, nargs, 1, 0);
+    ret_int(out, nout, old_x);
 }
 
-TValue_t cart_api_clip(TVSlice_t args) {
-    if (args.num == 0) {
+void p8_clip(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    if (nargs == 0) {
         drawstate.clip_x = 0;
         drawstate.clip_y = 0;
         drawstate.clip_w = SCREEN_WIDTH;
         drawstate.clip_h = SCREEN_HEIGHT;
-        return T_NULL;
+        ret_none(out, nout);
+        return;
     }
-    uint8_t x = __get_int(args, 0);
-    uint8_t y = __get_int(args, 1);
-    if (__opt_bool(args, 4, false)) {
+    uint8_t x = rt_arg_opt_int(args, nargs, 0, 0);
+    uint8_t y = rt_arg_opt_int(args, nargs, 1, 0);
+    if (rt_arg_opt_bool(args, nargs, 4, false)) {
         x += drawstate.clip_x;
         y += drawstate.clip_y;
     }
     drawstate.clip_x = x;
     drawstate.clip_y = y;
-    drawstate.clip_w = __get_int(args, 2);
-    drawstate.clip_h = __get_int(args, 3);
-    return T_NULL;
+    drawstate.clip_w = rt_arg_opt_int(args, nargs, 2, SCREEN_WIDTH);
+    drawstate.clip_h = rt_arg_opt_int(args, nargs, 3, SCREEN_HEIGHT);
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_poke(TVSlice_t args) {
-    uint16_t addr = __get_int(args, 0);
-    for (uint16_t i = 1; i < args.num; i++) {
-        uint16_t target = addr + i - 1;
-        uint8_t value = __get_int(args, i);
-        if (target >= 0x4300 && target < 0x4300 + sizeof(ram)) {
-            ram[target - 0x4300] = value;
-            continue;
+void p8_flip(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    flip();
+    ret_none(out, nout);
+}
+
+// ---- input ----
+
+static void buttons_query(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs, const uint8_t* pressed) {
+    if (nargs == 0) {
+        uint8_t bitfield = 0;
+        for (uint8_t i = 0; i < 6; i++) {
+            bitfield |= pressed[i] << i;
         }
-        // draw-state registers (screen mode, palettes, ...) aren't emulated; the write has no effect
-        if (target >= 0x5f00 && target <= 0x5fff) {
-            printf("Warn: poke(0x%x) to unemulated draw state\n", target);
-            continue;
-        }
-        printf("poke(0x%x) outside emulated memory\n", target);
-        abort();
+        ret_int(out, nout, bitfield);
+        return;
     }
-    return T_NULL;
+    int16_t idx = rt_arg_int(args, nargs, 0, "btn");
+    // there is only one player on this console; other players never have buttons held
+    if (rt_arg_opt_int(args, nargs, 1, 0) != 0 || idx < 0 || idx > 5) {
+        ret_value(out, nout, RT_FALSE_V);
+        return;
+    }
+    ret_value(out, nout, RT_BOOL_V(pressed[idx]));
 }
 
-TValue_t cart_api_dget(TVSlice_t args) {
-    uint8_t idx = __get_int(args, 0);
-    assert(idx < 64);
-    return TNUM(fix32_from_bits(cartdata[idx]));
+void p8_btn(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    buttons_query(out, nout, args, nargs, buttons);
 }
 
-TValue_t cart_api_dset(TVSlice_t args) {
-    uint8_t idx = __get_int(args, 0);
-    assert(idx < 64);
-    cartdata[idx] = fix32_to_bits(__get_num(args, 1));
-    return T_NULL;
+void p8_btnp(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    buttons_query(out, nout, args, nargs, buttons_frame);
 }
 
-TValue_t cart_api_sfx(TVSlice_t args) {
-    int16_t n = __get_int(args, 0);
-    int16_t channel = __opt_int(args, 1, -1);
+// ---- sound ----
+
+void p8_sfx(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    int16_t n = rt_arg_int(args, nargs, 0, "sfx");
+    int16_t channel = rt_arg_opt_int(args, nargs, 1, -1);
     // -2 releases looping on the channel playing n; the engine doesn't loop sfx, so they already end on their own
     if (channel == -2) {
-        return T_NULL;
+        ret_none(out, nout);
+        return;
     }
-    assert(channel >= -1 && channel < 4);
-    if (n == -1) {
+    if (channel < -1 || channel > 3) rt_error("sfx: invalid channel %d", channel);
+    if (n < 0) {
         for (uint8_t i = 0; i < 4; i++) {
             if (channel != -1 && channel != i) continue;
             channels[i].sfx    = NULL;
@@ -343,9 +505,10 @@ TValue_t cart_api_sfx(TVSlice_t args) {
             channels[i].offset = 0;
             channels[i].phi    = __ZERO;
         }
-        return T_NULL;
+        ret_none(out, nout);
+        return;
     }
-    assert(n >= 0 && n < 64);
+    if (n > 63) rt_error("sfx: invalid sfx %d", n);
     if (channel == -1) {
         for (uint8_t i = 0; i < 4; i++) {
             if (channels[i].sfx == NULL) {
@@ -362,54 +525,69 @@ TValue_t cart_api_sfx(TVSlice_t args) {
     channels[channel].sfx    = &sfx[n];
     channels[channel].sfx_id = n;
     channels[channel].phi    = __ZERO;
-    return T_NULL;
+    ret_none(out, nout);
 }
 
-TValue_t cart_api_stat(TVSlice_t args) {
-    uint8_t n = __get_int(args, 0);
+void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    uint8_t n = rt_arg_int(args, nargs, 0, "stat");
     // 16..26 are deprecated aliases of 46..56
     if (n >= 16 && n <= 26) n += 30;
     switch (n) {
         case 49: // sfx id on channel 3
-            return TNUM16(channels[3].sfx == NULL ? -1 : channels[3].sfx_id);
+            ret_int(out, nout, channels[3].sfx == NULL ? -1 : channels[3].sfx_id);
+            return;
         case 53: // note number on channel 3
-            if (channels[3].sfx == NULL) return TNUM16(-1);
-            return TNUM16(channels[3].offset / (SAMPLES_PER_DURATION * channels[3].sfx->duration));
+            ret_int(out, nout, channels[3].sfx == NULL ? -1 : (int32_t)(channels[3].offset / (SAMPLES_PER_DURATION * channels[3].sfx->duration)));
+            return;
         case 102: // bbs domain; 0 when running locally
-            return TNUM16(0);
+            ret_int(out, nout, 0);
+            return;
     }
     printf("Warn: got stat(%d) which is not implemented\n", n);
-    return TNUM16(0);
+    ret_int(out, nout, 0);
 }
 
-TValue_t cart_api_flip(TVSlice_t args) {
-    flip();
-    return T_NULL;
+// ---- persistence, time, system ----
+
+void p8_dget(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    uint8_t idx = rt_arg_int(args, nargs, 0, "dget");
+    if (idx >= 64) rt_error("dget: index %d out of range", idx);
+    ret_value(out, nout, RT_NUM_BITS(cartdata[idx]));
 }
 
-TValue_t cart_api_srand(TVSlice_t args) {
-    srand(fix32_to_bits(__get_num(args, 0)));
-    return T_NULL;
+void p8_dset(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    uint8_t idx = rt_arg_int(args, nargs, 0, "dset");
+    if (idx >= 64) rt_error("dset: index %d out of range", idx);
+    cartdata[idx] = rt_arg_opt_num(args, nargs, 1, __ZERO).bits;
+    ret_none(out, nout);
 }
 
-// cartdata persistence, the pause menu, fill patterns and music aren't implemented by the engine
-TValue_t cart_api_cartdata(TVSlice_t args) {
-    return T_NULL;
-}
-
-TValue_t cart_api_menuitem(TVSlice_t args) {
-    return T_NULL;
-}
-
-TValue_t cart_api_fillp(TVSlice_t args) {
-    return T_NULL;
-}
-
-TValue_t cart_api_music(TVSlice_t args) {
-    return T_NULL;
-}
-
-TValue_t cart_api_time(void) {
+void p8_time(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
     uint32_t ms = now() - bootup_time;
-    return TNUM(fix32_from_parts(ms / 1000, ((ms % 1000) << 16) / 1000));
+    ret_value(out, nout, RT_NUM_V(fix32_from_parts(ms / 1000, ((ms % 1000) << 16) / 1000)));
+}
+
+void p8_t(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    p8_time(out, nout, args, nargs);
+}
+
+// cartdata persistence, the pause menu, fill patterns, music and extcmd aren't implemented by the engine
+void p8_cartdata(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    ret_none(out, nout);
+}
+
+void p8_menuitem(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    ret_none(out, nout);
+}
+
+void p8_fillp(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    ret_none(out, nout);
+}
+
+void p8_music(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    ret_none(out, nout);
+}
+
+void p8_extcmd(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs) {
+    ret_none(out, nout);
 }

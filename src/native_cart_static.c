@@ -1,40 +1,25 @@
 #include <assert.h>
 #include "native_cart.h"
-#include "native_cart_api.h"
+#include "cart.h"
 
 // Host builds link the cart's compiled C straight into the executable, so there is no image to
-// relocate: the cart's console API references resolve against cart_api_* at link time.
-// This means one cart per executable, which is all the host test harness needs.
+// relocate: its runtime and console references resolve at link time. One cart per executable.
 
-static const CartExports* exports;
+const rt_cart* cart_exports(void);
+static const rt_cart* cart;
 
 bool native_cart_load(const uint8_t* image, size_t len) {
     assert(image == NULL && len == 0);
-    assert(exports == NULL);
-    exports = cart_exports();
-    TValue_t gc result = exports->lua_main((TVSlice_t){.elems = NULL, .num = 0});
-    (void)result;
+    assert(cart == NULL);
+    cart = cart_exports();
+    cart->run_main();
     return true;
 }
 
-static Func_t entry_fn(CartEntry entry) {
-    assert(exports != NULL);
-    switch (entry) {
-        case CART_INIT:     return exports->init;
-        case CART_UPDATE:   return exports->update;
-        case CART_UPDATE60: return exports->update60;
-        case CART_DRAW:     return exports->draw;
-    }
-    abort();
-}
-
 bool native_cart_has(CartEntry entry) {
-    return entry_fn(entry) != NULL;
+    return cart->has_entry(entry);
 }
 
 void native_cart_call(CartEntry entry) {
-    Func_t fn = entry_fn(entry);
-    assert(fn != NULL);
-    TValue_t gc result = fn((TVSlice_t){.elems = NULL, .num = 0});
-    (void)result;
+    cart->call_entry(entry);
 }

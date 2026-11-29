@@ -1,57 +1,31 @@
 import argparse
-import re
-import subprocess
 import sys
 from pathlib import Path
 
 from to_c import LUA_HEADER, cart_identifier, cart_sections
 
-ENTRY_POINTS = {'init': '_init', 'update': '_update', 'update60': '_update60', 'draw': '_draw'}
+PICOPICO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
+from lbw.compile import compile_source  # noqa: E402
+
+CONSOLE_API = (PICOPICO / "src" / "console_api.h", "CONSOLE_API", "p8_")
 
 
-def cart_lua(cart: Path) -> bytes:
+def cart_lua(cart: Path) -> str:
     sections = cart_sections(cart.read_bytes())
-    return b'\n'.join(sections[LUA_HEADER])
-
-
-def compile_to_c(lua_but_worse: Path, lua: bytes) -> str:
-    # run with an interpreter that has the compiler's dependencies (lark); the build passes it in
-    result = subprocess.run([sys.executable, str(lua_but_worse / 'compiler.py'), '/dev/stdin'],
-                            input=lua, stdout=subprocess.PIPE, check=True)
-    return result.stdout.decode()
-
-
-def exports_glue(c_code: str) -> str:
-    def entry(fn: str) -> str:
-        defined = re.search(rf'^TValue_t {fn}\(TVSlice_t \w+\) {{', c_code, re.MULTILINE)
-        return fn if defined else 'NULL'
-
-    fields = '\n'.join(f'    .{field} = {entry(fn)},' for field, fn in ENTRY_POINTS.items())
-    return f'''
-static const CartExports exports = {{
-    .lua_main = _lua_main,
-{fields}
-}};
-
-__attribute__((visibility("default"))) const CartExports* cart_exports(void) {{
-    return &exports;
-}}
-'''
+    return b'\n'.join(sections[LUA_HEADER]).decode("utf-8")
 
 
 def main():
-    p = argparse.ArgumentParser(description='Compile pico-8 carts to C with lua-but-worse, for native execution')
-    p.add_argument('--lua-but-worse', type=Path, required=True)
-    p.add_argument('--out-dir', type=Path, default=Path('src/generated/native'))
+    p = argparse.ArgumentParser(description='Compile pico-8 carts to C with lbw, for native execution')
+    p.add_argument('--out-dir', type=Path, required=True)
     p.add_argument('carts', nargs='+', type=Path)
     args = p.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for cart in args.carts:
-        c_code = compile_to_c(args.lua_but_worse, cart_lua(cart))
-        name = cart_identifier(cart)
-        out = args.out_dir / f'{name}.c'
-        out.write_text(c_code + exports_glue(c_code))
+        out = args.out_dir / f'{cart_identifier(cart)}.c'
+        out.write_text(compile_source(cart_lua(cart), [CONSOLE_API], source_name=f"{cart.stem}.lua"))
         print(f'{cart} -> {out}', file=sys.stderr)
 
 

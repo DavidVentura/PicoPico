@@ -285,7 +285,7 @@ elseif(BACKEND STREQUAL "WASM")
 			 #target_link_options(pico.wasm  PRIVATE -Wl,--whole-archive  -Wl,--lto-O3 -Wl,--no-entry -Wl,--allow-undefined -Wl,--import-memory)
 elseif(BACKEND STREQUAL "TEST")
 	# one executable per cart: host builds link the cart's C statically, so carts can't share an executable
-	set(TEST_CARTS carts/rockets.p8)
+	file(GLOB TEST_CARTS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/carts/*.p8)
 	static_game_data(game_data "${TEST_CARTS}" --static-carts)
 	set(test_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined
 		-DTEST_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
@@ -294,12 +294,13 @@ elseif(BACKEND STREQUAL "TEST")
 	foreach(cart ${TEST_CARTS})
 		native_cart_sources(cart_c ${cart})
 		get_filename_component(cart_name ${cart} NAME_WE)
+		string(REPLACE "-" "_" cart_name ${cart_name})
 		set(test_name test_native_${cart_name})
 
-		# the cart sees the console API under its pico-8 names; separate target so only it gets NATIVE_CART
+		# a separate target, so its symbols can be localized below
 		add_library(${test_name}_cart OBJECT ${cart_c})
-		target_compile_options(${test_name}_cart PRIVATE ${test_compile_options} -DNATIVE_CART -include ${CMAKE_SOURCE_DIR}/src/native_cart_api.h)
-		target_include_directories(${test_name}_cart PRIVATE ${CMAKE_SOURCE_DIR}/lua-but-worse)
+		target_compile_options(${test_name}_cart PRIVATE ${test_compile_options})
+		target_include_directories(${test_name}_cart PRIVATE ${LBW_INCLUDE_DIRS})
 		# a cart exports only its entry point; its _init/_update/globals would otherwise clash with libc and other carts
 		set(cart_obj ${CMAKE_CURRENT_BINARY_DIR}/${test_name}_cart.o)
 		add_custom_command(
@@ -314,10 +315,11 @@ elseif(BACKEND STREQUAL "TEST")
 			src/native_cart_static.c
 			${game_data}
 			${cart_obj}
-			${LUA_BUT_WORSE_RUNTIME})
-		target_compile_options(${test_name} PRIVATE ${test_compile_options})
+			${LBW_RUNTIME})
+		get_filename_component(cart_c_name ${cart_c} NAME_WE)
+		target_compile_options(${test_name} PRIVATE ${test_compile_options} -DCART_NAME="${cart_c_name}")
 		target_link_options(${test_name} PRIVATE -fsanitize=address,undefined)
-		target_include_directories(${test_name} PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/lua-but-worse ${GENERATED_DIR})
+		target_include_directories(${test_name} PRIVATE ${CMAKE_SOURCE_DIR} ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
 		target_link_libraries(${test_name} m)
 		add_test(NAME ${test_name} COMMAND ${test_name})
 		set_tests_properties(${test_name} PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)

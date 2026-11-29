@@ -61,6 +61,7 @@ static void copy_section(uint8_t* dst, size_t dst_size, const uint8_t* section, 
 }
 
 void cartParser(GameCart* parsingCart) {
+	loaded_cart = parsingCart;
 	copy_section(spritesheet.sprite_data, sizeof(spritesheet.sprite_data), parsingCart->gfx, parsingCart->gfx_len);
 	copy_section(spritesheet.flags, sizeof(spritesheet.flags), parsingCart->gff, parsingCart->gff_len);
 	copy_section(map_data, sizeof(map_data), parsingCart->map, parsingCart->map_len);

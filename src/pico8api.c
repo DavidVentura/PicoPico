@@ -534,6 +534,40 @@ void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t c
     }
 }
 
+// A line textured from the map: each pixel shows the map at (mx, my), in cells, which then moves by
+// (mdx, mdy). Cells outside the 128x64 map and sprite 0 are empty, as in map().
+void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t my, fix32_t mdx, fix32_t mdy,
+           uint8_t layerFlags) {
+    uint8_t lut[16];
+    sprite_colors(lut, -1);
+    x0 -= drawstate.camera_x;
+    x1 -= drawstate.camera_x;
+    y0 -= drawstate.camera_y;
+    y1 -= drawstate.camera_y;
+    int16_t dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int16_t dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int16_t err = dx + dy;
+    while (true) {
+        // a cell is 8 map pixels, so the map pixel is the 16.16 position times 8
+        int32_t px = mx.bits >> 13, py = my.bits >> 13;
+        int32_t cx = px >> 3, cy = py >> 3;
+        bool on_screen = x0 >= 0 && x0 < SCREEN_WIDTH && y0 >= 0 && y0 < SCREEN_HEIGHT;
+        if (on_screen && cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
+            uint8_t sprite = map_data[cx + cy * 128];
+            if (sprite != 0 && (spritesheet.flags[sprite] & layerFlags) == layerFlags) {
+                uint8_t c = lut[spritesheet.sprite_data[((sprite / 16) * 8 + (py & 7)) * 128 + (sprite % 16) * 8 + (px & 7)]];
+                if (c != SPRITE_TRANSPARENT) plot(x0, y0, c);
+            }
+        }
+        if (x0 == x1 && y0 == y1) break;
+        int16_t e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+        mx.bits += mdx.bits;
+        my.bits += mdy.bits;
+    }
+}
+
 void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0) {
     int16_t dx = x0 - drawstate.camera_x, dy = y0 - drawstate.camera_y;
     int16_t xmin = MAX(0, -dx), xmax = MIN(8, SCREEN_WIDTH - dx);

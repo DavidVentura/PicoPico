@@ -83,13 +83,16 @@ void p8_memset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
     ret_none(out, nout);
 }
 
+// reload(dest, source, length): copies the cart's own data back into memory; without arguments, all of it
 void p8_reload(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    // pico-8's reload() restores memory from the cart; with no arguments that is everything up to user data
-    if (nargs > 0) {
-        printf("Warn: reload with arguments isn't supported, reloading all cart data\n");
-    }
-    cartParser(loaded_cart);
     ret_none(out, nout);
+    if (nargs > 3 && args[3].tag != RT_NIL) rt_error("reload: reading another cart's file isn't supported");
+    uint16_t dst = (uint16_t)rt_arg_opt_int(args, nargs, 0, 0);
+    uint16_t src = (uint16_t)rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t len = rt_arg_opt_int(args, nargs, 2, 0x4300);
+    if (len <= 0) return;
+    if (src + len > 0x4300) rt_error("reload: 0x%x+0x%x reaches past the cart's data into its code", src, len);
+    for (int16_t i = 0; i < len; i++) mem_write(dst + i, rom_read(loaded_cart, src + i));
 }
 
 // ---- drawing ----
@@ -137,6 +140,21 @@ void p8_map(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t cells_h = rt_arg_opt_int(args, nargs, 5, 32);
     uint8_t layer_flags = rt_arg_opt_int(args, nargs, 6, 0);
     map(map_x, map_y, screen_x, screen_y, cells_w, cells_h, layer_flags);
+    ret_none(out, nout);
+}
+
+void p8_tline(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    int16_t x0 = rt_arg_opt_int(args, nargs, 0, 0);
+    int16_t y0 = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0);
+    int16_t y1 = rt_arg_opt_int(args, nargs, 3, 0);
+    fix32_t mx = rt_arg_opt_num(args, nargs, 4, __ZERO);
+    fix32_t my = rt_arg_opt_num(args, nargs, 5, __ZERO);
+    // one map pixel per screen pixel, along x
+    fix32_t mdx = rt_arg_opt_num(args, nargs, 6, (fix32_t){.bits = 0x2000});
+    fix32_t mdy = rt_arg_opt_num(args, nargs, 7, __ZERO);
+    uint8_t layer_flags = rt_arg_opt_int(args, nargs, 8, 0);
+    tline(x0, y0, x1, y1, mx, my, mdx, mdy, layer_flags);
     ret_none(out, nout);
 }
 

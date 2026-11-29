@@ -70,3 +70,26 @@ static void mem_write(uint16_t addr, uint8_t value) {
     }
     // writes to unemulated memory (the draw-state registers) have no effect
 }
+
+// The loaded cart's own byte at addr, below 0x4300, as reload() copies it back: the cart's sections are kept
+// in the engine's unpacked forms, so the layout is translated like mem_read's.
+static uint8_t rom_read(const GameCart* cart, uint16_t addr) {
+    assert(addr < 0x4300);
+    if (addr < 0x2000) {
+        // two pixels per byte, low nibble on the left; the lower half doubles as the map's bottom half
+        uint16_t pixel = addr * 2;
+        uint8_t left = pixel < cart->gfx_len ? cart->gfx[pixel] : 0;
+        uint8_t right = pixel + 1 < cart->gfx_len ? cart->gfx[pixel + 1] : 0;
+        return left | (right << 4);
+    }
+    if (addr < 0x3000) {
+        uint16_t i = addr - 0x2000;
+        return i < cart->map_len ? cart->map[i] : 0;
+    }
+    if (addr < SOUND_START) {
+        uint16_t i = addr - 0x3000;
+        return i < cart->gff_len ? cart->gff[i] : 0;
+    }
+    uint16_t i = addr - SOUND_START;
+    return i < cart->sound_len ? cart->sound[i] : 0;
+}

@@ -50,38 +50,22 @@ add_custom_target(
 )
 
 if(BACKEND STREQUAL "PC")
-	add_executable(pc_pico
-		src/generated/static_game_data.h
-		src/entrypoint.cpp
-		)
-	add_subdirectory(SDL_mixer)
-	add_subdirectory(SDL)
-
-	target_link_libraries(pc_pico
-		SDL2::SDL2
-		SDL2::SDL2main
-		SDL2_mixer
-		)
-
-	target_include_directories(pc_pico PUBLIC
-		${CMAKE_CURRENT_SOURCE_DIR}
-		SDL
-		SDL_mixer
-		)
-
-	SET(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -pg -fsingle-precision-constant -Wall -Wshadow -Wundef -fsanitize=address")
-	SET(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -pg")
-	SET(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -pg")
-        target_compile_options(pc_pico PRIVATE -DSDL_BACKEND=1 -DLUA_USE_LINUX=1 -DW_SCREEN_HEIGHT=512 -DW_SCREEN_WIDTH=512 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
-	add_compile_options(
-		-g3
-		-fsingle-precision-constant
-		)
-
+	# every cart, picked from the menu; z / x are O / X, arrows the d-pad, p saves a screenshot
+	find_package(SDL2 REQUIRED)
+	file(GLOB PC_CARTS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/carts/*.p8)
+	static_game_data(game_data "${PC_CARTS}")
+	set(pc_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined
+		-DSDL_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12 -DW_SCREEN_WIDTH=512 -DW_SCREEN_HEIGHT=560)
+	add_executable(pc_pico src/entrypoint.c src/native_cart_static.c ${LBW_RUNTIME})
+	add_dependencies(pc_pico static_game_data)
+	link_static_carts(pc_pico pc "${PC_CARTS}" ${pc_compile_options})
+	target_compile_options(pc_pico PRIVATE ${pc_compile_options})
+	target_link_options(pc_pico PRIVATE -fsanitize=address,undefined)
+	target_include_directories(pc_pico PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
+	target_link_libraries(pc_pico PRIVATE SDL2::SDL2 m)
 	if(APPLE)
 		add_custom_command(TARGET pc_pico POST_BUILD COMMAND codesign -s - ./pc_pico)
 	endif()
-
 
 elseif(BACKEND STREQUAL "ESP32")
 	# some day i'll figure out how to merge the 2 projects
@@ -286,42 +270,36 @@ elseif(BACKEND STREQUAL "WASM")
 elseif(BACKEND STREQUAL "TEST")
 	# one executable per cart: host builds link the cart's C statically, so carts can't share an executable
 	file(GLOB TEST_CARTS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/carts/*.p8)
-	static_game_data(game_data "${TEST_CARTS}" --static-carts)
+	# carts that can't live in the repository, such as ones from the BBS, as absolute paths
+	set(EXTRA_CARTS "" CACHE STRING "more .p8 carts to build test and play executables for")
+	list(APPEND TEST_CARTS ${EXTRA_CARTS})
+	static_game_data(game_data "${TEST_CARTS}")
 	set(test_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined
 		-DTEST_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
 
 	enable_testing()
 	foreach(cart ${TEST_CARTS})
-		native_cart_sources(cart_c ${cart})
 		get_filename_component(cart_name ${cart} NAME_WE)
 		string(REPLACE "-" "_" cart_name ${cart_name})
 		set(test_name test_native_${cart_name})
-
-		# a separate target, so its symbols can be localized below
-		add_library(${test_name}_cart OBJECT ${cart_c})
-		target_compile_options(${test_name}_cart PRIVATE ${test_compile_options})
-		target_include_directories(${test_name}_cart PRIVATE ${LBW_INCLUDE_DIRS})
-		# a cart exports only its entry point; its _init/_update/globals would otherwise clash with libc and other carts
-		set(cart_obj ${CMAKE_CURRENT_BINARY_DIR}/${test_name}_cart.o)
-		add_custom_command(
-			OUTPUT ${cart_obj}
-			COMMAND ${CMAKE_OBJCOPY} --keep-global-symbol=cart_exports $<TARGET_OBJECTS:${test_name}_cart> ${cart_obj}
-			DEPENDS ${test_name}_cart $<TARGET_OBJECTS:${test_name}_cart>
-			COMMAND_EXPAND_LISTS
-			)
-
-		add_executable(${test_name}
-			tests/test_native_cart.c
-			src/native_cart_static.c
-			${game_data}
-			${cart_obj}
-			${LBW_RUNTIME})
-		get_filename_component(cart_c_name ${cart_c} NAME_WE)
-		target_compile_options(${test_name} PRIVATE ${test_compile_options} -DCART_NAME="${cart_c_name}")
-		target_link_options(${test_name} PRIVATE -fsanitize=address,undefined)
-		target_include_directories(${test_name} PRIVATE ${CMAKE_SOURCE_DIR} ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
-		target_link_libraries(${test_name} m)
+		add_executable(${test_name} tests/test_native_cart.c src/native_cart_static.c ${LBW_RUNTIME})
+		link_static_carts(${test_name} test "${cart}" ${test_compile_options})
 		add_test(NAME ${test_name} COMMAND ${test_name})
 		set_tests_properties(${test_name} PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
+
+		# the same cart under tests/play.c: scripted input and screenshots
+		set(play_name play_${cart_name})
+		add_executable(${play_name} tests/play.c src/native_cart_static.c ${LBW_RUNTIME})
+		link_static_carts(${play_name} test "${cart}" ${test_compile_options})
+
+		native_cart_sources(cart_c ${cart})
+		get_filename_component(cart_id ${cart_c} NAME_WE)
+		foreach(exe ${test_name} ${play_name})
+			add_dependencies(${exe} static_game_data)
+			target_compile_options(${exe} PRIVATE ${test_compile_options} -DCART_ID="${cart_id}")
+			target_link_options(${exe} PRIVATE -fsanitize=address,undefined)
+			target_include_directories(${exe} PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
+			target_link_libraries(${exe} PRIVATE m)
+		endforeach()
 	endforeach()
 endif()

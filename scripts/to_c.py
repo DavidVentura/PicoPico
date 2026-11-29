@@ -14,8 +14,8 @@ class GameCart:
     gff: bytes
     label: bytes
     map: bytes
-    sfx: bytes
-    music: bytes
+    # pico-8's memory from 0x3100 to 0x42ff: 64 music patterns, then 64 sfx
+    sound: bytes
 
 def chunked(lst, chunk_size: int):
     return [lst[i:i + chunk_size] for i in range(0, len(lst), chunk_size)]
@@ -45,11 +45,52 @@ def process_cart(name: str, data: bytes) -> GameCart:
     return GameCart(name=name,
                     gfx=to_char_value(b''.join(sections.get(b'__gfx__', []))),
                     gff=hex_digits_to_bytes(b''.join(sections.get(b'__gff__', []))),
-                    label=to_char_value(b''.join(sections.get(LABEL_HEADER, []))),
+                    label=label_pixels(b''.join(sections.get(LABEL_HEADER, []))),
                     map=hex_digits_to_bytes(b''.join(sections.get(b'__map__', []))),
-                    sfx=b''.join(sections.get(b'__sfx__', [])),
-                    music=b'\n'.join(sections.get(b'__music__', []))
+                    sound=music_bytes(non_empty(sections, b'__music__')) + sfx_bytes(non_empty(sections, b'__sfx__')),
                     )
+
+def non_empty(sections: dict, header: bytes) -> list[bytes]:
+    return [line for line in sections.get(header, []) if line]
+
+SFX_COUNT = 64
+SFX_SIZE = 68
+PATTERN_COUNT = 64
+# every channel disabled (bit 6), on sfx 1..4: what pico-8 holds for a pattern that was never written
+EMPTY_PATTERN = bytes([0x41, 0x42, 0x43, 0x44])
+
+def sfx_bytes(lines: list[bytes]) -> bytes:
+    """`__sfx__` lines (editor mode, speed, loop start, loop end, then 32 notes of pitch, waveform, volume and
+    effect) in pico-8's memory layout: 32 little-endian note words, then those 4 header bytes."""
+    assert len(lines) <= SFX_COUNT, f'{len(lines)} sfx'
+    out = bytearray()
+    for line in lines:
+        assert len(line) == 168, f'sfx line of {len(line)} characters'
+        header = hex_digits_to_bytes(line[:8])
+        for k in range(32):
+            digits = line[8 + k * 5: 8 + (k + 1) * 5]
+            pitch = int(digits[0:2], 16)
+            waveform = int(digits[2:3], 16)
+            volume = int(digits[3:4], 16)
+            effect = int(digits[4:5], 16)
+            assert pitch < 64 and volume < 8 and effect < 8, f'bad note {digits!r}'
+            # waveforms 8-15 are the custom instruments, flagged by bit 15
+            word = pitch | (waveform & 7) << 6 | volume << 9 | effect << 12 | (waveform >> 3) << 15
+            out += word.to_bytes(2, 'little')
+        out += header
+    return bytes(out.ljust(SFX_COUNT * SFX_SIZE, b'\0'))
+
+def music_bytes(lines: list[bytes]) -> bytes:
+    """`__music__` lines (`FF AABBCCDD`) in pico-8's memory layout: a pattern's flags are bit 7 of its 4 bytes."""
+    assert len(lines) <= PATTERN_COUNT, f'{len(lines)} music patterns'
+    out = bytearray()
+    for line in lines:
+        flags, channels = line.split(b' ')
+        flags = int(flags, 16)
+        channels = hex_digits_to_bytes(channels)
+        assert len(channels) == 4 and all(c < 0x80 for c in channels), f'bad pattern {line!r}'
+        out += bytes(c | ((flags >> i) & 1) << 7 for i, c in enumerate(channels))
+    return bytes(out) + EMPTY_PATTERN * (PATTERN_COUNT - len(lines))
 
 def hex_digits_to_bytes(data: bytes) -> bytes:
     """
@@ -73,13 +114,41 @@ def to_char_value(data: bytes) -> bytes:
     """
     return bytes(map(_to_char, data))
 
+PALETTE = [
+    (0, 0, 0), (29, 43, 83), (126, 37, 83), (0, 135, 81), (171, 82, 54), (95, 87, 79), (194, 195, 199),
+    (255, 241, 232), (255, 0, 77), (255, 163, 0), (255, 236, 39), (0, 228, 54), (41, 173, 255), (131, 118, 156),
+    (255, 119, 168), (255, 204, 170),
+]
+SECRET_PALETTE = [
+    (41, 24, 20), (17, 29, 53), (66, 33, 54), (18, 83, 89), (116, 47, 41), (73, 51, 59), (162, 136, 121),
+    (243, 239, 125), (190, 18, 80), (255, 108, 36), (168, 231, 46), (0, 181, 67), (6, 90, 181), (117, 70, 101),
+    (255, 110, 89), (255, 157, 129),
+]
+
+
+def _nearest_color(rgb: tuple[int, int, int]) -> int:
+    return min(range(16), key=lambda i: sum((a - b) ** 2 for a, b in zip(rgb, PALETTE[i])))
+
+
+def label_pixels(data: bytes) -> bytes:
+    """A label as 128x128 pixels of the 16 standard colors, which is all the console draws.
+
+    Labels may use the secret palette (g-v, 16-31); those become the nearest standard color. A short label is
+    padded with black."""
+    if not data:
+        return b''
+    pixels = to_char_value(data)
+    mapped = bytes(p if p < 16 else _nearest_color(SECRET_PALETTE[p - 16]) for p in pixels)
+    return mapped.ljust(128 * 128, b'\0')
+
+
 def path_to_identifier(p: Path) -> str:
     pname = os.path.basename(os.path.dirname(p)).replace('.', '_').replace('-', '_').replace('/', '_')
     bname = os.path.basename(p).replace('.', '_').replace('-', '_')
     return f'{pname}_{bname}'
 
 def cart_identifier(p: Path) -> str:
-    # also names the cart's native C source and ELF, whose embedded linker symbols are derived from it
+    # also names the cart's native C source and its image in the carts partition
     return path_to_identifier(p).replace('carts_', '')
 
 def _chunk(data: bytes, join: str='\n', brace_enclosed=True) -> str:
@@ -105,26 +174,13 @@ def _ref(varname: str, uniq: str, data: bytes) -> str:
     # an empty section has no array; a NULL pointer variable wouldn't be a constant initializer in C
     return f'{varname}_{uniq}' if data else 'NULL'
 
-def elf_decls(bname: str, static_carts: bool) -> str:
-    if static_carts:
-        return ''
-    # the build embeds the cart's native ELF as binary data under these linker symbols
-    return f'extern const uint8_t _binary_{bname}_elf_start[]; extern const uint8_t _binary_{bname}_elf_end[];'
-
-def elf_fields(bname: str, static_carts: bool) -> str:
-    # statically linked carts have no image to load
-    if static_carts:
-        return 'NULL, NULL,'
-    return f'_binary_{bname}_elf_start, _binary_{bname}_elf_end,'
-
-def parse_cart(fname: Path, static_carts: bool) -> str:
+def parse_cart(fname: Path) -> str:
     bname = cart_identifier(fname)
     cart = process_cart(bname, fname.read_bytes())
     return textwrap.dedent(f'''
-    {elf_decls(bname, static_carts)}
     {_type('gfx', bname, cart.gfx)}
     {_type('gff', bname, cart.gff)}
-    {_type('sfx', bname, cart.sfx)}
+    {_type('sound', bname, cart.sound)}
     {_type('map', bname, cart.map)}
     {_type('label', bname, cart.label)}
     GameCart cart_{bname} = {{
@@ -137,16 +193,16 @@ def parse_cart(fname: Path, static_carts: bool) -> str:
         // gfx_len
         {len(cart.gfx)},
         {_ref('gfx', bname, cart.gfx)},
-        // sfx_len
-        {len(cart.sfx)},
-        {_ref('sfx', bname, cart.sfx)},
+        // sound_len
+        {len(cart.sound)},
+        {_ref('sound', bname, cart.sound)},
         // map_len
         {len(cart.map)},
         {_ref('map', bname, cart.map)},
         // label_len
         {len(cart.label)},
         {_ref('label', bname, cart.label)},
-        {elf_fields(bname, static_carts)}
+        "{bname}",
     }};
     ''')
 
@@ -165,7 +221,6 @@ def parse_args():
     p = argparse.ArgumentParser(description='Embed pico-8 cart assets as C; each cart must also be compiled natively')
     p.add_argument('--emit-artifacts', action='store_true', help='also embed the console font and HUD sprites')
     p.add_argument('--cart-prefix', required=False, default='')
-    p.add_argument('--static-carts', action='store_true', help='carts are linked into the executable instead of embedded as ELF images')
     p.add_argument('carts', nargs='+', type=Path)
     return p.parse_args()
 
@@ -178,7 +233,7 @@ def main():
     for cart in args.carts:
         if not cart.is_file():
             sys.exit(f"'{cart}' does not exist or is not a file")
-        print(parse_cart(cart, args.static_carts))
+        print(parse_cart(cart))
 
     print(f'GameCart* {args.cart_prefix}carts[] = {{')
     for cart in args.carts:

@@ -12,7 +12,7 @@
     X(pget) X(poke) X(poke2) X(poke4) X(print) X(pset) X(rect) X(rectfill) X(reload) X(sfx) X(sget) \
     X(spr) X(sset) X(sspr) X(stat) X(t) X(time)
 
-#define CONSOLE_DECLARE(name) void p8_##name(rt_value* out, uint8_t nout, const rt_value* args, uint8_t nargs);
+#define CONSOLE_DECLARE(name) void p8_##name(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs);
 CONSOLE_API(CONSOLE_DECLARE)
 #undef CONSOLE_DECLARE
 

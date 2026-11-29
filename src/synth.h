@@ -1,92 +1,117 @@
-#include "fix32.h"
-#include <math.h>
-#include <stdlib.h>
+#ifndef SYNTH_H
+#define SYNTH_H
+#include <stdbool.h>
+#include <stdint.h>
 // https://github.com/samhocevar/zepto8/blob/master/src/synth.h
-const uint8_t INST_TRIANGLE   = 0; // Triangle signal
-const uint8_t INST_TILTED_SAW = 1; // Slanted triangle
-const uint8_t INST_SAW        = 2; // Sawtooth
-const uint8_t INST_SQUARE     = 3; // Square signal
-const uint8_t INST_PULSE      = 4; // Asymmetric square signal
-const uint8_t INST_ORGAN      = 5; // Some triangle stuff again
-const uint8_t INST_NOISE      = 6;
-const uint8_t INST_PHASER     = 7;
 
-const uint8_t FX_NO_EFFECT  = 0;
-const uint8_t FX_SLIDE      = 1;
-const uint8_t FX_VIBRATO    = 2;
-const uint8_t FX_DROP       = 3;
-const uint8_t FX_FADE_IN    = 4;
-const uint8_t FX_FADE_OUT   = 5;
-const uint8_t FX_ARP_FAST   = 6;
-const uint8_t FX_ARP_SLOW   = 7;
+typedef enum {
+    WAVE_TRIANGLE   = 0,
+    WAVE_TILTED_SAW = 1,
+    WAVE_SAW        = 2,
+    WAVE_SQUARE     = 3,
+    WAVE_PULSE      = 4,
+    WAVE_ORGAN      = 5,
+    WAVE_NOISE      = 6,
+    WAVE_PHASER     = 7,
+} Waveform;
 
-static z8::fix32 waveform(int instrument, z8::fix32 advance);
+typedef enum {
+    FX_NONE     = 0,
+    FX_SLIDE    = 1,
+    FX_VIBRATO  = 2,
+    FX_DROP     = 3,
+    FX_FADE_IN  = 4,
+    FX_FADE_OUT = 5,
+    FX_ARP_FAST = 6,
+    FX_ARP_SLOW = 7,
+} Effect;
 
-const static z8::fix32 key_to_freq[64] = {
-    65.40639132514966f,
-    69.29565774421802f,
-    73.41619197935188f,
-    77.78174593052023f,
-    82.4068892282175f,
-    87.30705785825097f,
-    92.4986056779086f,
-    97.99885899543733f,
-    103.82617439498628f,
-    110.0f,
-    116.54094037952248f,
-    123.47082531403103f,
-    130.8127826502993f,
-    138.59131548843604f,
-    146.8323839587038f,
-    155.56349186104046f,
-    164.81377845643496f,
-    174.61411571650194f,
-    184.9972113558172f,
-    195.99771799087463f,
-    207.65234878997256f,
-    220.0f,
-    233.08188075904496f,
-    246.94165062806206f,
-    261.6255653005986f,
-    277.1826309768721f,
-    293.6647679174076f,
-    311.1269837220809f,
-    329.6275569128699f,
-    349.2282314330039f,
-    369.9944227116344f,
-    391.99543598174927f,
-    415.3046975799451f,
-    440.0f,
-    466.1637615180899f,
-    493.8833012561241f,
-    523.2511306011972f,
-    554.3652619537442f,
-    587.3295358348151f,
-    622.2539674441618f,
-    659.2551138257398f,
-    698.4564628660078f,
-    739.9888454232688f,
-    783.9908719634985f,
-    830.6093951598903f,
-    880.0f,
-    932.3275230361799f,
-    987.7666025122483f,
-    1046.5022612023945f,
-    1108.7305239074883f,
-    1174.6590716696303f,
-    1244.5079348883237f,
-    1318.5102276514797f,
-    1396.9129257320155f,
-    1479.9776908465376f,
-    1567.981743926997f,
-    1661.2187903197805f,
-    1760.0f,
-    1864.6550460723597f,
-    1975.533205024496f,
-    2093.004522404789f,
-    2217.4610478149766f,
-    2349.31814333926f,
-    2489.0158697766474f,
+// A note decoded from its 16-bit word in sound memory.
+typedef struct {
+    uint8_t pitch;      // 0..63, 33 is A at 440Hz
+    // with `custom`, the waveform's number names sfx 0..7, which is played as the instrument
+    Waveform waveform;
+    bool custom;
+    uint8_t volume;     // 0..7
+    Effect effect;
+} Note;
+
+// An sfx's filter switches (pico-8 0.2.2), decoded from its first header byte.
+typedef struct {
+    bool noiz;
+    bool buzz;
+    uint8_t detune;     // 0..2
+    uint8_t reverb;     // 0..2
+    uint8_t dampen;     // 0..2
+} Filters;
+
+// Oscillator phases are Q8.24 cycles: buzzing saws repeat every 2 cycles.
+#define PHASE_FRAC_BITS 24
+
+// Phase steps per sample at SAMPLE_RATE for each pitch: 440 * 2^((pitch - 33) / 12) Hz.
+static const uint32_t PITCH_STEP[64] = {
+    49766, 52725, 55860, 59182, 62701, 66429, 70380, 74565,
+    78998, 83696, 88673, 93945, 99532, 105450, 111721, 118364,
+    125402, 132859, 140759, 149129, 157997, 167392, 177345, 187891,
+    199063, 210900, 223441, 236728, 250804, 265718, 281518, 298258,
+    315993, 334783, 354691, 375782, 398127, 421801, 446882, 473455,
+    501608, 531436, 563036, 596516, 631987, 669567, 709381, 751563,
+    796254, 843601, 893765, 946911, 1003217, 1062871, 1126073, 1193033,
+    1263974, 1339134, 1418763, 1503127, 1592507, 1687203, 1787529, 1893821,
 };
+// custom instruments play relative to C2: their notes are transposed by the playing note's distance from it
+#define INSTRUMENT_BASE_PITCH 24
+// 2^32 / PITCH_STEP[INSTRUMENT_BASE_PITCH], so transposing multiplies instead of dividing
+#define INSTRUMENT_BASE_STEP_RECIPROCAL 21576u
 
+// Volumes and samples are Q16: 65536 is a note at volume 7, or a full-scale sample.
+#define Q16_ONE 65536
 
+// What a channel sounds like at one sample, and the oscillator state it carries on to the next.
+typedef struct {
+    Waveform waveform;
+    Filters filters;
+    // the note's pitch, which sets how loud the noise is
+    uint8_t key;
+    uint32_t step;
+    uint32_t volume;
+    uint32_t phase;
+    // the phaser's second triangle, a little slower than the first
+    uint32_t partial_phase;
+    // detuning adds a second wave at a multiple of the frequency
+    uint32_t detune_phase;
+    uint32_t detune_partial_phase;
+    int32_t noise_sample;
+    uint32_t noise_lfsr;
+} Synth;
+
+// One sfx playing, either on a channel or as the instrument of a channel's note.
+typedef struct {
+    uint8_t sfx;
+    uint8_t note_index;
+    // the note it stops before, unless it loops back first
+    uint8_t end;
+    // set by sfx(-2): the sfx plays on past its loop to its end
+    bool loop_released;
+    Note note;
+    Filters filters;
+    // the note's own step and volume, before its effect; slides start from the previous note's
+    uint32_t step;
+    uint32_t volume;
+    uint32_t prev_step;
+    uint32_t prev_volume;
+    // arpeggios cycle through the steps of the note's group of 4, arp_rate being Q32 steps per sample
+    uint32_t arp_steps[4];
+    uint32_t arp_rate;
+    uint32_t note_len;      // samples
+    uint32_t note_pos;
+    uint32_t progress;      // Q32 fraction of the note played
+    uint32_t progress_step;
+} Track;
+
+typedef struct {
+    uint32_t step;
+    uint32_t volume;
+} Tone;
+
+#endif

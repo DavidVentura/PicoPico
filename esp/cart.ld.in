@@ -1,0 +1,54 @@
+/* Links a cart for the fixed windows in cart_layout.h; preprocessed with the C preprocessor. */
+#define CART_LAYOUT_LD
+#include "cart_layout.h"
+
+ENTRY(cart_exports)
+MEMORY
+{
+    cart_ram (rw) : ORIGIN = CART_RAM_ADDR, LENGTH = CART_RAM_SIZE
+}
+cart_vector = CART_VECTOR_VADDR;
+INCLUDE cart_vector.ld
+
+SECTIONS
+{
+    .text CART_TEXT_VADDR : AT(CART_TEXT_VADDR)
+    {
+        /* cart_image_header */
+        LONG(CART_MAGIC)
+        LONG(CART_ABI)
+        LONG(_cart_image_end - CART_TEXT_VADDR)
+        LONG(cart_exports)
+        LONG(LOADADDR(.data) - CART_TEXT_VADDR)
+        LONG(SIZEOF(.data))
+        LONG(ADDR(.bss))
+        LONG(SIZEOF(.bss))
+        /* one wildcard keeps each function's literals next to it, inside l32r's backwards reach */
+        *(.literal .literal.* .text .text.*)
+    }
+    _cart_text_end = .;
+
+    /* the same pages seen through the data bus: each byte keeps its offset from the image start */
+    .rodata (CART_RODATA_VADDR + ALIGN(_cart_text_end - CART_TEXT_VADDR, 16)) : AT(CART_TEXT_VADDR + ALIGN(_cart_text_end - CART_TEXT_VADDR, 16))
+    {
+        *(.rodata .rodata.* .data.rel.ro .data.rel.ro.*)
+    }
+
+    /* initial values travel in the image and are copied in at load */
+    .data : AT(ALIGN(LOADADDR(.rodata) + SIZEOF(.rodata), 4))
+    {
+        /* the assignment keeps the section, and so its addresses, even when no cart data needs it */
+        _cart_data_start = .;
+        *(.data .data.*)
+    } > cart_ram
+    .bss (NOLOAD) :
+    {
+        _cart_bss_start = .;
+        *(.bss .bss.* COMMON)
+    } > cart_ram
+    _cart_image_end = LOADADDR(.data) + SIZEOF(.data);
+
+    ASSERT(_cart_image_end - CART_TEXT_VADDR <= CART_IMAGE_MAX, "cart image too large for its windows")
+
+    /DISCARD/ : { *(.comment) *(.xtensa.info) *(.xt.lit .xt.lit.*) *(.xt.prop .xt.prop.*) *(.note.GNU-stack) }
+}

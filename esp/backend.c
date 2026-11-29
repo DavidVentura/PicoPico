@@ -68,13 +68,25 @@ void delay(uint16_t ms) {
     TickType_t ticks = ms / portTICK_PERIOD_MS;
     vTaskDelay(ticks ? ticks : 1);
 }
+// The game task changes what plays from the other core; the mutex keeps it between two rendered chunks.
+// Rendering a couple of ticks at a time holds it briefly and keeps sfx() latency down to about the DMA ring.
+static SemaphoreHandle_t sound_mutex;
+static int16_t audiobuf[SAMPLES_PER_DURATION * 2];
+
+void sound_lock() {
+    xSemaphoreTake(sound_mutex, portMAX_DELAY);
+}
+
+void sound_unlock() {
+    xSemaphoreGive(sound_mutex);
+}
+
 void i2sTask(void* arg) {
-    uint16_t samples = SAMPLES_PER_DURATION * SAMPLES_PER_BUFFER;
     size_t bytes_out;
     while (true) {
-        memset(audiobuf, 0, sizeof(audiobuf));
-        for(uint8_t i=0; i<4; i++)
-            fill_buffer(audiobuf, &channels[i], samples);
+        sound_lock();
+        fill_buffer(audiobuf, sizeof(audiobuf) / sizeof(audiobuf[0]));
+        sound_unlock();
         // blocks until the DMA ring has room, which paces synthesis to the sample rate
         ESP_ERROR_CHECK(i2s_channel_write(audio_tx, audiobuf, sizeof(audiobuf), &bytes_out, portMAX_DELAY));
     }
@@ -98,8 +110,8 @@ bool init_audio() {
     ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &audio_tx, NULL));
 
     i2s_std_config_t std_cfg = {
-        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(SAMPLE_RATE>>1),
-        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(SAMPLE_RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
         .gpio_cfg = {
             .mclk = I2S_GPIO_UNUSED,
             .bclk = CONFIG_GPIO_AUDIO_BCLK,
@@ -108,8 +120,12 @@ bool init_audio() {
             .din = I2S_GPIO_UNUSED,
         },
     };
+    // pico-8 is mono; the same sample goes to both slots, whichever one the amplifier plays
+    std_cfg.slot_cfg.slot_mask = I2S_STD_SLOT_BOTH;
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(audio_tx, &std_cfg));
     ESP_ERROR_CHECK(i2s_channel_enable(audio_tx));
+    sound_mutex = xSemaphoreCreateMutex();
+    assert(sound_mutex != NULL);
     xTaskCreatePinnedToCore(i2sTask, "I2Sout", 4096, NULL, 1 /* prio */, NULL, 1 /* core id */);
     return true;
 }

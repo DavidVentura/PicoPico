@@ -171,9 +171,7 @@ void gfx_flip() {
 	*/
 	if (waveBuf[which_buf].status == NDSP_WBUF_DONE) {
 		//_fill_buffer(waveBuf[which_buf].data_pcm16, stream_offset, waveBuf[which_buf].nsamples,440);
-		memset(waveBuf[which_buf].data_pcm16, 0, waveBuf[which_buf].nsamples*2); // bytes per buff
-		for(uint8_t i=0; i<4; i++)
-			fill_buffer((uint16_t*)waveBuf[which_buf].data_pcm16, &channels[i], waveBuf[which_buf].nsamples);
+		fill_buffer((int16_t*)waveBuf[which_buf].data_pcm16, waveBuf[which_buf].nsamples);
 		ndspChnWaveBufAdd(0, &waveBuf[which_buf]);
 		stream_offset += waveBuf[which_buf].nsamples;
 		which_buf = !which_buf;

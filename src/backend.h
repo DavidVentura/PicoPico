@@ -10,6 +10,9 @@ void delay(uint16_t ms);
 bool handle_input();
 uint32_t now(); // in millis
 bool init_audio();
+// held by the game while it changes what plays, and around fill_buffer by the audio output
+void sound_lock();
+void sound_unlock();
 bool init_platform();
 
 uint8_t current_hour();

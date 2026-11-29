@@ -39,12 +39,13 @@ int16_t drawMenu() {
             if (carts[highlighted]->label_len) {
                 memcpy(&label.sprite_data, carts[highlighted]->label, carts[highlighted]->label_len);
             } else {
-                memset(&label.sprite_data, 0x1f, sizeof(label.sprite_data));
+                // dark blue where a cart has no label
+                memset(&label.sprite_data, 1, sizeof(label.sprite_data));
             }
             gfx_cls(original_palette[0]);
             drawHud();
             //render_stretched(&label, 0, 0, 128, 128, 32, 0, 64, 64);
-            render_stretched(&label, 0, 0, 127, 127, 16, 0, 96, 96);
+            render_stretched(&label, 0, 0, 127, 127, 16, 0, 96, 96, false, false);
             //_render(&label, 0, 0, 0, 0, -1, false, false, 128, 128);
             first = MAX(0, highlighted - cartsToShow/2);
             last = MIN(cartsToShow, cartCount);
@@ -106,7 +107,7 @@ int pico8_main() {
     printf("Parsing cart %s\n", cart->name);
     cartParser(cart);
 
-    if (!native_cart_load(cart->elf_start, cart->elf_end - cart->elf_start)) {
+    if (!native_cart_load(cart->native_id)) {
         printf("Failed to load the cart!\n");
         return 1;
     }

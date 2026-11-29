@@ -5,6 +5,12 @@
 #include "fix32.h"
 // this does not include the "General use / extended map" 32KB chunk
 uint8_t ram[0x5DFF - 0x4300]; // 7KB
+// 0x8000-0xffff, general purpose RAM since pico-8 0.2.4; allocated by engine_init (PSRAM on the console)
+#define UPPER_RAM_START 0x8000
+uint8_t* upper_ram;
+// 0x3100-0x42ff: 64 music patterns of 4 bytes, then 64 sfx of 68 bytes
+#define SOUND_START 0x3100
+#define SOUND_SIZE 0x1200
 typedef uint8_t  palidx_t;
 typedef uint16_t color_t;
 
@@ -18,8 +24,9 @@ struct GameCart {
     const uint16_t gfx_len;
     const uint8_t* gfx;
 
-    const uint16_t sfx_len;
-    const uint8_t* sfx;
+    // pico-8's memory from SOUND_START: music patterns and sfx, in pico-8's layout
+    const uint16_t sound_len;
+    const uint8_t* sound;
 
     const uint16_t map_len;
     const uint8_t* map;
@@ -27,9 +34,8 @@ struct GameCart {
     const uint16_t label_len;
     const uint8_t* label;
 
-    // natively compiled cart image, linked into the firmware as binary data
-    const uint8_t* elf_start;
-    const uint8_t* elf_end;
+    // names the cart's natively compiled code for native_cart_load
+    const char* native_id;
 };
 
 
@@ -67,41 +73,6 @@ typedef struct DrawState_s {
 
 DrawState_t DrawState;
 
-struct Note {
-    uint8_t key;        //  pitch / C# / etc ; 0-0x40
-    uint8_t waveform;   // triangle / ..; 0-0xF
-    uint8_t volume;     // 0-7
-    uint8_t effect;     // 0-7
-};
-typedef struct Note Note;
-// this takes 32 bits but actually need 10 (4->2bytes)
-// 6 for key (pitch), 1 for each of waveform, volume, effect
-// times 32 notes per SFX = 64 bytes wasted
-// times 64 SFX per game = 4KB wasted
-// need to check performance first to see if it's not a problem
-
-struct SFX {
-    uint8_t id;
-    uint8_t duration;
-    uint8_t loop_start;
-    uint8_t loop_end;
-    Note notes[32];
-};
-typedef struct SFX SFX;
-
-struct Channel {
-    uint8_t id;
-    SFX* sfx;
-    uint8_t sfx_id;
-    // TODO: review if <offset> can go back to uint16_t, 
-    // currently it overflows (eg: celeste sfx 38), but the formula
-    // samples_per_duration * notes_per_sfx * duration
-    // may not need the <notes_per_sfx> ??
-    uint32_t offset; // in samples
-    fix32_t phi;
-};
-
-typedef struct Channel Channel;
 
 DrawState_t drawstate = {
 	.pen_color   = 7,

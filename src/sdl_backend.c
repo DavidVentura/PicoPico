@@ -6,12 +6,14 @@
 #include "engine.c"
 #endif
 #include "data.h"
+#include "screenshot.c"
 
 //Screen dimension constants
 
 SDL_Window* gWindow = NULL;
 SDL_Renderer* gRenderer = NULL;
 SDL_Event e;
+static uint16_t screenshots_taken;
 
 bool init_platform() {
     return true;
@@ -34,7 +36,7 @@ bool init_video()
 	printf( "Window could not be created! SDL_Error: %s\n", SDL_GetError() );
 	return false;
     }
-    gRenderer = SDL_CreateRenderer( gWindow, -1, SDL_RENDERER_ACCELERATED );
+    gRenderer = SDL_CreateRenderer( gWindow, -1, 0 );
     if( gRenderer == NULL )
     {
 	printf( "Renderer could not be created! SDL Error: %s\n", SDL_GetError() );
@@ -131,6 +133,14 @@ bool handle_input() {
 		    buttons[BTN_IDX_B] = 1;
 		    break;
 
+		case SDLK_p: {
+		    char path[32];
+		    snprintf(path, sizeof(path), "screenshot-%u.png", screenshots_taken++);
+		    save_screenshot(path, 4);
+		    printf("saved %s\n", path);
+		    break;
+		}
+
 		case SDLK_ESCAPE:
 		case SDLK_q:
 		    return true;
@@ -180,17 +190,24 @@ uint32_t now() {
     return (((long long)tv.tv_sec)*1000)+(tv.tv_usec/1000);
 }
 
+static SDL_AudioDeviceID audio_dev;
+
+// SDL holds the device lock while it runs the callback, which is the sound lock fill_buffer needs
 void MyAudioCallback(void* userdata, Uint8* stream, int len) {
-    uint16_t samples = SAMPLES_PER_DURATION * SAMPLES_PER_BUFFER;
-    memset(stream, 0, len);
-    for(uint8_t i=0; i<4; i++)
-        fill_buffer((uint16_t*)stream, &channels[i], samples);
+    fill_buffer((int16_t*)stream, len / sizeof(int16_t));
+}
+
+void sound_lock() {
+    SDL_LockAudioDevice(audio_dev);
+}
+
+void sound_unlock() {
+    SDL_UnlockAudioDevice(audio_dev);
 }
 
 bool init_audio() {
 
     SDL_AudioSpec want, have;
-    SDL_AudioDeviceID dev;
 
     SDL_memset(&want, 0, sizeof(want)); /* or SDL_zero(want) */
     want.freq = SAMPLE_RATE;
@@ -198,14 +215,14 @@ bool init_audio() {
     want.channels = 1;
     want.samples = SAMPLES_PER_DURATION*SAMPLES_PER_BUFFER;
     want.callback = MyAudioCallback;  // you wrote this function elsewhere.
-    dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
-    if(dev < 0) {
+    audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    if(audio_dev == 0) {
         printf("Failed to OpenAudioDevice\n");
         return false;
     }
 
-    printf("dev %d\n", dev); 
-    SDL_PauseAudioDevice(dev, 0);
+    printf("dev %d\n", audio_dev);
+    SDL_PauseAudioDevice(audio_dev, 0);
     SDL_Delay(0);
     return true;
 }

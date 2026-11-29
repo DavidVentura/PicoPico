@@ -368,9 +368,13 @@ uint16_t _print(const char* text, const uint8_t textLen, int16_t x, int16_t y, i
 // Bresenham line algorithm
 // https://gist.github.com/bert/1085538
 void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t color) {
-    int16_t dx =  abs (x1 - x0), sx = x0 < x1 ? 1 : -1;
-    int16_t dy = -abs (y1 - y0), sy = y0 < y1 ? 1 : -1; 
-    int16_t err = dx + dy, e2; /* error value e_xy */
+    // nothing to draw when both ends are past the same screen edge, however long the line
+    if ((x0 < 0 && x1 < 0) || (y0 < 0 && y1 < 0)) return;
+    if ((x0 >= SCREEN_WIDTH && x1 >= SCREEN_WIDTH) || (y0 >= SCREEN_HEIGHT && y1 >= SCREEN_HEIGHT)) return;
+    // ends can be a full int16 range apart, which the differences and the error term must hold
+    int32_t dx =  abs ((int32_t)x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int32_t dy = -abs ((int32_t)y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int32_t err = dx + dy, e2; /* error value e_xy */
 
     for (;;){  /* loop */
         guarded_put_pixel(x0,y0, color);
@@ -437,78 +441,48 @@ void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t 
 }
 
 void _render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0, int paletteIdx, bool flip_x, bool flip_y, fix32_t width, fix32_t height) {
-    palidx_t p;
-    uint16_t val;
 	//printf("Called render with sx=%d sy=%d x0=%d y0=%d\n", sx, sy, x0, y0);
+    if (sx >= 128 || sy >= 128) return;
+    // width and height count sprites and may be fractional; the sheet ends at 128 pixels both ways
+    int16_t pw = MIN(fix32_ceil(fix32_mul(width, fix32_from_int8(8))).i, 128 - sx);
+    int16_t ph = MIN(fix32_ceil(fix32_mul(height, fix32_from_int8(8))).i, 128 - sy);
+    int16_t dx = x0 - drawstate.camera_x;
+    int16_t dy = y0 - drawstate.camera_y;
+    int16_t xmin = MAX(0, -dx), xmax = MIN(pw, SCREEN_WIDTH - dx);
+    int16_t ymin = MAX(0, -dy), ymax = MIN(ph, SCREEN_HEIGHT - dy);
 
-    int16_t ymin = MAX(0, -(y0-drawstate.camera_y));
-    int16_t xmin = MAX(0, -(x0-drawstate.camera_x));
-
-    int16_t ymax = fix32_ceil(fix32_mul(height, fix32_from_int8(8))).i;
-    int16_t xmax = fix32_ceil(fix32_mul(width, fix32_from_int8(8))).i;
-
-	//
-//    ymax = MAX(0, MIN((SCREEN_HEIGHT-1)-(int16_t)(y0-drawstate.camera_y+ymax), ymax));
-//    xmax = MAX(0, MIN((SCREEN_WIDTH -1)-(int16_t)(x0-drawstate.camera_x+xmax), xmax));
-
-    xmin = MIN(xmin, xmax);
-    ymin = MIN(ymin, ymax);
-
-    if(xmin>=xmax) return;
-	assert(width.f==0); // change screen_x == ...*width.i to *width
-
-	for (int16_t y=ymin; y<ymax; y++) {
-		int16_t screen_y = y0+y-drawstate.camera_y;
-		//if (screen_y < 0) continue;
-		if (screen_y >= SCREEN_HEIGHT) return;
-		if (sy >= 128) return; // TODO: these 128 are spritesheet height
-
-		for (int16_t x=xmin; x<xmax; x++) {
-			int16_t screen_x;
-			if(flip_x) {
-				screen_x = x0-drawstate.camera_x-x+8*width.i; // FIXME consider fractional multiple
-			} else {
-				screen_x = x0+x-drawstate.camera_x;
-			}
-
-			if (screen_x >= SCREEN_WIDTH) break;
-			val = s->sprite_data[(sy+y)*128 + x + sx];
-			if (drawstate.transparent[val] != 0) {
-				continue;
-			}
-
-			if (paletteIdx != -1) {
-				p = paletteIdx;
-			} else {
-				p = val;
-			}
-			put_pixel(screen_x, screen_y, p);
-		}
-	}
+    for (int16_t y = ymin; y < ymax; y++) {
+        // flipping mirrors which sprite pixel lands here, so the sprite keeps its place on screen
+        uint16_t row = (sy + (flip_y ? ph - 1 - y : y)) * 128;
+        for (int16_t x = xmin; x < xmax; x++) {
+            uint8_t val = s->sprite_data[row + sx + (flip_x ? pw - 1 - x : x)];
+            if (drawstate.transparent[val] != 0) continue;
+            put_pixel(dx + x, dy + y, paletteIdx != -1 ? paletteIdx : val);
+        }
+    }
 }
 
-void render_stretched(Spritesheet* s, uint16_t sx, uint16_t sy, uint16_t sw, uint16_t sh, uint16_t dx, uint16_t dy,
-		      uint16_t dw, uint16_t dh) {
+void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_t sh, int16_t dx, int16_t dy,
+		      int16_t dw, int16_t dh, bool flip_x, bool flip_y) {
+    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    int16_t screen_x0 = dx - drawstate.camera_x;
+    int16_t screen_y0 = dy - drawstate.camera_y;
+    int16_t xmin = MAX(0, -screen_x0), xmax = MIN(dw, SCREEN_WIDTH - screen_x0);
+    int16_t ymin = MAX(0, -screen_y0), ymax = MIN(dh, SCREEN_HEIGHT - screen_y0);
 
-    if(dw == sw && dh == sh) return _render(s, sx, sy, dx, dy, -1, false, false, fix32_from_uint16(dw/8), fix32_from_uint16(dh/8));
-    if(dx >= SCREEN_WIDTH) return;
-    if(dy >= SCREEN_HEIGHT) return;
-
-    // TODO: this does not clip or flip
-    uint32_t ratio_x = (sw << 16)/ dw;
-    uint32_t ratio_y = (sh << 16)/ dh;
-    for (uint16_t y=0; y<dh; y++) {
-        int16_t screen_y = dy+y-drawstate.camera_y;
-        if (screen_y < 0) continue;
-        if (screen_y >= SCREEN_HEIGHT) return;
-        uint16_t yoff = (((y*ratio_y)>>16)+sy)*128;
-
-        for (uint16_t x=0; x<dw; x++) {
-	    //if(dx+x-drawstate.camera_x < 0) continue;
-	    //if(dx+x-drawstate.camera_x >= SCREEN_WIDTH) continue;
-            uint8_t val = s->sprite_data[(yoff + ((x*ratio_x) >> 16)+sx)] % 15; // FIXME mod15 is alternate palette..
-            if (drawstate.transparent[val] == 0){
-                put_pixel(dx+x-drawstate.camera_x, screen_y, val);
+    // 16.16 steps through the source per screen pixel
+    uint32_t ratio_x = ((uint32_t)sw << 16) / dw;
+    uint32_t ratio_y = ((uint32_t)sh << 16) / dh;
+    for (int16_t y = ymin; y < ymax; y++) {
+        int16_t src_y = sy + (int16_t)(((uint32_t)(flip_y ? dh - 1 - y : y) * ratio_y) >> 16);
+        // pixels outside the sheet draw nothing
+        if (src_y < 0 || src_y >= 128) continue;
+        for (int16_t x = xmin; x < xmax; x++) {
+            int16_t src_x = sx + (int16_t)(((uint32_t)(flip_x ? dw - 1 - x : x) * ratio_x) >> 16);
+            if (src_x < 0 || src_x >= 128) continue;
+            uint8_t val = s->sprite_data[src_y * 128 + src_x];
+            if (drawstate.transparent[val] == 0) {
+                put_pixel(screen_x0 + x, screen_y0 + y, val);
             }
         }
     }

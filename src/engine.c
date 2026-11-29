@@ -24,24 +24,14 @@ void reset_transparency() {
 }
 
 void engine_init() {
+    upper_ram = calloc(0x10000 - UPPER_RAM_START, 1);
+    assert(upper_ram != NULL);
     reset_transparency();
 
     memset(&fontsheet.sprite_data, 0xFF, sizeof(fontsheet.sprite_data));
     memset(map_data, 0, sizeof(map_data));
 
     memset(cartdata, 0, sizeof(cartdata));
-
-    memset(audiobuf, 0, sizeof(audiobuf));
-
-    channels[0].id = 0;
-    channels[1].id = 1;
-    channels[2].id = 2;
-    channels[3].id = 3;
-
-    channels[0].sfx = NULL;
-    channels[1].sfx = NULL;
-    channels[2].sfx = NULL;
-    channels[3].sfx = NULL;
 
     printf("Parsing font \n");
     assert(artifacts_font_lua_len <= sizeof(fontsheet.sprite_data));
@@ -72,9 +62,7 @@ void cartParser(GameCart* parsingCart) {
 			mapParser(parsingCart->gfx+(i*256), i, map_data);
 		}
 	}
-	for(uint8_t i=0; i<(parsingCart->sfx_len/168); i++) {
-		SFXParser(parsingCart->sfx+(i*168), i, sfx);
-	}
+	sound_load(parsingCart->sound, parsingCart->sound_len);
 }
 void flip() {
     gfx_flip();

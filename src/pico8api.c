@@ -18,6 +18,27 @@ void put_pixel(uint8_t x, uint8_t y, palidx_t p){
     }
 }
 
+// a horizontal run of one color: clipped once and written two pixels per byte, which is how every filled
+// shape draws; plotting each pixel costs a bounds check, a palette lookup and a nibble read-modify-write
+void fill_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
+    if (y < 0 || y >= SCREEN_HEIGHT) return;
+    x0 = MAX(x0, 0);
+    x1 = MIN(x1, SCREEN_WIDTH - 1);
+    if (x0 > x1) return;
+    uint8_t c = pal_map[color];
+    uint8_t* row = &frontbuffer[y * SCREEN_WIDTH / 2];
+    // odd x is a byte's high nibble
+    if (x0 & 1) {
+        row[x0 / 2] = (row[x0 / 2] & 0x0f) | (c << 4);
+        x0++;
+    }
+    if (x0 <= x1 && !(x1 & 1)) {
+        row[x1 / 2] = (row[x1 / 2] & 0xf0) | c;
+        x1--;
+    }
+    if (x0 < x1) memset(&row[x0 / 2], c | (c << 4), (x1 - x0 + 1) / 2);
+}
+
 void guarded_put_pixel(int16_t x, int16_t y, palidx_t p){
 	if(x>=0&&x<SCREEN_WIDTH && y<SCREEN_HEIGHT&&y>=0) {
 		put_pixel(x, y, p);
@@ -103,20 +124,14 @@ void gfx_oval(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p){
 }
 
 void gfx_circlefill(int16_t x, int16_t y, int16_t radius, palidx_t p){
-    uint32_t r_sq = radius * radius;
-    for (int w = 0; w <= radius * 2; w++) {
-        int dx = radius - w; // horizontal offset
-        uint32_t dx_sq = dx * dx;
-        if((x + dx) < 0) continue;
-        if((x + dx) >= SCREEN_WIDTH) continue;
-        for (int h = 0; h <= radius * 2; h++) {
-            int dy = radius - h; // vertical offset
-            if((y + dy) >= SCREEN_HEIGHT) continue;
-            if((y + dy) < 0) continue;
-            if ((dx_sq + dy*dy) <= r_sq) {
-                guarded_put_pixel(x + dx, y + dy, p);
-            }
-        }
+    if (radius < 0) return;
+    int32_t r_sq = (int32_t)radius * radius;
+    // each row spans the pixels within the radius; going outwards from the middle the span only narrows
+    int16_t half = radius;
+    for (int16_t dy = 0; dy <= radius; dy++) {
+        while ((int32_t)half * half > r_sq - (int32_t)dy * dy) half--;
+        fill_span(x - half, x + half, y + dy, p);
+        if (dy) fill_span(x - half, x + half, y - dy, p);
     }
 }
 
@@ -179,11 +194,6 @@ static int16_t rrect_inset(int16_t row, int16_t h, int16_t r) {
     return r - run;
 }
 
-static void hline(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
-    if (y < 0 || y >= SCREEN_HEIGHT) return;
-    for (int16_t x = MAX(x0, 0); x <= MIN(x1, SCREEN_WIDTH - 1); x++) put_pixel(x, y, color);
-}
-
 // pico-8's rounded rectangles take a size rather than a second corner; the radius is capped at half the size
 void gfx_rrect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, palidx_t color, bool fill) {
     if (w <= 0 || h <= 0) return;
@@ -191,29 +201,22 @@ void gfx_rrect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, palidx_t c
     for (int16_t row = 0; row < h; row++) {
         int16_t inset = rrect_inset(row, h, r);
         if (fill || row == 0 || row == h - 1) {
-            hline(x + inset, x + w - 1 - inset, y + row, color);
+            fill_span(x + inset, x + w - 1 - inset, y + row, color);
             continue;
         }
         // the corner arcs: from this row's edge to just short of where the row nearer the edge starts
         int16_t outer = rrect_inset(row < h / 2 ? row - 1 : row + 1, h, r);
         int16_t run = MAX(inset, outer - 1);
-        hline(x + inset, x + run, y + row, color);
-        hline(x + w - 1 - run, x + w - 1 - inset, y + row, color);
+        fill_span(x + inset, x + run, y + row, color);
+        fill_span(x + w - 1 - run, x + w - 1 - inset, y + row, color);
     }
 }
 
 void gfx_rectfill(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t color) {
-    // this is _inclusive_
-    x0 = MAX(0, MIN(x0, SCREEN_WIDTH-1));
-    x2 = MIN(x2, SCREEN_WIDTH-1);
-    y0 = MAX(0, MIN(y0, SCREEN_HEIGHT-1));
-    y2 = MIN(y2, SCREEN_HEIGHT-1);
-
-    for(int16_t y=y0; y<=y2; y++) {
-        for(int16_t x=x0; x<=x2; x++) {
-            guarded_put_pixel(x, y, color);
-        }
-    }
+    // this is _inclusive_, and pico-8 takes the corners in either order
+    if (x0 > x2) { int16_t t = x0; x0 = x2; x2 = t; }
+    if (y0 > y2) { int16_t t = y0; y0 = y2; y2 = t; }
+    for (int16_t y = MAX(y0, 0); y <= MIN(y2, SCREEN_HEIGHT - 1); y++) fill_span(x0, x2, y, color);
 }
 
 palidx_t get_pixel(uint8_t x, uint8_t y) {
@@ -429,6 +432,10 @@ uint16_t _print(const char* text, uint16_t len, int16_t x, int16_t y, int16_t pa
 void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t color) {
     // nothing to draw when both ends are past the same screen edge, however long the line
     if ((x0 < 0 && x1 < 0) || (y0 < 0 && y1 < 0)) return;
+    if (y0 == y1) {
+        fill_span(MIN(x0, x1), MAX(x0, x1), y0, color);
+        return;
+    }
     if ((x0 >= SCREEN_WIDTH && x1 >= SCREEN_WIDTH) || (y0 >= SCREEN_HEIGHT && y1 >= SCREEN_HEIGHT)) return;
     // ends can be a full int16 range apart, which the differences and the error term must hold
     int32_t dx =  abs ((int32_t)x1 - x0), sx = x0 < x1 ? 1 : -1;

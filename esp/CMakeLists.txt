@@ -1,4 +1,4 @@
-set(requires esp_timer esp_psram driver esp_driver_i2s esp_driver_spi esp_driver_gpio esp_driver_uart esp_wifi spi_flash log esp_mm esp_partition hal heap)
+set(requires esp_timer esp_psram driver esp_driver_i2s esp_driver_spi esp_driver_gpio esp_driver_uart esp_driver_ledc esp_wifi spi_flash log esp_mm esp_partition hal heap nvs_flash)
 if(CMAKE_BUILD_EARLY_EXPANSION)
     # IDF first evaluates this file in script mode only to collect requirements; custom commands aren't allowed there
     idf_component_register(REQUIRES ${requires})
@@ -7,7 +7,7 @@ endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/../scripts/native_carts.cmake)
 # carts that run cleanly in the host harness (tests/test_native_cart.c)
-set(ESP_CARTS carts/aalpaca.p8 carts/awake.p8 carts/btnp.p8 carts/celeste.p8 carts/hello-world.p8 carts/map.p8
+set(ESP_CARTS carts/aalpaca.p8 carts/awake.p8 carts/btnp.p8 carts/cartdata.p8 carts/celeste.p8 carts/hello-world.p8 carts/map.p8
     carts/nano_villager.p8 carts/pigments.p8 carts/pumpkin.p8 carts/rockets.p8 carts/shootingstar-2.p8
     carts/square_jump.p8 carts/tennis.p8 carts/terranova.p8 carts/valdi.p8)
 static_game_data(game_data "${ESP_CARTS}")

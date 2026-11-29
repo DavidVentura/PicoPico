@@ -8,8 +8,8 @@
 #define BTN_IDX_DOWN 	3
 #define BTN_IDX_A 		4
 #define BTN_IDX_B 		5
-#define BTN_IDX_SEL 	255
-#define BTN_IDX_START 	255
+// pico-8's btn(6): opens the pause menu
+#define BTN_IDX_PAUSE 	6
 
 void render(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int paletteIdx, bool flip_x, bool flip_y);
 void gfx_rrect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, palidx_t color, bool fill);
@@ -21,6 +21,17 @@ void cartParser(GameCart* parsingCart);
 // the cart whose data cartParser loaded last, for reload()
 static GameCart* loaded_cart;
 void flip();
+
+// how a running cart ends: CART_RUNNING is the main loop's first pass, run() restarts the cart, and leaving
+// through the pause menu exits to the cart menu
+typedef enum { CART_RUNNING, CART_RESTART, CART_EXIT } CartEnd;
+_Noreturn void cart_end(CartEnd how);
+// the machine as pico-8 starts a cart: drawing state, palettes, memory and sound
+void engine_reset_cart(void);
+// drawing state, palettes and transparency as at boot, for the console's own screens
+void engine_boot_look(void);
+// hides the buttons held now from everything that reads input, until each is released
+void input_ignore_held(void);
 //static inline void put_pixel(uint8_t x, uint8_t y, const color_t p);
 //uint16_t get_pixel(uint8_t x, uint8_t y);
 // backend.h ?

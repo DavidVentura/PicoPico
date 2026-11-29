@@ -1,13 +1,19 @@
+#include <math.h>
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 //#include "st7789.c"
 #include "ili9340.c"
 #include "esp_attr.h"
-#include "driver/i2s_std.h"
+#include "driver/i2s_pdm.h"
+#include "driver/ledc.h"
+#include "esp_rom_gpio.h"
+#include "soc/i2s_periph.h"
+#include "soc/gpio_sig_map.h"
 #include "data.h"
 #include "engine.c"
 #include "esp_timer.h"
-#include "debug_console.c"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "esp_wifi.h"
 #include <time.h>
 
@@ -30,7 +36,7 @@ static SemaphoreHandle_t display_lock;
 uint32_t bytesTX = 0;
 // static uint16_t backbuffer[SCREEN_WIDTH*SCREEN_HEIGHT];
 
-uint8_t buttons_prev[6] =  {0, 0, 0, 0, 0, 0};
+uint8_t buttons_prev[BUTTON_COUNT];
 
 //static inline void put_pixel(uint8_t x, uint8_t y, const uint8_t* p);
 void put_buffer();
@@ -72,7 +78,10 @@ void delay(uint16_t ms) {
 // The game task changes what plays from the other core; the mutex keeps it between two rendered chunks.
 // Rendering a couple of ticks at a time holds it briefly and keeps sfx() latency down to about the DMA ring.
 static SemaphoreHandle_t sound_mutex;
-static int16_t audiobuf[SAMPLES_PER_DURATION * 2];
+// stereo frames, the same sample on both sides: the ESP32's 16-bit mono PDM mode takes the samples out of
+// order, which folds the sound around half the sample rate
+#define AUDIO_FRAMES (SAMPLES_PER_DURATION * 2)
+static int16_t audiobuf[AUDIO_FRAMES * 2];
 
 void sound_lock() {
     xSemaphoreTake(sound_mutex, portMAX_DELAY);
@@ -82,17 +91,211 @@ void sound_unlock() {
     xSemaphoreGive(sound_mutex);
 }
 
+// what the engine wants (sound while a cart runs); the audio task switches between writes, so a write never
+// meets a disabled channel
+static volatile bool audio_wanted;
+static bool audio_on;
+
+void audio_set_active(bool active) {
+    audio_wanted = active;
+}
+
+// How the speaker is driven; the debug console can change it while sound plays, to compare by ear.
+// The pins drive the coil directly, so these trade loudness against noise.
+typedef struct {
+    // samples scaled down by 2^shift
+    uint8_t shift;
+    gpio_drive_cap_t drive;
+} SpeakerTuning;
+
+// a pure sine in place of the cart's sound, to judge the speaker path apart from the synthesis; 0 is off
+static volatile uint16_t speaker_tone_hz;
+// how often the DMA ran out of samples, each one a gap in the sound
+static volatile uint32_t speaker_underruns;
+
+static IRAM_ATTR bool speaker_underrun(i2s_chan_handle_t handle, i2s_event_data_t* event, void* ctx) {
+    speaker_underruns++;
+    return false;
+}
+
+static void speaker_tone(int16_t* out, size_t samples, uint16_t hz) {
+    static float phase;
+    for (size_t i = 0; i < samples; i++) {
+        out[i] = (int16_t)(sinf(phase) * INT16_MAX);
+        phase += 2 * (float)M_PI * hz / SAMPLE_RATE;
+        if (phase > 2 * (float)M_PI) phase -= 2 * (float)M_PI;
+    }
+}
+
+static SpeakerTuning speaker_tuning = {.shift = 0, .drive = GPIO_DRIVE_CAP_1};
+// set by the console; the audio task applies it between writes
+static volatile bool speaker_retune;
+static portMUX_TYPE speaker_tuning_mux = portMUX_INITIALIZER_UNLOCKED;
+
+void speaker_tune(SpeakerTuning tuning) {
+    portENTER_CRITICAL(&speaker_tuning_mux);
+    speaker_tuning = tuning;
+    speaker_retune = true;
+    portEXIT_CRITICAL(&speaker_tuning_mux);
+}
+
+SpeakerTuning speaker_current_tuning(void) {
+    portENTER_CRITICAL(&speaker_tuning_mux);
+    SpeakerTuning t = speaker_tuning;
+    portEXIT_CRITICAL(&speaker_tuning_mux);
+    return t;
+}
+
+static void speaker_apply(SpeakerTuning tuning) {
+    gpio_set_drive_capability(CONFIG_GPIO_SPEAKER, tuning.drive);
+    gpio_set_drive_capability(CONFIG_GPIO_SPEAKER_INVERTED, tuning.drive);
+}
+
+#include "debug_console.c"
+
+static void speaker_pin(gpio_num_t pin, bool inverted, bool playing) {
+    if (playing) {
+        esp_rom_gpio_connect_out_signal(pin, i2s_periph_signal[0].data_out_sig, inverted, false);
+        return;
+    }
+    // idle pins are plain outputs held low: no hiss, and no current through the speaker
+    esp_rom_gpio_connect_out_signal(pin, SIG_GPIO_OUT_IDX, false, false);
+    gpio_set_level(pin, 0);
+}
+
+// The channel itself never stops: on the ESP32, PDM output stays silent after the channel is disabled and enabled
+// again. Idle, it plays silence to pins that are disconnected from it.
+static void speaker_switch(bool playing) {
+    speaker_pin(CONFIG_GPIO_SPEAKER, false, playing);
+    speaker_pin(CONFIG_GPIO_SPEAKER_INVERTED, true, playing);
+    audio_on = playing;
+}
+
 void i2sTask(void* arg) {
     size_t bytes_out;
+    SpeakerTuning applied = speaker_current_tuning();
     while (true) {
-        sound_lock();
-        fill_buffer(audiobuf, sizeof(audiobuf) / sizeof(audiobuf[0]));
-        sound_unlock();
+        if (audio_wanted != audio_on) speaker_switch(audio_wanted);
+        if (speaker_retune) {
+            speaker_retune = false;
+            SpeakerTuning wanted = speaker_current_tuning();
+            speaker_apply(wanted);
+            applied = wanted;
+        }
+        uint16_t tone = speaker_tone_hz;
+        if (!audio_on) {
+            memset(audiobuf, 0, sizeof(audiobuf));
+        } else if (tone != 0) {
+            speaker_tone(audiobuf, AUDIO_FRAMES, tone);
+        } else {
+            sound_lock();
+            fill_buffer(audiobuf, AUDIO_FRAMES);
+            sound_unlock();
+        }
+        // spread the mono samples into frames from the end, so none is overwritten before it's copied
+        for (size_t i = AUDIO_FRAMES; i-- > 0;) {
+            int16_t sample = audiobuf[i] >> applied.shift;
+            audiobuf[2 * i] = sample;
+            audiobuf[2 * i + 1] = sample;
+        }
         // blocks until the DMA ring has room, which paces synthesis to the sample rate
         ESP_ERROR_CHECK(i2s_channel_write(audio_tx, audiobuf, sizeof(audiobuf), &bytes_out, portMAX_DELAY));
     }
 }
 
+
+// Cart data lives in NVS, one blob per cart. NVS keys are at most 15 characters and cart ids up to 64, so the
+// key is a hash of the id, and the blob carries the whole id to tell two ids with the same hash apart.
+#define CARTDATA_NAMESPACE "cartdata"
+
+typedef struct {
+    CartdataId id;
+    uint8_t data[CARTDATA_SIZE];
+} CartdataBlob;
+
+typedef struct {
+    char text[NVS_KEY_NAME_MAX_SIZE];
+} CartdataKey;
+
+static CartdataKey cartdata_key(const CartdataId* id) {
+    uint32_t hash = 2166136261u;
+    for (const char* c = id->text; *c; c++) hash = (hash ^ (uint8_t)*c) * 16777619u;
+    CartdataKey key;
+    snprintf(key.text, sizeof(key.text), "c%08lx", (unsigned long)hash);
+    return key;
+}
+
+// the console's settings, in their own namespace
+#define SETTINGS_NAMESPACE "picopico"
+#define SETTINGS_KEY "settings"
+
+bool storage_load_settings(Settings* out) {
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READONLY, &nvs);
+    if (err == ESP_ERR_NVS_NOT_FOUND) return false;
+    ESP_ERROR_CHECK(err);
+    size_t len = sizeof(*out);
+    err = nvs_get_blob(nvs, SETTINGS_KEY, out, &len);
+    nvs_close(nvs);
+    if (err == ESP_ERR_NVS_NOT_FOUND) return false;
+    ESP_ERROR_CHECK(err);
+    return len == sizeof(*out);
+}
+
+void storage_save_settings(const Settings* settings) {
+    nvs_handle_t nvs;
+    ESP_ERROR_CHECK(nvs_open(SETTINGS_NAMESPACE, NVS_READWRITE, &nvs));
+    ESP_ERROR_CHECK(nvs_set_blob(nvs, SETTINGS_KEY, settings, sizeof(*settings)));
+    ESP_ERROR_CHECK(nvs_commit(nvs));
+    nvs_close(nvs);
+}
+
+void video_set_brightness(uint8_t level) {
+    const uint32_t full = (1 << 10) - 1;
+    ESP_ERROR_CHECK(ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, full * level / SETTING_LEVEL_MAX));
+    ESP_ERROR_CHECK(ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0));
+}
+
+bool init_storage() {
+    esp_err_t err = nvs_flash_init();
+    // a partition from another NVS version, or one without free pages, has to be erased before it can be used
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+    return true;
+}
+
+bool storage_load_cartdata(const CartdataId* id, uint8_t data[CARTDATA_SIZE]) {
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(CARTDATA_NAMESPACE, NVS_READONLY, &nvs);
+    // the namespace only exists once something was saved
+    if (err == ESP_ERR_NVS_NOT_FOUND) return false;
+    ESP_ERROR_CHECK(err);
+    CartdataKey key = cartdata_key(id);
+    static CartdataBlob blob;
+    size_t len = sizeof(blob);
+    err = nvs_get_blob(nvs, key.text, &blob, &len);
+    nvs_close(nvs);
+    if (err == ESP_ERR_NVS_NOT_FOUND) return false;
+    ESP_ERROR_CHECK(err);
+    assert(len == sizeof(blob));
+    if (strcmp(blob.id.text, id->text) != 0) rt_error("cartdata: '%s' and '%s' share a storage key", id->text, blob.id.text);
+    memcpy(data, blob.data, CARTDATA_SIZE);
+    return true;
+}
+
+void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZE]) {
+    nvs_handle_t nvs;
+    ESP_ERROR_CHECK(nvs_open(CARTDATA_NAMESPACE, NVS_READWRITE, &nvs));
+    static CartdataBlob blob;
+    blob.id = *id;
+    memcpy(blob.data, data, CARTDATA_SIZE);
+    ESP_ERROR_CHECK(nvs_set_blob(nvs, cartdata_key(id).text, &blob, sizeof(blob)));
+    ESP_ERROR_CHECK(nvs_commit(nvs));
+    nvs_close(nvs);
+}
 
 bool init_platform() {
     /*
@@ -110,23 +313,38 @@ bool init_audio() {
     chan_cfg.dma_frame_num = SAMPLES_PER_DURATION;
     ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &audio_tx, NULL));
 
-    i2s_std_config_t std_cfg = {
-        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(SAMPLE_RATE),
-        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
-        .gpio_cfg = {
-            .mclk = I2S_GPIO_UNUSED,
-            .bclk = CONFIG_GPIO_AUDIO_BCLK,
-            .ws = CONFIG_GPIO_AUDIO_WS,
-            .dout = CONFIG_GPIO_AUDIO_DATA_OUT,
-            .din = I2S_GPIO_UNUSED,
-        },
+    // PDM straight into the speaker: the pin's 1-bit density is the waveform, and the speaker's own inertia
+    // does the filtering; no clock pin is needed
+    i2s_pdm_tx_clk_config_t clk_cfg = I2S_PDM_TX_CLK_DEFAULT_CONFIG(SAMPLE_RATE);
+    // the audio PLL makes the bit clock exactly; from the default source, which divides 160MHz fractionally, the
+    // speaker played no recognizable tone
+    clk_cfg.clk_src = I2S_CLK_SRC_APLL;
+    i2s_pdm_tx_config_t pdm_cfg = {
+        .clk_cfg = clk_cfg,
+        .slot_cfg = I2S_PDM_TX_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {.clk = I2S_GPIO_UNUSED, .dout = CONFIG_GPIO_SPEAKER},
     };
-    // pico-8 is mono; the same sample goes to both slots, whichever one the amplifier plays
-    std_cfg.slot_cfg.slot_mask = I2S_STD_SLOT_BOTH;
-    ESP_ERROR_CHECK(i2s_channel_init_std_mode(audio_tx, &std_cfg));
-    ESP_ERROR_CHECK(i2s_channel_enable(audio_tx));
+    ESP_ERROR_CHECK(i2s_channel_init_pdm_tx_mode(audio_tx, &pdm_cfg));
+    i2s_event_callbacks_t events = {.on_send_q_ovf = speaker_underrun};
+    ESP_ERROR_CHECK(i2s_channel_register_event_callback(audio_tx, &events, NULL));
+    // the other side of the speaker carries the inverted signal through the GPIO matrix; gpio_config also moves
+    // the pin off its boot IO_MUX function (GPIO14 starts as JTAG MTMS), which gpio_set_direction does not
+    gpio_config_t speaker = {
+        .pin_bit_mask = (1ULL << CONFIG_GPIO_SPEAKER) | (1ULL << CONFIG_GPIO_SPEAKER_INVERTED),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&speaker));
+    // no series resistors: the weak drive's output resistance is what limits current through the 8 ohm coil
+    gpio_set_drive_capability(CONFIG_GPIO_SPEAKER, speaker_tuning.drive);
+    gpio_set_drive_capability(CONFIG_GPIO_SPEAKER_INVERTED, speaker_tuning.drive);
+    speaker_pin(CONFIG_GPIO_SPEAKER, false, false);
+    speaker_pin(CONFIG_GPIO_SPEAKER_INVERTED, true, false);
     sound_mutex = xSemaphoreCreateMutex();
     assert(sound_mutex != NULL);
+    ESP_ERROR_CHECK(i2s_channel_enable(audio_tx));
     xTaskCreatePinnedToCore(i2sTask, "I2Sout", 4096, NULL, 1 /* prio */, NULL, 1 /* core id */);
     return true;
 }
@@ -143,6 +361,25 @@ bool init_video() {
     spi_master_init(&dev, (gpio_num_t)CONFIG_MOSI_GPIO, (gpio_num_t)CONFIG_SCLK_GPIO, (gpio_num_t)CONFIG_CS_GPIO, (gpio_num_t)CONFIG_DC_GPIO, (gpio_num_t)CONFIG_RESET_GPIO, (gpio_num_t)CONFIG_BL_GPIO);
     lcdInit(&dev, 0x7735, CONFIG_WIDTH, CONFIG_HEIGHT, CONFIG_OFFSETX, CONFIG_OFFSETY);
     set_window(&dev);
+
+    // the backlight at full current is far too bright; PWM dims it, fast enough not to flicker
+    ledc_timer_config_t backlight_timer = {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .duty_resolution = LEDC_TIMER_10_BIT,
+        .timer_num = LEDC_TIMER_0,
+        .freq_hz = 5000,
+        .clk_cfg = LEDC_AUTO_CLK,
+    };
+    ESP_ERROR_CHECK(ledc_timer_config(&backlight_timer));
+    ledc_channel_config_t backlight = {
+        .gpio_num = CONFIG_GPIO_BACKLIGHT,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LEDC_CHANNEL_0,
+        .timer_sel = LEDC_TIMER_0,
+        // dark until the settings are loaded
+        .duty = 0,
+    };
+    ESP_ERROR_CHECK(ledc_channel_config(&backlight));
 
     // the board's button pull-up resistors are not fitted, so the lines float unless the internal pull-ups are on
     gpio_config_t c = {
@@ -176,30 +413,22 @@ bool handle_input() {
     int b = gpio_get_level((gpio_num_t)CONFIG_GPIO_B);
     // printf("left %d, right %d, a %d\n", left, right, a);
     int start = gpio_get_level((gpio_num_t)CONFIG_GPIO_START);
-    int select = gpio_get_level((gpio_num_t)CONFIG_GPIO_SELECT);
 
-    buttons_prev[0] = buttons[0];
-    buttons_prev[1] = buttons[1];
-    buttons_prev[2] = buttons[2];
-    buttons_prev[3] = buttons[3];
-    buttons_prev[4] = buttons[4];
-    buttons_prev[5] = buttons[5];
+    memcpy(buttons_prev, buttons, sizeof(buttons_prev));
 
     // buttons short the line to GND against the pull-ups, so pressed reads 0
     uint8_t remote = debug_console_buttons();
-    buttons[BTN_IDX_LEFT] = left == 0 || (remote >> BTN_IDX_LEFT & 1);
-    buttons[BTN_IDX_RIGHT] = right == 0 || (remote >> BTN_IDX_RIGHT & 1);
-    buttons[BTN_IDX_UP] = up == 0 || (remote >> BTN_IDX_UP & 1);
-    buttons[BTN_IDX_DOWN] = down == 0 || (remote >> BTN_IDX_DOWN & 1);
-    buttons[BTN_IDX_A] = a == 0 || (remote >> BTN_IDX_A & 1);
-    buttons[BTN_IDX_B] = b == 0 || (remote >> BTN_IDX_B & 1);
-
-    buttons_frame[0] = (buttons[0] == 1) && (buttons_prev[0] == 0);
-    buttons_frame[1] = (buttons[1] == 1) && (buttons_prev[1] == 0);
-    buttons_frame[2] = (buttons[2] == 1) && (buttons_prev[2] == 0);
-    buttons_frame[3] = (buttons[3] == 1) && (buttons_prev[3] == 0);
-    buttons_frame[4] = (buttons[4] == 1) && (buttons_prev[4] == 0);
-    buttons_frame[5] = (buttons[5] == 1) && (buttons_prev[5] == 0);
+    buttons[BTN_IDX_LEFT] = left == 0;
+    buttons[BTN_IDX_RIGHT] = right == 0;
+    buttons[BTN_IDX_UP] = up == 0;
+    buttons[BTN_IDX_DOWN] = down == 0;
+    buttons[BTN_IDX_A] = a == 0;
+    buttons[BTN_IDX_B] = b == 0;
+    buttons[BTN_IDX_PAUSE] = start == 0;
+    for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
+        buttons[i] |= remote >> i & 1;
+        buttons_frame[i] = buttons[i] && !buttons_prev[i];
+    }
 
     // TODO
     return false;

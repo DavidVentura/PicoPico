@@ -455,12 +455,12 @@ CONFIG_GPIO_START=34
 # end of Controller configuration
 
 #
-# I2S Audio Configuration
+# Speaker and backlight
 #
-CONFIG_GPIO_AUDIO_BCLK=4
-CONFIG_GPIO_AUDIO_WS=4
-CONFIG_GPIO_AUDIO_DATA_OUT=4
-# end of I2S Audio Configuration
+CONFIG_GPIO_SPEAKER=27
+CONFIG_GPIO_SPEAKER_INVERTED=14
+CONFIG_GPIO_BACKLIGHT=18
+# end of Speaker and backlight
 
 #
 # ST7789 Configuration

@@ -60,6 +60,25 @@ void guarded_put_pixel(int16_t x, int16_t y, palidx_t p){
 	}
 }
 
+// a shape's pixel under the fill pattern, which is aligned to the screen; sprites and text don't go through
+// here, since fillp doesn't apply to them
+void shape_pixel(int16_t x, int16_t y, palidx_t color) {
+    if (x < 0 || x >= SCREEN_WIDTH || y < 0 || y >= SCREEN_HEIGHT) return;
+    if (drawstate.fill_pattern >> (15 - ((y & 3) * 4 + (x & 3))) & 1) {
+        if (drawstate.fill_transparent) return;
+        color = drawstate.fill_secondary;
+    }
+    put_pixel(x, y, color);
+}
+
+void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
+    if (drawstate.fill_pattern == 0) {
+        fill_span(x0, x1, y, color);
+        return;
+    }
+    for (int16_t x = MAX(x0, 0); x <= MIN(x1, SCREEN_WIDTH - 1); x++) shape_pixel(x, y, color);
+}
+
 void gfx_ovalfill(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p){
    int a = abs (x1 - x0), b = abs (y1 - y0), b1 = b & 1; /* values of diameter */
    long dx = 4 * (1 - a) * b * b, dy = 4 * (b1 + 1) * a * a; /* error increment */
@@ -73,8 +92,8 @@ void gfx_ovalfill(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p){
    do
    {
 	   for(int16_t y=y1; y<=y0; y++){
-		   guarded_put_pixel(x0, y, p);
-		   guarded_put_pixel(x1, y, p);
+		   shape_pixel(x0, y, p);
+		   shape_pixel(x1, y, p);
 	   }
        e2 = 2 * err;
        if (e2 >= dx)
@@ -92,10 +111,10 @@ void gfx_ovalfill(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p){
    } while (x0 <= x1);
    while (y0-y1 < b)
    {  /* too early stop of flat ellipses a=1 */
-       guarded_put_pixel(x0-1, y0, p); /* -> finish tip of ellipse */
-       guarded_put_pixel(x1+1, y0++, p);
-       guarded_put_pixel(x0-1, y1, p);
-       guarded_put_pixel(x1+1, y1--, p);
+       shape_pixel(x0-1, y0, p); /* -> finish tip of ellipse */
+       shape_pixel(x1+1, y0++, p);
+       shape_pixel(x0-1, y1, p);
+       shape_pixel(x1+1, y1--, p);
    }
 }
 
@@ -111,10 +130,10 @@ void gfx_oval(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p){
    a *= 8 * a; b1 = 8 * b * b;
    do
    {
-       guarded_put_pixel(x1, y0, p); /*   I. Quadrant */
-       guarded_put_pixel(x0, y0, p); /*  II. Quadrant */
-       guarded_put_pixel(x0, y1, p); /* III. Quadrant */
-       guarded_put_pixel(x1, y1, p); /*  IV. Quadrant */
+       shape_pixel(x1, y0, p); /*   I. Quadrant */
+       shape_pixel(x0, y0, p); /*  II. Quadrant */
+       shape_pixel(x0, y1, p); /* III. Quadrant */
+       shape_pixel(x1, y1, p); /*  IV. Quadrant */
        e2 = 2 * err;
        if (e2 >= dx)
        {
@@ -131,10 +150,10 @@ void gfx_oval(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p){
    } while (x0 <= x1);
    while (y0-y1 < b)
    {  /* too early stop of flat ellipses a=1 */
-       guarded_put_pixel(x0-1, y0, p); /* -> finish tip of ellipse */
-       guarded_put_pixel(x1+1, y0++, p);
-       guarded_put_pixel(x0-1, y1, p);
-       guarded_put_pixel(x1+1, y1--, p);
+       shape_pixel(x0-1, y0, p); /* -> finish tip of ellipse */
+       shape_pixel(x1+1, y0++, p);
+       shape_pixel(x0-1, y1, p);
+       shape_pixel(x1+1, y1--, p);
    }
 }
 
@@ -145,8 +164,8 @@ void gfx_circlefill(int16_t x, int16_t y, int16_t radius, palidx_t p){
     int16_t half = radius;
     for (int16_t dy = 0; dy <= radius; dy++) {
         while ((int32_t)half * half > r_sq - (int32_t)dy * dy) half--;
-        fill_span(x - half, x + half, y + dy, p);
-        if (dy) fill_span(x - half, x + half, y - dy, p);
+        shape_span(x - half, x + half, y + dy, p);
+        if (dy) shape_span(x - half, x + half, y - dy, p);
     }
 }
 
@@ -161,14 +180,14 @@ void gfx_circle(int32_t centreX, int32_t centreY, int32_t radius, palidx_t color
 
     while (x >= y) {
         //  Each of the following renders an octant of the circle
-        guarded_put_pixel(centreX + x, centreY - y, color);
-        guarded_put_pixel(centreX + x, centreY + y, color);
-        guarded_put_pixel(centreX - x, centreY - y, color);
-        guarded_put_pixel(centreX - x, centreY + y, color);
-        guarded_put_pixel(centreX + y, centreY - x, color);
-        guarded_put_pixel(centreX + y, centreY + x, color);
-        guarded_put_pixel(centreX - y, centreY - x, color);
-        guarded_put_pixel(centreX - y, centreY + x, color);
+        shape_pixel(centreX + x, centreY - y, color);
+        shape_pixel(centreX + x, centreY + y, color);
+        shape_pixel(centreX - x, centreY - y, color);
+        shape_pixel(centreX - x, centreY + y, color);
+        shape_pixel(centreX + y, centreY - x, color);
+        shape_pixel(centreX + y, centreY + x, color);
+        shape_pixel(centreX - y, centreY - x, color);
+        shape_pixel(centreX - y, centreY + x, color);
 
         if (error <= 0) {
             ++y;
@@ -191,12 +210,12 @@ void gfx_cls(palidx_t c) {
 void gfx_rect(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t color) {
     // the edges stay where they are when they're off screen; only what's on screen is drawn
     for (int16_t x = MAX(x0, 0); x <= MIN(x2, SCREEN_WIDTH - 1); x++) {
-        guarded_put_pixel(x, y0, color);
-        guarded_put_pixel(x, y2, color);
+        shape_pixel(x, y0, color);
+        shape_pixel(x, y2, color);
     }
     for (int16_t y = MAX(y0, 0); y <= MIN(y2, SCREEN_HEIGHT - 1); y++) {
-        guarded_put_pixel(x0, y, color);
-        guarded_put_pixel(x2, y, color);
+        shape_pixel(x0, y, color);
+        shape_pixel(x2, y, color);
     }
 }
 
@@ -216,14 +235,14 @@ void gfx_rrect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, palidx_t c
     for (int16_t row = 0; row < h; row++) {
         int16_t inset = rrect_inset(row, h, r);
         if (fill || row == 0 || row == h - 1) {
-            fill_span(x + inset, x + w - 1 - inset, y + row, color);
+            shape_span(x + inset, x + w - 1 - inset, y + row, color);
             continue;
         }
         // the corner arcs: from this row's edge to just short of where the row nearer the edge starts
         int16_t outer = rrect_inset(row < h / 2 ? row - 1 : row + 1, h, r);
         int16_t run = MAX(inset, outer - 1);
-        fill_span(x + inset, x + run, y + row, color);
-        fill_span(x + w - 1 - run, x + w - 1 - inset, y + row, color);
+        shape_span(x + inset, x + run, y + row, color);
+        shape_span(x + w - 1 - run, x + w - 1 - inset, y + row, color);
     }
 }
 
@@ -231,7 +250,7 @@ void gfx_rectfill(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t
     // this is _inclusive_, and pico-8 takes the corners in either order
     if (x0 > x2) { int16_t t = x0; x0 = x2; x2 = t; }
     if (y0 > y2) { int16_t t = y0; y0 = y2; y2 = t; }
-    for (int16_t y = MAX(y0, 0); y <= MIN(y2, SCREEN_HEIGHT - 1); y++) fill_span(x0, x2, y, color);
+    for (int16_t y = MAX(y0, 0); y <= MIN(y2, SCREEN_HEIGHT - 1); y++) shape_span(x0, x2, y, color);
 }
 
 palidx_t get_pixel(uint8_t x, uint8_t y) {
@@ -477,7 +496,7 @@ void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t col
     // nothing to draw when both ends are past the same screen edge, however long the line
     if ((x0 < 0 && x1 < 0) || (y0 < 0 && y1 < 0)) return;
     if (y0 == y1) {
-        fill_span(MIN(x0, x1), MAX(x0, x1), y0, color);
+        shape_span(MIN(x0, x1), MAX(x0, x1), y0, color);
         return;
     }
     if ((x0 >= SCREEN_WIDTH && x1 >= SCREEN_WIDTH) || (y0 >= SCREEN_HEIGHT && y1 >= SCREEN_HEIGHT)) return;
@@ -487,7 +506,7 @@ void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t col
     int32_t err = dx + dy, e2; /* error value e_xy */
 
     for (;;){  /* loop */
-        guarded_put_pixel(x0,y0, color);
+        shape_pixel(x0,y0, color);
         if (x0 == x1 && y0 == y1) break;
         e2 = 2 * err;
         if (e2 >= dy) { err += dy; x0 += sx; } /* e_xy+e_x > 0 */
@@ -609,7 +628,7 @@ void _pset(int16_t x, int16_t y, int16_t idx) {
     int16_t tx = x-drawstate.camera_x;
     int16_t ty = y-drawstate.camera_y;
     if (tx < 0 || tx >= SCREEN_WIDTH || ty < 0 || ty  >= SCREEN_HEIGHT) return;
-    put_pixel(tx, ty, idx);
+    shape_pixel(tx, ty, idx);
 }
 
 uint8_t _sget(int16_t x, int16_t y) {

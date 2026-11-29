@@ -65,25 +65,25 @@ menu "PicoPico Configuration"
 				GPIO number (IOxx) to START.
 	endmenu
 
-	menu "I2S Audio Configuration"
-		config GPIO_AUDIO_BCLK
-			int "GPIO number for BCLK"
-			range 0 40
-			default 26
-			help
-				GPIO number (IOxx) to BCLK, also called BCK or "bit clock line".
-		config GPIO_AUDIO_WS
-			int "GPIO number for WS/LRCLK"
-			range 0 40
-			default 25
-			help
-				GPIO number (IOxx) to WS/LRCLK.
-		config GPIO_AUDIO_DATA_OUT
-			int "GPIO number for DATA OUT"
-			range 0 40
+	menu "Speaker and backlight"
+		config GPIO_SPEAKER
+			int "GPIO driving the speaker"
+			range 0 39
 			default 27
 			help
-				GPIO number (IOxx) for DATA OUT. Connects to the Audio board on DATA IN. Not on SD, which means SHUTDOWN.
+				1-bit PDM audio straight into the speaker.
+		config GPIO_SPEAKER_INVERTED
+			int "GPIO driving the speaker's other side"
+			range 0 39
+			default 14
+			help
+				The same signal inverted, so the speaker is driven bridged with twice the swing.
+		config GPIO_BACKLIGHT
+			int "GPIO driving the display backlight"
+			range 0 39
+			default 18
+			help
+				PWM dimmed; active high.
 	endmenu
 
 	menu "ST7789 Configuration"

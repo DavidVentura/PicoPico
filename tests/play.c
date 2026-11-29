@@ -18,7 +18,7 @@
 // backends, 16-bit mono at SAMPLE_RATE.
 
 #define MAX_EVENTS 256
-static const char BUTTON_KEYS[6] = {'l', 'r', 'u', 'd', 'o', 'x'};
+static const char BUTTON_KEYS[BUTTON_COUNT] = {'l', 'r', 'u', 'd', 'o', 'x', 'p'};
 
 typedef struct {
     uint32_t frame;
@@ -171,7 +171,7 @@ void gfx_flip() {
 }
 
 bool handle_input() {
-    uint8_t previous[6];
+    uint8_t previous[BUTTON_COUNT];
     memcpy(previous, buttons, sizeof(previous));
     memset(buttons, 0, sizeof(buttons));
     if (script.random) {
@@ -181,11 +181,11 @@ bool handle_input() {
     for (uint16_t i = 0; i < script.press_count; i++) {
         const Press* p = &script.presses[i];
         if (frame < p->frame || frame >= p->frame + p->hold) continue;
-        for (uint8_t b = 0; b < 6; b++) {
+        for (uint8_t b = 0; b < BUTTON_COUNT; b++) {
             if (p->buttons & (1 << b)) buttons[b] = 1;
         }
     }
-    for (uint8_t i = 0; i < 6; i++) {
+    for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
         buttons_frame[i] = buttons[i] && !previous[i];
     }
     frame++;
@@ -210,14 +210,15 @@ int main(int argc, char** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (script.wav != NULL) wav_open(script.wav);
     engine_init();
+    settings_load();
     GameCart* cart = find_cart(CART_ID);
-    cartParser(cart);
+    // run() comes back here and starts the cart over; the frames keep counting
+    if ((CartEnd)setjmp(cart_end_jump) != CART_RUNNING) cart_stop();
     // flip() paces frames with the backend clock, which in tests only advances by these delays. Top-level code
     // that loops on flip() runs at 30fps, like pico-8.
     fps = 30;
     ms_delay = 1000 / fps;
-    assert(native_cart_load(cart->native_id));
-    if (native_cart_has(CART_INIT)) native_cart_call(CART_INIT);
+    assert(cart_start(cart));
 
     bool update = native_cart_has(CART_UPDATE), update60 = native_cart_has(CART_UPDATE60);
     fps = update60 ? 60 : 30;

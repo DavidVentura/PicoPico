@@ -57,6 +57,7 @@ static void mem_write(uint16_t addr, uint8_t value) {
     }
     if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {
         ram[addr - 0x4300] = value;
+        if (addr >= CARTDATA_ADDR && addr < CARTDATA_ADDR + CARTDATA_SIZE) cartdata_touch();
         return;
     }
     if (addr >= UPPER_RAM_START) {

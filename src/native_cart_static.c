@@ -2,6 +2,7 @@
 #include <string.h>
 #include "native_cart.h"
 #include "native_cart_static.h"
+#include "rt.h"
 
 // Host builds link carts' compiled C straight into the executable, so there is no image to load: their
 // runtime and console references resolve at link time. Each cart's entry point is renamed after its id
@@ -22,6 +23,11 @@ bool native_cart_load(const char* id) {
     }
     printf("cart %s is not linked into this executable\n", id);
     return false;
+}
+
+void native_cart_unload(void) {
+    rt_reset();
+    cart = NULL;
 }
 
 bool native_cart_has(CartEntry entry) {

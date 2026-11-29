@@ -1,6 +1,8 @@
 #include <SDL.h>
 #include <time.h>
 #include <sys/time.h>
+#include <sys/stat.h>
+#include <errno.h>
 #include "backend.h"
 #ifndef ENGINE
 #include "engine.c"
@@ -133,6 +135,11 @@ bool handle_input() {
 		    buttons[BTN_IDX_B] = 1;
 		    break;
 
+		case SDLK_RETURN:
+		    buttons_frame[BTN_IDX_PAUSE] = buttons[BTN_IDX_PAUSE] == 0 && buttons_frame[BTN_IDX_PAUSE] == 0;
+		    buttons[BTN_IDX_PAUSE] = 1;
+		    break;
+
 		case SDLK_p: {
 		    char path[32];
 		    snprintf(path, sizeof(path), "screenshot-%u.png", screenshots_taken++);
@@ -179,6 +186,11 @@ bool handle_input() {
 		    buttons_frame[BTN_IDX_B] = 0;
 		    break;
 
+		case SDLK_RETURN:
+		    buttons[BTN_IDX_PAUSE] = 0;
+		    buttons_frame[BTN_IDX_PAUSE] = 0;
+		    break;
+
 	    }
 	}
     }
@@ -205,6 +217,80 @@ void sound_unlock() {
     SDL_UnlockAudioDevice(audio_dev);
 }
 
+// cart data goes to one file per cart id under the user's data directory
+static char cartdata_dir[512];
+
+bool init_storage() {
+    const char* home = getenv("HOME");
+    if (home == NULL) {
+        printf("storage: HOME isn't set\n");
+        return false;
+    }
+    const char* parts[] = {"/.local", "/.local/share", "/.local/share/picopico", "/.local/share/picopico/cartdata"};
+    for (uint8_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+        snprintf(cartdata_dir, sizeof(cartdata_dir), "%s%s", home, parts[i]);
+        if (mkdir(cartdata_dir, 0755) != 0 && errno != EEXIST) {
+            printf("storage: can't create %s: %s\n", cartdata_dir, strerror(errno));
+            return false;
+        }
+    }
+    return true;
+}
+
+static void cartdata_path(const CartdataId* id, char* path, size_t size) {
+    snprintf(path, size, "%s/%s", cartdata_dir, id->text);
+}
+
+bool storage_load_cartdata(const CartdataId* id, uint8_t data[CARTDATA_SIZE]) {
+    char path[600];
+    cartdata_path(id, path, sizeof(path));
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) return false;
+    size_t got = fread(data, 1, CARTDATA_SIZE, f);
+    fclose(f);
+    if (got != CARTDATA_SIZE) rt_error("cartdata: %s is %zu bytes, not %d", path, got, CARTDATA_SIZE);
+    return true;
+}
+
+void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZE]) {
+    char path[600];
+    cartdata_path(id, path, sizeof(path));
+    FILE* f = fopen(path, "wb");
+    if (f == NULL || fwrite(data, 1, CARTDATA_SIZE, f) != CARTDATA_SIZE) {
+        printf("cartdata: can't write %s\n", path);
+        abort();
+    }
+    fclose(f);
+}
+
+bool storage_load_settings(Settings* out) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/../settings", cartdata_dir);
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) return false;
+    size_t got = fread(out, 1, sizeof(*out), f);
+    fclose(f);
+    return got == sizeof(*out);
+}
+
+void storage_save_settings(const Settings* settings) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/../settings", cartdata_dir);
+    FILE* f = fopen(path, "wb");
+    if (f == NULL || fwrite(settings, 1, sizeof(*settings), f) != sizeof(*settings)) {
+        printf("settings: can't write %s\n", path);
+        abort();
+    }
+    fclose(f);
+}
+
+// a desktop window has no backlight of its own
+void video_set_brightness(uint8_t level) {}
+
+void audio_set_active(bool active) {
+    SDL_PauseAudioDevice(audio_dev, active ? 0 : 1);
+}
+
 bool init_audio() {
 
     SDL_AudioSpec want, have;
@@ -222,7 +308,7 @@ bool init_audio() {
     }
 
     printf("dev %d\n", audio_dev);
-    SDL_PauseAudioDevice(audio_dev, 0);
+    // paused until a cart starts; see audio_set_active
     SDL_Delay(0);
     return true;
 }

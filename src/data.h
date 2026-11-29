@@ -4,7 +4,9 @@
 #include <stdint.h>
 #include "fix32.h"
 // this does not include the "General use / extended map" 32KB chunk
-uint8_t ram[0x5DFF - 0x4300]; // 7KB
+// general use memory, cart data at 0x5e00, and the draw state and hardware registers from 0x5f00, which are
+// kept for peek but mostly not acted on
+uint8_t ram[0x6000 - 0x4300];
 // 0x8000-0xffff, general purpose RAM since pico-8 0.2.4; allocated by engine_init (PSRAM on the console)
 #define UPPER_RAM_START 0x8000
 uint8_t* upper_ram;
@@ -42,8 +44,9 @@ struct GameCart {
 typedef struct GameCart GameCart;
 #include "generated/static_game_data.h"
 #define SAMPLE_RATE 22050
-uint8_t buttons[6] = 	{0, 0, 0, 0, 0, 0};
-uint8_t buttons_frame[6] =  {0, 0, 0, 0, 0, 0};
+#define BUTTON_COUNT 7
+uint8_t buttons[BUTTON_COUNT];
+uint8_t buttons_frame[BUTTON_COUNT];
 
 #define SAMPLES_PER_DURATION 183
 const uint8_t NOTES_PER_SFX = 32;
@@ -69,6 +72,12 @@ typedef struct DrawState_s {
 	uint8_t     cursor_x    ;
 	uint8_t     cursor_y    ;
 	uint8_t     transparent[16];
+	// fillp: a 4x4 pattern over the screen; its set bits draw shapes in their secondary color (the high nibble
+	// of the color argument), or nothing when the pattern is transparent
+	int32_t     fill_value  ;
+	uint16_t    fill_pattern;
+	bool        fill_transparent;
+	uint8_t     fill_secondary;
 } DrawState_t;
 
 DrawState_t DrawState;
@@ -91,6 +100,14 @@ DrawState_t drawstate = {
 };
 
 #define to_rgb565(r, g, b) (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3))
+
+// pico-8's 16 extra colors, which only the screen palette can show (pal(c, 128 + i, 1))
+const color_t secret_palette[] = {
+    to_rgb565(41, 24, 20), to_rgb565(17, 29, 53), to_rgb565(66, 33, 54), to_rgb565(18, 83, 89),
+    to_rgb565(116, 47, 41), to_rgb565(73, 51, 59), to_rgb565(162, 136, 121), to_rgb565(243, 239, 125),
+    to_rgb565(190, 18, 80), to_rgb565(255, 108, 36), to_rgb565(168, 231, 46), to_rgb565(0, 181, 67),
+    to_rgb565(6, 90, 181), to_rgb565(117, 70, 101), to_rgb565(255, 110, 89), to_rgb565(255, 157, 129),
+};
 
 const color_t original_palette[] = {
     to_rgb565(0, 0, 0),         //	black

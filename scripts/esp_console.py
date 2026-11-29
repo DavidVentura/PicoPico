@@ -155,14 +155,15 @@ def main():
     port.port = args.port
     port.baudrate = 115200
     port.timeout = 0.1
-    # the board's auto-reset circuit reads these lines: keep them released unless a reset is wanted
-    port.dtr = False
-    port.rts = False
+    # The board's auto-reset circuit pulls EN low while RTS is asserted without DTR. Linux asserts both when the
+    # port opens, and releasing them one at a time passes through that state, so both stay asserted.
+    port.dtr = True
+    port.rts = True
     port.open()
     if args.reset:
-        port.rts = True
+        port.dtr = False
         time.sleep(0.1)
-        port.rts = False
+        port.dtr = True
 
     log: list[str] = []
     for command in args.commands:

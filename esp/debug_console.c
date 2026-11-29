@@ -7,7 +7,7 @@
 #include "freertos/task.h"
 
 // Lets a host drive the console over the USB serial port, one command per line:
-//   press BUTTONS [POLLS]   press for that many input polls (default 2); BUTTONS is any of l r u d o x
+//   press BUTTONS [POLLS]   press for that many input polls (default 2); BUTTONS is any of l r u d o x p (pause)
 //   hold BUTTONS            keep pressed until release
 //   release
 //   perf on|off             every second, print the average update, draw and idle time per frame
@@ -15,10 +15,14 @@
 //                           16-byte block of code, then "prof end" (scripts/esp_console.py names the functions)
 //   shot                    print the screen: "shot:" and the palette's 16 rgb565 colors, then one line of hex
 //                           per row (two pixels per byte, low nibble first), then "shot end"
+//   speaker tone HZ         a pure sine instead of the cart's sound; 0 returns to the cart
+//   speaker stats           how many times the sound ran dry since boot
+//   speaker SHIFT DRIVE     drive the speaker differently while it plays: samples scaled down by 2^SHIFT (0-4),
+//                           pin drive strength DRIVE (0-3)
 // Remote buttons add to the physical ones, so everything that reads input sees them.
 
 #define CONSOLE_UART UART_NUM_0
-static const char CONSOLE_BUTTONS[6] = {'l', 'r', 'u', 'd', 'o', 'x'};
+static const char CONSOLE_BUTTONS[BUTTON_COUNT] = {'l', 'r', 'u', 'd', 'o', 'x', 'p'};
 
 static portMUX_TYPE console_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint8_t console_held;
@@ -143,6 +147,27 @@ static void console_command(char* line) {
     }
     if (strcmp(line, "prof off") == 0) {
         prof_stop();
+        return;
+    }
+    if (strncmp(line, "speaker tone ", 13) == 0) {
+        speaker_tone_hz = strtoul(line + 13, NULL, 10);
+        printf("speaker: tone %u Hz\n", speaker_tone_hz);
+        return;
+    }
+    if (strcmp(line, "speaker stats") == 0) {
+        printf("speaker: %lu underruns\n", (unsigned long)speaker_underruns);
+        return;
+    }
+    if (strncmp(line, "speaker ", 8) == 0) {
+        char* p = line + 8;
+        unsigned long shift = strtoul(p, &p, 10);
+        unsigned long drive = strtoul(p, &p, 10);
+        if (shift > 4 || drive > 3 || *p != '\0') {
+            printf("console: bad speaker settings in '%s'\n", line);
+            return;
+        }
+        speaker_tune((SpeakerTuning){.shift = shift, .drive = drive});
+        printf("speaker: shift %lu drive %lu\n", shift, drive);
         return;
     }
     if (strcmp(line, "shot") == 0) {

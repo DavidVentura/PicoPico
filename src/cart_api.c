@@ -191,10 +191,12 @@ static uint8_t color_arg(const rt_value* args, uint16_t nargs, uint8_t i, uint8_
     return rt_arg_opt_int(args, nargs, i, fallback) & 0x0f;
 }
 
+// a shape's color argument: the low nibble is the color, the high one the secondary color fillp patterns use
 static uint8_t pen(const rt_value* args, uint16_t nargs, uint8_t i) {
-    uint8_t color = color_arg(args, nargs, i, drawstate.pen_color);
-    drawstate.pen_color = color;
-    return color;
+    int16_t raw = rt_arg_opt_int(args, nargs, i, drawstate.pen_color);
+    drawstate.fill_secondary = (raw >> 4) & 0x0f;
+    drawstate.pen_color = raw & 0x0f;
+    return drawstate.pen_color;
 }
 
 void p8_line(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -242,6 +244,10 @@ static void rounded_rect(rt_value* out, uint8_t nout, const rt_value* args, uint
     uint8_t color = pen(args, nargs, 5);
     gfx_rrect(x - drawstate.camera_x, y - drawstate.camera_y, w, h, r, color, fill);
     ret_none(out, nout);
+}
+
+void p8_run(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    cart_end(CART_RESTART);
 }
 
 void p8_rrect(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -320,25 +326,37 @@ void p8_color(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
     ret_int(out, nout, old_color);
 }
 
+// pal's modes: 0 remaps what drawing writes, 1 what the screen shows for a color, where 128-143 are the
+// secret colors; 2, the secondary palette, isn't used by the engine
+static void remap_color(int16_t color, int16_t to, uint8_t mode) {
+    if (mode == 0) {
+        pal_map[color & 0xF] = to & 0xF;
+        return;
+    }
+    if (mode == 1) palette[color & 0xF] = (to & 0x80) ? secret_palette[to & 0xF] : original_palette[to & 0xF];
+}
+
 void p8_pal(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     if (nargs == 0) {
         memcpy(pal_map, orig_pal_map, sizeof(orig_pal_map));
+        memcpy(palette, original_palette, sizeof(palette));
         reset_transparency();
         ret_none(out, nout);
         return;
     }
     if (args[0].tag == RT_TAB) {
-        // pal(table): each key -> value pair remaps a color
+        // pal(table, mode): each key -> value pair remaps a color
+        uint8_t mode = rt_arg_opt_int(args, nargs, 1, 0);
         rt_value k = RT_NIL_V, v = RT_NIL_V;
         while (rt_next(args[0], k, &k, &v)) {
-            if (k.tag == RT_NUM && v.tag == RT_NUM) pal_map[k.num.i & 0xF] = v.num.i & 0xF;
+            if (k.tag == RT_NUM && v.tag == RT_NUM) remap_color(k.num.i, v.num.i, mode);
         }
         rt_release(&k);
         rt_release(&v);
         ret_none(out, nout);
         return;
     }
-    pal_map[rt_arg_int(args, nargs, 0, "pal") & 0xF] = rt_arg_opt_int(args, nargs, 1, 0) & 0xF;
+    remap_color(rt_arg_int(args, nargs, 0, "pal"), rt_arg_opt_int(args, nargs, 1, 0), rt_arg_opt_int(args, nargs, 2, 0));
     ret_none(out, nout);
 }
 
@@ -364,7 +382,7 @@ void p8_palt(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 void p8_pset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
     int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
-    _pset(x, y, color_arg(args, nargs, 2, drawstate.pen_color));
+    _pset(x, y, pen(args, nargs, 2));
     ret_none(out, nout);
 }
 
@@ -439,7 +457,7 @@ static void buttons_query(rt_value* out, uint8_t nout, const rt_value* args, uin
     }
     int16_t idx = rt_arg_int(args, nargs, 0, "btn");
     // there is only one player on this console; other players never have buttons held
-    if (rt_arg_opt_int(args, nargs, 1, 0) != 0 || idx < 0 || idx > 5) {
+    if (rt_arg_opt_int(args, nargs, 1, 0) != 0 || idx < 0 || idx >= BUTTON_COUNT) {
         ret_value(out, nout, RT_FALSE_V);
         return;
     }
@@ -542,13 +560,13 @@ void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 void p8_dget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     uint8_t idx = rt_arg_int(args, nargs, 0, "dget");
     if (idx >= 64) rt_error("dget: index %d out of range", idx);
-    ret_value(out, nout, RT_NUM_BITS(cartdata[idx]));
+    ret_value(out, nout, RT_NUM_BITS(cartdata_get(idx)));
 }
 
 void p8_dset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     uint8_t idx = rt_arg_int(args, nargs, 0, "dset");
     if (idx >= 64) rt_error("dset: index %d out of range", idx);
-    cartdata[idx] = rt_arg_opt_num(args, nargs, 1, __ZERO).bits;
+    cartdata_set(idx, rt_arg_opt_num(args, nargs, 1, __ZERO).bits);
     ret_none(out, nout);
 }
 
@@ -561,19 +579,42 @@ void p8_t(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     p8_time(out, nout, args, nargs);
 }
 
-// cartdata persistence, the pause menu, fill patterns and extcmd aren't implemented by the engine
 void p8_cartdata(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    ret_none(out, nout);
+    if (nargs < 1 || args[0].tag != RT_STR) rt_error("cartdata: the id must be a string");
+    CartdataId id;
+    if (!cartdata_id_parse(rt_str_data(args[0]), rt_str_len(args[0]), &id)) {
+        rt_error("cartdata: '%.*s' isn't 1 to 64 of a-z, 0-9, _ and -", rt_str_len(args[0]), rt_str_data(args[0]));
+    }
+    if (cartdata_is_open()) rt_error("cartdata() can only be called once");
+    ret_value(out, nout, RT_BOOL_V(cartdata_open(id)));
 }
 
 void p8_menuitem(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     ret_none(out, nout);
+    // the index's high byte picks which buttons reach the callback in newer pico-8s; every button does here
+    int16_t index = rt_arg_int(args, nargs, 0, "menuitem") & 0xff;
+    // pico-8 has five slots and ignores any other index
+    if (index < 1 || index > MENU_ITEM_SLOTS) return;
+    if (nargs < 2 || args[1].tag != RT_STR) {
+        pause_menu_clear_item(index - 1);
+        return;
+    }
+    rt_value callback = nargs >= 3 ? args[2] : RT_NIL_V;
+    pause_menu_set_item(index - 1, rt_str_data(args[1]), rt_str_len(args[1]), callback);
 }
 
 void p8_fillp(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    ret_none(out, nout);
+    fix32_t p = rt_arg_opt_num(args, nargs, 0, __ZERO);
+    int32_t previous = drawstate.fill_value;
+    drawstate.fill_value = p.bits;
+    // the integer bits are the 4x4 pattern, the top row in the highest nibble; 0b0.1 makes its set bits
+    // transparent instead of the secondary color
+    drawstate.fill_pattern = (uint16_t)p.i;
+    drawstate.fill_transparent = (p.f & 0x8000) != 0;
+    ret_value(out, nout, RT_NUM_BITS(previous));
 }
 
+// extcmd isn't implemented by the engine
 void p8_extcmd(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     ret_none(out, nout);
 }

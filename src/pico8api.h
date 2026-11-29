@@ -4,7 +4,6 @@
 #if 0
 #include "pico8_compiled_api.h" // temporary split as data.h has a bunch of crap
 #endif
-uint32_t cartdata[64];
 Spritesheet spritesheet;
 Spritesheet fontsheet;
 uint8_t map_data[64 * 128];

@@ -9,7 +9,7 @@
     X(btn) X(btnp) X(camera) X(cartdata) X(circ) X(circfill) X(clip) X(cls) X(color) X(cursor) \
     X(dget) X(dset) X(extcmd) X(fget) X(fillp) X(flip) X(fset) X(line) X(map) X(memcpy) X(memset) \
     X(menuitem) X(mget) X(mset) X(music) X(oval) X(ovalfill) X(pal) X(palt) X(peek) X(peek2) X(peek4) \
-    X(pget) X(poke) X(poke2) X(poke4) X(print) X(pset) X(rect) X(rectfill) X(reload) X(rrect) X(rrectfill) X(sfx) X(sget) \
+    X(pget) X(poke) X(poke2) X(poke4) X(print) X(pset) X(rect) X(rectfill) X(reload) X(rrect) X(rrectfill) X(run) X(sfx) X(sget) \
     X(spr) X(sset) X(sspr) X(stat) X(t) X(time)
 
 #define CONSOLE_DECLARE(name) void p8_##name(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs);

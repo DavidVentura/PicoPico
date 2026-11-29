@@ -1,4 +1,5 @@
 #include <inttypes.h>
+#include <setjmp.h>
 #include <stdbool.h>
 #include "engine.c"
 #include "native_cart.h"
@@ -66,57 +67,39 @@ int16_t drawMenu() {
     return -1;
 }
 
-int pico8_main() {
-    bootup_time = now();
-    if( !init_video() )
-    {
-        printf( "Failed to initialize video!\n" );
-        return 1;
-    }
-    uint32_t init_done = now();
-    printf("initializing video took %" PRIu32 "ms\n", init_done-bootup_time);
+// How a running cart ends early: run() starts it over, the pause menu's exit returns to the cart menu.
+// Either comes from deep inside the cart's code, so it jumps back to the main loop; the cart's call stack is
+// abandoned, which the runtime reset that follows makes harmless.
+static jmp_buf cart_end_jump;
 
-    if( !init_audio() )
-    {
-        printf( "Failed to initialize audio!\n" );
-        return 1;
-    }
+_Noreturn void cart_end(CartEnd how) {
+    longjmp(cart_end_jump, how);
+}
 
-    engine_init();
-    init_done = now();
-    printf("initializing engine took %" PRIu32 "ms\n", init_done-bootup_time);
-    bootup_time = now();
-
-
-    init_done = now();
-    printf("initializing took %" PRIu32 "ms\n", init_done-bootup_time);
-
-
-    //int16_t game = 0; // FIXME drawMenu();
-    int16_t game = drawMenu();
-    if (game < 0) {
-        video_close();
-        return 1;
-    }
-    gfx_cls(original_palette[0]);
-    memset(buttons, 0, sizeof(buttons));
-    delay(10);
-
-    bootup_time = now();
-    GameCart* cart = carts[game];
+// a cart from scratch, as pico-8 starts one: a clean machine, the cart's data, its top-level code and _init
+static bool cart_start(GameCart* cart) {
+    engine_reset_cart();
+    // the press that picked the cart
+    input_ignore_held();
     printf("Parsing cart %s\n", cart->name);
     cartParser(cart);
-
-    if (!native_cart_load(cart->native_id)) {
-        printf("Failed to load the cart!\n");
-        return 1;
-    }
-    init_done = now();
-    printf("Starting took %" PRIu32 "ms\n", init_done-bootup_time);
-
+    audio_set_active(true);
+    if (!native_cart_load(cart->native_id)) return false;
     // call _init first, in case _update / _draw are defined then
     if (native_cart_has(CART_INIT)) native_cart_call(CART_INIT);
+    return true;
+}
 
+static void cart_stop(void) {
+    cartdata_flush();
+    cartdata_close();
+    audio_set_active(false);
+    native_cart_unload();
+    // the menu draws with the engine too, and mustn't inherit the cart's camera or palette
+    engine_reset_cart();
+}
+
+static void play_frames(void) {
     bool call_update = native_cart_has(CART_UPDATE);
     bool call_update60 = native_cart_has(CART_UPDATE60);
     bool call_draw = native_cart_has(CART_DRAW);
@@ -186,6 +169,55 @@ int pico8_main() {
 #endif
     }
 
+}
+
+int pico8_main() {
+    bootup_time = now();
+    if( !init_video() )
+    {
+        printf( "Failed to initialize video!\n" );
+        return 1;
+    }
+    uint32_t init_done = now();
+    printf("initializing video took %" PRIu32 "ms\n", init_done-bootup_time);
+
+    if( !init_audio() )
+    {
+        printf( "Failed to initialize audio!\n" );
+        return 1;
+    }
+    if (!init_storage()) {
+        printf("Failed to initialize storage!\n");
+        return 1;
+    }
+    settings_load();
+
+    engine_init();
+    init_done = now();
+    printf("initializing engine took %" PRIu32 "ms\n", init_done-bootup_time);
+    bootup_time = now();
+
+
+    init_done = now();
+    printf("initializing took %" PRIu32 "ms\n", init_done-bootup_time);
+
+
+    while (!wants_to_quit) {
+        int16_t game = drawMenu();
+        if (game < 0) break;
+        GameCart* cart = carts[game];
+        // run() and leaving through the pause menu come back here
+        CartEnd end = (CartEnd)setjmp(cart_end_jump);
+        if (end != CART_RUNNING) cart_stop();
+        if (end == CART_EXIT) continue;
+        bootup_time = now();
+        if (!cart_start(cart)) {
+            printf("Failed to load the cart!\n");
+            return 1;
+        }
+        printf("Starting took %" PRIu32 "ms\n", now() - bootup_time);
+        play_frames();
+    }
     video_close();
     return 0;
 }

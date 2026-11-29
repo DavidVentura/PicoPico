@@ -25,7 +25,7 @@ void gfx_flip() {
 }
 
 bool handle_input() {
-    uint8_t previous[6];
+    uint8_t previous[BUTTON_COUNT];
     memcpy(previous, buttons, sizeof(previous));
     frame++;
     if (frame >= FRAMES) {
@@ -34,7 +34,7 @@ bool handle_input() {
     }
     random_input(frame, buttons);
 
-    for (uint8_t i = 0; i < 6; i++) {
+    for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
         buttons_frame[i] = buttons[i] && !previous[i];
     }
     return false;
@@ -52,15 +52,16 @@ int main() {
     // the report must survive an abort
     setvbuf(stdout, NULL, _IONBF, 0);
     engine_init();
+    settings_load();
     GameCart* cart = find_cart(CART_ID);
     printf("running %s for %d frames\n", CART_ID, FRAMES);
-    cartParser(cart);
+    // run() comes back here and starts the cart over; the frames keep counting
+    if ((CartEnd)setjmp(cart_end_jump) != CART_RUNNING) cart_stop();
     // flip() paces frames with the backend clock, which in tests only advances by these delays; without them
     // time() would stand still. Top-level code that loops on flip() runs at 30fps, like pico-8.
     fps = 30;
     ms_delay = 1000 / fps;
-    assert(native_cart_load(cart->native_id));
-    if (native_cart_has(CART_INIT)) native_cart_call(CART_INIT);
+    assert(cart_start(cart));
     fps = native_cart_has(CART_UPDATE60) ? 60 : 30;
     ms_delay = 1000 / fps;
 

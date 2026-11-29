@@ -26,6 +26,42 @@ void delay(uint16_t ms) {
 uint32_t now() {
     return clock_ms;
 }
+void audio_set_active(bool active) {}
+
+// cart data lasts as long as the harness process: a cart that restarts itself with run() finds what it saved,
+// and every harness run starts without any
+static struct {
+    bool saved;
+    CartdataId id;
+    uint8_t data[CARTDATA_SIZE];
+} test_storage;
+
+bool init_storage() {
+    return true;
+}
+
+bool storage_load_settings(Settings* out) {
+    return false;
+}
+
+void storage_save_settings(const Settings* settings) {}
+
+void video_set_brightness(uint8_t level) {}
+
+bool storage_load_cartdata(const CartdataId* id, uint8_t data[CARTDATA_SIZE]) {
+    if (!test_storage.saved || strcmp(test_storage.id.text, id->text) != 0) return false;
+    memcpy(data, test_storage.data, CARTDATA_SIZE);
+    return true;
+}
+
+void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZE]) {
+    // one cart per harness, so one id
+    assert(!test_storage.saved || strcmp(test_storage.id.text, id->text) == 0);
+    test_storage.saved = true;
+    test_storage.id = *id;
+    memcpy(test_storage.data, data, CARTDATA_SIZE);
+}
+
 bool init_audio() {
     return false;
 }

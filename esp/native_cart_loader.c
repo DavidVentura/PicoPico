@@ -11,6 +11,7 @@
 #include "native_cart.h"
 #include "cart.h"
 #include "cart_layout.h"
+#include "rt.h"
 
 static const char* TAG = "native_cart";
 
@@ -35,6 +36,18 @@ static void IRAM_ATTR NOINLINE_ATTR map_flash(uint32_t vaddr, uint32_t paddr, ui
     cache_sync();
     spi_flash_enable_interrupts_caches_and_other_cpu();
 }
+
+// never inlined, like map_flash
+static void IRAM_ATTR NOINLINE_ATTR unmap_flash(uint32_t vaddr, uint32_t len) {
+    spi_flash_disable_interrupts_caches_and_other_cpu();
+    mmu_hal_unmap_region(0, vaddr, len);
+    mmu_hal_unmap_region(1, vaddr, len);
+    cache_sync();
+    spi_flash_enable_interrupts_caches_and_other_cpu();
+}
+
+// what the loaded cart has mapped, so unloading can take it down again
+static uint32_t mapped_image_len;
 
 static void map_window(uint32_t vaddr, uint32_t paddr, uint32_t len) {
     len = (len + CART_PAGE_SIZE - 1) & ~(CART_PAGE_SIZE - 1);
@@ -101,6 +114,7 @@ bool native_cart_load(const char* id) {
     uint32_t image_paddr = part->address + offset;
     map_window(CART_TEXT_VADDR, image_paddr, header.image_size);
     map_window(CART_RODATA_VADDR, image_paddr, header.image_size);
+    mapped_image_len = (header.image_size + CART_PAGE_SIZE - 1) & ~(CART_PAGE_SIZE - 1);
 
     memcpy((void*)CART_RAM_ADDR, (const uint8_t*)CART_RODATA_VADDR + header.data_offset, header.data_size);
     memset((void*)header.bss_start, 0, header.bss_size);
@@ -110,6 +124,14 @@ bool native_cart_load(const char* id) {
     cart = entry();
     cart->run_main();
     return true;
+}
+
+void native_cart_unload(void) {
+    rt_reset();
+    unmap_flash(CART_VECTOR_VADDR, CART_PAGE_SIZE);
+    unmap_flash(CART_TEXT_VADDR, mapped_image_len);
+    unmap_flash(CART_RODATA_VADDR, mapped_image_len);
+    cart = NULL;
 }
 
 bool native_cart_has(CartEntry entry) {

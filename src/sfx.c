@@ -689,6 +689,16 @@ void sound_poke(uint16_t offset, uint8_t value) {
 }
 
 // Renders the next samples of all 4 channels. The caller holds the sound lock.
+// the console's volume setting, as a gain in 1/256ths; loudness follows the square of the level, so each step
+// sounds about as big as the last
+static uint16_t master_gain = 256;
+
+void sound_set_volume(uint8_t level) {
+    sound_lock();
+    master_gain = (uint16_t)(level * level * 256 / (SETTING_LEVEL_MAX * SETTING_LEVEL_MAX));
+    sound_unlock();
+}
+
 void fill_buffer(int16_t* out, uint16_t samples) {
     Sound* s = &sound;
     for (uint16_t i = 0; i < samples; i++) {
@@ -700,6 +710,7 @@ void fill_buffer(int16_t* out, uint16_t samples) {
             // a channel's full scale is half the output's
             mix += voice_render(voice, s->music.volume) >> 1;
         }
-        out[i] = mix > INT16_MAX ? INT16_MAX : mix < INT16_MIN ? INT16_MIN : mix;
+        mix = mix > INT16_MAX ? INT16_MAX : mix < INT16_MIN ? INT16_MIN : mix;
+        out[i] = (mix * master_gain) >> 8;
     }
 }

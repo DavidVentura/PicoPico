@@ -4,7 +4,7 @@
 #include <stdint.h>
 // https://github.com/samhocevar/zepto8/blob/master/src/synth.h
 
-typedef enum {
+typedef enum __attribute__((packed)) {
     WAVE_TRIANGLE   = 0,
     WAVE_TILTED_SAW = 1,
     WAVE_SAW        = 2,
@@ -15,7 +15,7 @@ typedef enum {
     WAVE_PHASER     = 7,
 } Waveform;
 
-typedef enum {
+typedef enum __attribute__((packed)) {
     FX_NONE     = 0,
     FX_SLIDE    = 1,
     FX_VIBRATO  = 2,
@@ -25,6 +25,8 @@ typedef enum {
     FX_ARP_FAST = 6,
     FX_ARP_SLOW = 7,
 } Effect;
+
+_Static_assert(sizeof(Waveform) == 1 && sizeof(Effect) == 1, "note enums must fit a byte");
 
 // A note decoded from its 16-bit word in sound memory.
 typedef struct {

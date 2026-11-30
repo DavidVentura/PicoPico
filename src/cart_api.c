@@ -165,7 +165,7 @@ void p8_cls(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
 }
 
 void p8_spr_raw(int32_t n, int32_t x, int32_t y, int32_t w, int32_t h) {
-    render_many(&spritesheet, ((fix32_t){.bits=n}).i, ((fix32_t){.bits=x}).i,
+    render_many(&graphics.game, ((fix32_t){.bits=n}).i, ((fix32_t){.bits=x}).i,
                 ((fix32_t){.bits=y}).i, -1, false, false, (fix32_t){.bits=w}, (fix32_t){.bits=h});
 }
 
@@ -177,7 +177,7 @@ void p8_spr_args(const rt_value* args, uint16_t nargs) {
     fix32_t h = rt_arg_opt_num(args, nargs, 4, __ONE);
     bool flip_x = rt_arg_opt_bool(args, nargs, 5, false);
     bool flip_y = rt_arg_opt_bool(args, nargs, 6, false);
-    render_many(&spritesheet, n, x, y, -1, flip_x, flip_y, w, h);
+    render_many(&graphics.game, n, x, y, -1, flip_x, flip_y, w, h);
 }
 
 void p8_spr(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -196,7 +196,7 @@ void p8_sspr(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     int16_t dh = rt_arg_opt_int(args, nargs, 7, sh);
     bool flip_x = rt_arg_opt_bool(args, nargs, 8, false);
     bool flip_y = rt_arg_opt_bool(args, nargs, 9, false);
-    render_stretched(&spritesheet, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y);
+    render_stretched(&graphics.game, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y);
     ret_none(out, nout);
 }
 
@@ -249,7 +249,7 @@ void p8_mset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 }
 
 void p8_fget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint8_t flags = spritesheet.flags[rt_arg_opt_int(args, nargs, 0, 0) & 0xFF];
+    uint8_t flags = graphics.game.flags[rt_arg_opt_int(args, nargs, 0, 0) & 0xFF];
     if (nargs < 2) {
         ret_int(out, nout, flags);
         return;
@@ -261,13 +261,13 @@ void p8_fget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 void p8_fset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     uint8_t n = rt_arg_int(args, nargs, 0, "fset") & 0xFF;
     if (nargs < 3) {
-        spritesheet.flags[n] = rt_arg_int(args, nargs, 1, "fset");
+        graphics.game.flags[n] = rt_arg_int(args, nargs, 1, "fset");
     } else {
         uint8_t bit = rt_arg_int(args, nargs, 1, "fset");
         if (rt_arg_opt_bool(args, nargs, 2, false)) {
-            spritesheet.flags[n] |= 1 << bit;
+            graphics.game.flags[n] |= 1 << bit;
         } else {
-            spritesheet.flags[n] &= ~(1 << bit);
+            graphics.game.flags[n] &= ~(1 << bit);
         }
     }
     ret_none(out, nout);
@@ -512,7 +512,7 @@ void p8_sset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
     uint8_t color = color_arg(args, nargs, 2, drawstate.pen_color);
     if (x >= 0 && x < 128 && y >= 0 && y < 128) {
-        spritesheet.sprite_data[y*128+x] = color;
+        graphics.game.sprite_data[y*128+x] = color;
     }
     ret_none(out, nout);
 }

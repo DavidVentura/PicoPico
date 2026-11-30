@@ -32,6 +32,21 @@ struct Spritesheet {
 };
 typedef struct Spritesheet Spritesheet;
 
+typedef union {
+    Spritesheet game;
+    Spritesheet label;
+} GraphicsMemory;
+
+typedef struct {
+    const uint8_t* pixels;
+    uint8_t rows;
+} SpriteRows;
+
+_Static_assert(sizeof(artifacts_font_lua) == 128 * 128, "font image must cover the sheet");
+_Static_assert(sizeof(artifacts_hud_p8) % 128 == 0, "HUD image must contain complete rows");
+_Static_assert(sizeof(artifacts_hud_p8) <= 128 * 128, "HUD image must fit the sheet");
+static const SpriteRows font_image = {artifacts_font_lua, 128};
+static const SpriteRows hud_image = {artifacts_hud_p8, sizeof(artifacts_hud_p8) / 128};
 
 typedef struct DrawState_s {
 	uint8_t     pen_color   ;

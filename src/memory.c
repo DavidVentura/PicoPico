@@ -22,13 +22,13 @@ static uint8_t mem_read(uint16_t addr) {
     if (addr < 0x2000) {
         // sprite sheet: two pixels per byte, low nibble on the left
         uint16_t pixel = addr * 2;
-        return spritesheet.sprite_data[pixel] | (spritesheet.sprite_data[pixel + 1] << 4);
+        return graphics.game.sprite_data[pixel] | (graphics.game.sprite_data[pixel + 1] << 4);
     }
     if (addr < 0x3000) {
         return map_data[addr - 0x2000];
     }
     if (addr < 0x3100) {
-        return spritesheet.flags[addr - 0x3000];
+        return graphics.game.flags[addr - 0x3000];
     }
     if (addr < SOUND_START + SOUND_SIZE) {
         return sound_mem[addr - SOUND_START];
@@ -50,8 +50,8 @@ static uint8_t mem_read(uint16_t addr) {
 static void mem_write(uint16_t addr, uint8_t value) {
     if (addr < 0x2000) {
         uint16_t pixel = addr * 2;
-        spritesheet.sprite_data[pixel] = value & 0x0f;
-        spritesheet.sprite_data[pixel + 1] = value >> 4;
+        graphics.game.sprite_data[pixel] = value & 0x0f;
+        graphics.game.sprite_data[pixel + 1] = value >> 4;
         // the lower half of the sprite sheet is shared with the bottom half of the map
         if (addr >= 0x1000) {
             map_data[0x1000 + (addr - 0x1000)] = value;
@@ -63,7 +63,7 @@ static void mem_write(uint16_t addr, uint8_t value) {
         return;
     }
     if (addr < 0x3100) {
-        spritesheet.flags[addr - 0x3000] = value;
+        graphics.game.flags[addr - 0x3000] = value;
         return;
     }
     if (addr < SOUND_START + SOUND_SIZE) {

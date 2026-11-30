@@ -4,8 +4,7 @@
 #if 0
 #include "pico8_compiled_api.h" // temporary split as data.h has a bunch of crap
 #endif
-Spritesheet spritesheet;
-Spritesheet fontsheet;
+GraphicsMemory graphics;
 uint8_t map_data[64 * 128];
 uint32_t bootup_time;
 palidx_t frontbuffer[SCREEN_WIDTH/2*SCREEN_HEIGHT];

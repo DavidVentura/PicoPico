@@ -329,7 +329,7 @@ void font_rows_init(void) {
         for (uint8_t row = 0; row < 6; row++) {
             uint8_t bits = 0;
             for (uint8_t col = 0; col < 8; col++) {
-                if (fontsheet.sprite_data[cell + row * 128 + col] != 0) bits |= 1 << col;
+                if (font_image.pixels[cell + row * 128 + col] != 0) bits |= 1 << col;
             }
             font_rows[c][row] = bits;
         }
@@ -362,11 +362,11 @@ static void print_glyph(PrintState* ps, uint8_t c) {
         print_bits(ps, ps->x + ox * ps->scale_x, ps->y + oy * ps->scale_y, rows, 8, 8);
     } else {
         // the built-in font is a sprite sheet with one 8x8 cell per code
-        uint16_t cell = (c / 16) * 8 * 128 + (c % 16) * 8;
         for (int16_t row = 0; row < 6; row++) {
+            uint8_t bits = font_rows[c][row];
             for (int16_t col = 0; col < 8; col++) {
                 print_pixel(ps, ps->x + col * ps->scale_x, ps->y + row * ps->scale_y,
-                            fontsheet.sprite_data[cell + row * 128 + col] != 0);
+                            (bits & (1u << col)) != 0);
             }
         }
     }
@@ -528,8 +528,8 @@ void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t c
             if (tx - drawstate.camera_x <= -8 || tx - drawstate.camera_x >= SCREEN_WIDTH) continue;
             uint8_t sprite = map_data[x + y * 128];
             if (sprite == 0) continue;
-            if ((spritesheet.flags[sprite] & layerFlags) != layerFlags) continue;
-            _fast_render(&spritesheet, (sprite % 16) * 8, (sprite / 16) * 8, tx, ty);
+            if ((graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
+            _fast_render(&graphics.game, (sprite % 16) * 8, (sprite / 16) * 8, tx, ty);
         }
     }
 }
@@ -554,8 +554,8 @@ void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t m
         bool on_screen = x0 >= 0 && x0 < SCREEN_WIDTH && y0 >= 0 && y0 < SCREEN_HEIGHT;
         if (on_screen && cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
             uint8_t sprite = map_data[cx + cy * 128];
-            if (sprite != 0 && (spritesheet.flags[sprite] & layerFlags) == layerFlags) {
-                uint8_t c = lut[spritesheet.sprite_data[((sprite / 16) * 8 + (py & 7)) * 128 + (sprite % 16) * 8 + (px & 7)]];
+            if (sprite != 0 && (graphics.game.flags[sprite] & layerFlags) == layerFlags) {
+                uint8_t c = lut[graphics.game.sprite_data[((sprite / 16) * 8 + (py & 7)) * 128 + (sprite % 16) * 8 + (px & 7)]];
                 if (c != SPRITE_TRANSPARENT) plot(x0, y0, c);
             }
         }
@@ -668,5 +668,5 @@ void _pset(int16_t x, int16_t y, int16_t idx) {
 uint8_t _sget(int16_t x, int16_t y) {
     if (x < 0 || x > 127 || y < 0 || y > 127)
         return 0;
-    return spritesheet.sprite_data[y*128+x];
+    return graphics.game.sprite_data[y*128+x];
 }

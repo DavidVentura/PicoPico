@@ -58,18 +58,13 @@ void engine_init() {
     assert(upper_ram != NULL);
     reset_transparency();
 
-    memset(&fontsheet.sprite_data, 0xFF, sizeof(fontsheet.sprite_data));
     memset(map_data, 0, sizeof(map_data));
 
 
     printf("Parsing font \n");
-    assert(artifacts_font_lua_len <= sizeof(fontsheet.sprite_data));
-    memcpy(fontsheet.sprite_data, artifacts_font_lua, artifacts_font_lua_len);
     font_rows_init();
 
     printf("Parsing HUD \n");
-    assert(artifacts_hud_p8_len <= sizeof(hud_sprites.sprite_data));
-    memcpy(hud_sprites.sprite_data, artifacts_hud_p8, artifacts_hud_p8_len);
 //    init_pink_noise_gen(&osc);
 }
 
@@ -85,13 +80,13 @@ void unpack_pixels_in_place(uint8_t* buf, uint16_t packed_len) {
 
 void cartParser(const GameCart* parsingCart) {
 	loaded_cart = parsingCart;
-	_Static_assert(sizeof(spritesheet.sprite_data) == 2 * 0x2000, "the sheet holds the cart's 8KB of sprites unpacked");
-	cart_section_read(parsingCart, CART_GFX, 0, spritesheet.sprite_data, 0x2000);
+	_Static_assert(sizeof(graphics.game.sprite_data) == 2 * 0x2000, "the sheet holds the cart's 8KB of sprites unpacked");
+	cart_section_read(parsingCart, CART_GFX, 0, graphics.game.sprite_data, 0x2000);
 	// the map's bottom half is the sprite sheet's: the same bytes, from 0x1000
 	cart_section_read(parsingCart, CART_MAP, 0, map_data, 0x1000);
-	memcpy(map_data + 0x1000, spritesheet.sprite_data + 0x1000, 0x1000);
-	unpack_pixels_in_place(spritesheet.sprite_data, 0x2000);
-	cart_section_read(parsingCart, CART_GFF, 0, spritesheet.flags, sizeof(spritesheet.flags));
+	memcpy(map_data + 0x1000, graphics.game.sprite_data + 0x1000, 0x1000);
+	unpack_pixels_in_place(graphics.game.sprite_data, 0x2000);
+	cart_section_read(parsingCart, CART_GFF, 0, graphics.game.flags, sizeof(graphics.game.flags));
 	sound_load(parsingCart);
 }
 // Buttons that went to the console's own screens, as bits of buttons[]: the cart doesn't see them until they

@@ -55,17 +55,17 @@ int16_t drawMenu() {
         if(changed) {
             const GameCart* shown = cart_at(highlighted);
             if (shown->section_len[CART_LABEL] > 0) {
-                cart_section_read(shown, CART_LABEL, 0, label.sprite_data, sizeof(label.sprite_data) / 2);
-                unpack_pixels_in_place(label.sprite_data, sizeof(label.sprite_data) / 2);
+                cart_section_read(shown, CART_LABEL, 0, graphics.label.sprite_data, sizeof(graphics.label.sprite_data) / 2);
+                unpack_pixels_in_place(graphics.label.sprite_data, sizeof(graphics.label.sprite_data) / 2);
             } else {
                 // dark blue where a cart has no label
-                memset(&label.sprite_data, 1, sizeof(label.sprite_data));
+                memset(&graphics.label.sprite_data, 1, sizeof(graphics.label.sprite_data));
             }
             gfx_cls(original_palette[0]);
             drawHud();
-            //render_stretched(&label, 0, 0, 128, 128, 32, 0, 64, 64);
-            render_stretched(&label, 0, 0, 127, 127, 16, 0, 96, 96, false, false);
-            //_render(&label, 0, 0, 0, 0, -1, false, false, 128, 128);
+            //render_stretched(&graphics.label, 0, 0, 128, 128, 32, 0, 64, 64);
+            render_stretched(&graphics.label, 0, 0, 127, 127, 16, 0, 96, 96, false, false);
+            //_render(&graphics.label, 0, 0, 0, 0, -1, false, false, 128, 128);
             first = MAX(0, highlighted - cartsToShow/2);
             last = MIN(cartsToShow, cartCount);
             for(uint8_t i=0; i<last; i++) {

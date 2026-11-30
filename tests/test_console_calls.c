@@ -98,7 +98,7 @@ static void compare_buttons(void) {
 }
 
 static void compare_sprites(void) {
-    for (uint16_t i = 0; i < sizeof(spritesheet.sprite_data); i++) spritesheet.sprite_data[i] = 1 + i % 15;
+    for (uint16_t i = 0; i < sizeof(graphics.game.sprite_data); i++) graphics.game.sprite_data[i] = 1 + i % 15;
     rt_value args[] = {RT_INT(0), RT_INT(7), RT_INT(9), RT_NUM_BITS(0x18000), RT_INT(1), RT_FALSE_V, RT_TRUE_V};
     for (uint16_t n = 0; n <= 7; n++) {
         engine_boot_look();
@@ -185,8 +185,32 @@ static void compare_sounds(void) {
     sound = idle;
 }
 
+static void check_graphics_storage(void) {
+    assert((void*)&graphics.game == (void*)&graphics.label);
+    assert(font_image.pixels == artifacts_font_lua);
+    assert(hud_image.pixels == artifacts_hud_p8);
+    for (uint16_t c=0;c<256;c++) {
+        uint16_t cell=(c/16)*8*128+(c%16)*8;
+        for (uint8_t row=0;row<6;row++) {
+            for (uint8_t col=0;col<8;col++) {
+                assert(((font_rows[c][row] >> col) & 1) == (font_image.pixels[cell+row*128+col] != 0));
+            }
+        }
+    }
+    memset(graphics.label.sprite_data, 0x0f, sizeof(graphics.label.sprite_data));
+    memset(graphics.game.sprite_data, 0, sizeof(graphics.game.sprite_data));
+    assert(memcmp(font_image.pixels, artifacts_font_lua, sizeof(artifacts_font_lua)) == 0);
+    memset(hud_buffer, 0, sizeof(hud_buffer));
+    _draw_hud_sprite(hud_image, 0, 1, 0, 0);
+    for (uint16_t x=0; x<SCREEN_WIDTH*2; x++) assert(hud_buffer[7*SCREEN_WIDTH*2+x] == 0);
+    uint8_t solid[128*8];
+    memset(solid, 1, sizeof(solid));
+    _draw_hud_sprite((SpriteRows){solid,8}, 0, 0, SCREEN_WIDTH*2-2, HUD_HEIGHT-1);
+}
+
 int main(void) {
     engine_init();
+    check_graphics_storage();
     compare_buttons();
     compare_sprites();
     compare_palettes();

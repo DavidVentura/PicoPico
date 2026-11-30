@@ -58,7 +58,7 @@
 // pico-8's memory from SOUND_START, as carts peek and poke it
 uint8_t sound_mem[SOUND_SIZE];
 
-typedef enum {
+typedef enum __attribute__((packed)) {
     VOICE_IDLE = 0,
     VOICE_SFX,
     VOICE_MUSIC,
@@ -83,12 +83,9 @@ static const int32_t DAMPEN_COEFFS[2][5] = {
 
 typedef struct {
     VoiceOwner owner;
-    Track track;
     // notes still to play, from sfx()'s length; 0 plays until the sfx ends
     uint16_t notes_left;
-    // with a custom instrument note, the instrument's sfx plays inside the note
     bool instrument_playing;
-    Track instrument;
     // the last note's waveform and pitch, which a custom instrument restarts on changing
     bool last_note_audible;
     Waveform last_waveform;
@@ -96,13 +93,16 @@ typedef struct {
     // the pattern's sfx for this channel while an sfx() holds it; the music picks it up when that ends
     bool music_waiting;
     uint8_t music_sfx;
+    uint16_t reverb_index;
+    Track track;
+    // with a custom instrument note, the instrument's sfx plays inside the note
+    Track instrument;
     Synth synth;
     // the sound before the last sudden change, fading out
     Synth fading;
     int32_t fade;
-    int16_t reverb[REVERB_LEN];
-    uint16_t reverb_index;
     Biquad dampen[2];
+    int16_t reverb[REVERB_LEN];
 } Voice;
 
 typedef struct {

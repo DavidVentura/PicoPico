@@ -6,12 +6,9 @@ set(LBW_RUNTIME
 	${PICOPICO_DIR}/lua-but-worse/rt/builtins.c
 	${PICOPICO_DIR}/lua-but-worse/fix32.c)
 set(LBW_INCLUDE_DIRS ${PICOPICO_DIR}/lua-but-worse/rt ${PICOPICO_DIR}/lua-but-worse ${PICOPICO_DIR}/src)
-set(LBW_COMPILER_DEPS
-	${PICOPICO_DIR}/lua-but-worse/lbw/lexer.py ${PICOPICO_DIR}/lua-but-worse/lbw/parser.py
-	${PICOPICO_DIR}/lua-but-worse/lbw/resolve.py ${PICOPICO_DIR}/lua-but-worse/lbw/codegen.py
-	${PICOPICO_DIR}/lua-but-worse/lbw/compile.py ${PICOPICO_DIR}/lua-but-worse/lbw/fix32.py
-	${PICOPICO_DIR}/lua-but-worse/lbw/ast.py ${PICOPICO_DIR}/lua-but-worse/rt/builtins.h
-	${PICOPICO_DIR}/src/console_api.h)
+# every compiler module: a hand-kept list misses new ones, and carts built from a stale compiler go unnoticed
+file(GLOB LBW_COMPILER_MODULES CONFIGURE_DEPENDS ${PICOPICO_DIR}/lua-but-worse/lbw/*.py)
+set(LBW_COMPILER_DEPS ${LBW_COMPILER_MODULES} ${PICOPICO_DIR}/lua-but-worse/rt/builtins.h ${PICOPICO_DIR}/src/console_api.h)
 set(GENERATED_DIR ${CMAKE_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${GENERATED_DIR}/generated ${GENERATED_DIR}/native)
 find_program(PYTHON3 python3 REQUIRED)

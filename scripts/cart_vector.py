@@ -10,7 +10,7 @@ from pathlib import Path
 
 PICOPICO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
-from lbw.codegen import RT_DIR, builtin_names  # noqa: E402
+from lbw.codegen import RT_DIR, builtin_names, direct_calls  # noqa: E402
 
 # what -Os may emit calls to on its own, for struct copies and zeroing
 LIBC = ["memset", "memcpy"]
@@ -18,10 +18,16 @@ LIBC = ["memset", "memcpy"]
 STUB_SIZE = 8
 
 
+def direct_symbols(header: Path, macro: str) -> list[str]:
+    # several builtins can share a function, and the list is in a stable order for the ABI
+    return list(dict.fromkeys(c.symbol for calls in direct_calls(header, macro).values() for c in calls))
+
+
 def symbols() -> list[str]:
     return (builtin_names(RT_DIR / "rt.h", "RT_EXPORTS")
             + [f"rt_bi_{n}" for n in builtin_names(RT_DIR / "builtins.h", "RT_BUILTINS")]
             + [f"p8_{n}" for n in builtin_names(PICOPICO / "src" / "console_api.h", "CONSOLE_API")]
+            + direct_symbols(PICOPICO / "src" / "console_api.h", "CONSOLE_DIRECT_API")
             + LIBC)
 
 

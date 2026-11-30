@@ -9,7 +9,7 @@ PICOPICO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
 from lbw.compile import compile_source  # noqa: E402
 
-CONSOLE_API = (PICOPICO / "src" / "console_api.h", "CONSOLE_API", "p8_")
+CONSOLE_API = (PICOPICO / "src" / "console_api.h", "CONSOLE_API", "p8_", "CONSOLE_DIRECT_API")
 
 
 def cart_lua(cart: Path) -> str:

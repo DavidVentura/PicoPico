@@ -164,7 +164,12 @@ void p8_cls(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     ret_none(out, nout);
 }
 
-void p8_spr(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+void p8_spr_raw(int32_t n, int32_t x, int32_t y, int32_t w, int32_t h) {
+    render_many(&spritesheet, ((fix32_t){.bits=n}).i, ((fix32_t){.bits=x}).i,
+                ((fix32_t){.bits=y}).i, -1, false, false, (fix32_t){.bits=w}, (fix32_t){.bits=h});
+}
+
+void p8_spr_args(const rt_value* args, uint16_t nargs) {
     int16_t n = rt_arg_int(args, nargs, 0, "spr");
     int16_t x = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t y = rt_arg_opt_int(args, nargs, 2, 0);
@@ -173,6 +178,10 @@ void p8_spr(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     bool flip_x = rt_arg_opt_bool(args, nargs, 5, false);
     bool flip_y = rt_arg_opt_bool(args, nargs, 6, false);
     render_many(&spritesheet, n, x, y, -1, flip_x, flip_y, w, h);
+}
+
+void p8_spr(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    p8_spr_args(args, nargs);
     ret_none(out, nout);
 }
 
@@ -369,27 +378,36 @@ void p8_ovalfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nar
     ret_none(out, nout);
 }
 
-void p8_print(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+void p8_print_cursor(const rt_value* args, uint16_t nargs) {
     // pico-8 prints any value, numbers and booleans included
     rt_value text = RT_NIL_V;
     rt_tostring(&text, rt_arg(args, nargs, 0));
-    const char* data = (const char*)rt_str_data(text);
-    uint16_t len = rt_str_len(text);
-    if (nargs < 3) {
-        // without coordinates, print at the cursor and move it to the next line
-        uint8_t color = color_arg(args, nargs, 1, drawstate.pen_color);
-        _print(data, len, drawstate.cursor_x, drawstate.cursor_y, color);
-        drawstate.cursor_y += 6;
-        rt_release(&text);
-        ret_none(out, nout);
-        return;
-    }
+    // without coordinates, print at the cursor and move it to the next line
+    uint8_t color = color_arg(args, nargs, 1, drawstate.pen_color);
+    _print((const char*)rt_str_data(text), rt_str_len(text), drawstate.cursor_x, drawstate.cursor_y, color);
+    drawstate.cursor_y += 6;
+    rt_release(&text);
+}
+
+int32_t p8_print_at(const rt_value* args, uint16_t nargs) {
+    rt_value text = RT_NIL_V;
+    rt_tostring(&text, rt_arg(args, nargs, 0));
     int16_t x = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t y = rt_arg_opt_int(args, nargs, 2, 0);
     uint8_t color = color_arg(args, nargs, 3, drawstate.pen_color);
-    int16_t end = _print(data, len, x-drawstate.camera_x, y-drawstate.camera_y, color) + drawstate.camera_x;
+    int16_t end = _print((const char*)rt_str_data(text), rt_str_len(text),
+                         x-drawstate.camera_x, y-drawstate.camera_y, color) + drawstate.camera_x;
     rt_release(&text);
-    ret_int(out, nout, end);
+    return RT_INT(end).num.bits;
+}
+
+void p8_print(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    if (nargs < 3) {
+        p8_print_cursor(args, nargs);
+        ret_none(out, nout);
+        return;
+    }
+    ret_value(out, nout, RT_NUM_BITS(p8_print_at(args, nargs)));
 }
 
 void p8_cursor(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -415,12 +433,19 @@ static void remap_color(int16_t color, int16_t to, uint8_t mode) {
     if (mode == 1) palette[color & 0xF] = (to & 0x80) ? secret_palette[to & 0xF] : original_palette[to & 0xF];
 }
 
-void p8_pal(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+void p8_pal_reset(void) {
+    memcpy(pal_map, orig_pal_map, sizeof(orig_pal_map));
+    memcpy(palette, original_palette, sizeof(palette));
+    reset_transparency();
+}
+
+void p8_pal_raw(int32_t color, int32_t to, int32_t mode) {
+    remap_color(((fix32_t){.bits=color}).i, ((fix32_t){.bits=to}).i, ((fix32_t){.bits=mode}).i);
+}
+
+void p8_pal_args(const rt_value* args, uint16_t nargs) {
     if (nargs == 0) {
-        memcpy(pal_map, orig_pal_map, sizeof(orig_pal_map));
-        memcpy(palette, original_palette, sizeof(palette));
-        reset_transparency();
-        ret_none(out, nout);
+        p8_pal_reset();
         return;
     }
     if (args[0].tag == RT_TAB) {
@@ -432,10 +457,13 @@ void p8_pal(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
         }
         rt_release(&k);
         rt_release(&v);
-        ret_none(out, nout);
         return;
     }
     remap_color(rt_arg_int(args, nargs, 0, "pal"), rt_arg_opt_int(args, nargs, 1, 0), rt_arg_opt_int(args, nargs, 2, 0));
+}
+
+void p8_pal(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    p8_pal_args(args, nargs);
     ret_none(out, nout);
 }
 
@@ -525,45 +553,68 @@ void p8_flip(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 
 // ---- input ----
 
-static void buttons_query(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs, const uint8_t* pressed) {
-    if (nargs == 0) {
-        uint8_t bitfield = 0;
-        for (uint8_t i = 0; i < 6; i++) {
-            bitfield |= pressed[i] << i;
-        }
-        ret_int(out, nout, bitfield);
-        return;
-    }
-    int16_t idx = rt_arg_int(args, nargs, 0, "btn");
+static int32_t buttons_mask(const uint8_t* pressed) {
+    uint8_t bitfield = 0;
+    for (uint8_t i = 0; i < 6; i++) bitfield |= pressed[i] << i;
+    return RT_INT(bitfield).num.bits;
+}
+
+static bool button_pressed(int16_t idx, int16_t player, const uint8_t* pressed) {
     // there is only one player on this console; other players never have buttons held
-    if (rt_arg_opt_int(args, nargs, 1, 0) != 0 || idx < 0 || idx >= BUTTON_COUNT) {
-        ret_value(out, nout, RT_FALSE_V);
-        return;
-    }
-    ret_value(out, nout, RT_BOOL_V(pressed[idx]));
+    return player == 0 && idx >= 0 && idx < BUTTON_COUNT && pressed[idx];
+}
+
+int32_t p8_btn_mask(void) { return buttons_mask(buttons); }
+int32_t p8_btnp_mask(void) { return buttons_mask(buttons_frame); }
+
+bool p8_btn_raw(int32_t idx, int32_t player) {
+    return button_pressed(((fix32_t){.bits=idx}).i, ((fix32_t){.bits=player}).i, buttons);
+}
+
+bool p8_btnp_raw(int32_t idx, int32_t player) {
+    return button_pressed(((fix32_t){.bits=idx}).i, ((fix32_t){.bits=player}).i, buttons_frame);
+}
+
+bool p8_btn_value(rt_value idx, rt_value player) {
+    int16_t i = rt_int_value(idx, 0, "btn");
+    int16_t p = rt_opt_int_value(player, 1, 0);
+    return button_pressed(i, p, buttons);
+}
+
+bool p8_btnp_value(rt_value idx, rt_value player) {
+    int16_t i = rt_int_value(idx, 0, "btnp");
+    int16_t p = rt_opt_int_value(player, 1, 0);
+    return button_pressed(i, p, buttons_frame);
+}
+
+rt_value p8_btn_args(const rt_value* args, uint16_t nargs) {
+    return nargs == 0 ? RT_NUM_BITS(p8_btn_mask()) : RT_BOOL_V(p8_btn_value(args[0], rt_arg(args, nargs, 1)));
+}
+
+rt_value p8_btnp_args(const rt_value* args, uint16_t nargs) {
+    return nargs == 0 ? RT_NUM_BITS(p8_btnp_mask()) : RT_BOOL_V(p8_btnp_value(args[0], rt_arg(args, nargs, 1)));
 }
 
 void p8_btn(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    buttons_query(out, nout, args, nargs, buttons);
+    ret_value(out, nout, p8_btn_args(args, nargs));
 }
 
 void p8_btnp(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    buttons_query(out, nout, args, nargs, buttons_frame);
+    ret_value(out, nout, p8_btnp_args(args, nargs));
 }
 
 // ---- sound ----
 
-void p8_sfx(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    int16_t n = rt_arg_int(args, nargs, 0, "sfx");
-    int16_t channel = rt_arg_opt_int(args, nargs, 1, CHANNEL_AUTO);
-    int16_t offset = rt_arg_opt_int(args, nargs, 2, 0);
-    int16_t length = rt_arg_opt_int(args, nargs, 3, 0);
+void p8_sfx_raw(int32_t n_bits, int32_t channel_bits, int32_t offset_bits, int32_t length_bits) {
+    int16_t n = ((fix32_t){.bits=n_bits}).i;
+    int16_t channel = ((fix32_t){.bits=channel_bits}).i;
+    int16_t offset = ((fix32_t){.bits=offset_bits}).i;
+    int16_t length = ((fix32_t){.bits=length_bits}).i;
     if (n < -2 || n > 63) rt_error("sfx: invalid sfx %d", n);
     if (channel < -2 || channel > 3) rt_error("sfx: invalid channel %d", channel);
     if (length < 0) rt_error("sfx: invalid length %d", length);
     // pico-8 ignores an sfx() whose offset is past the last note, and plays a negative one from the start
     if (offset > NOTES_PER_SFX - 1) {
-        ret_none(out, nout);
         return;
     }
     SoundCommand cmd;
@@ -582,6 +633,18 @@ void p8_sfx(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
                              .offset = MAX(offset, 0), .length = length}};
     }
     sound_apply(cmd);
+}
+
+void p8_sfx_args(const rt_value* args, uint16_t nargs) {
+    int16_t n = rt_arg_int(args, nargs, 0, "sfx");
+    int16_t channel = rt_arg_opt_int(args, nargs, 1, CHANNEL_AUTO);
+    int16_t offset = rt_arg_opt_int(args, nargs, 2, 0);
+    int16_t length = rt_arg_opt_int(args, nargs, 3, 0);
+    p8_sfx_raw(RT_INT(n).num.bits, RT_INT(channel).num.bits, RT_INT(offset).num.bits, RT_INT(length).num.bits);
+}
+
+void p8_sfx(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    p8_sfx_args(args, nargs);
     ret_none(out, nout);
 }
 
@@ -676,9 +739,13 @@ void p8_dset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     ret_none(out, nout);
 }
 
-void p8_time(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+int32_t p8_time_value(void) {
     uint32_t ms = now() - bootup_time;
-    ret_value(out, nout, RT_NUM_V(fix32_from_parts(ms / 1000, ((ms % 1000) << 16) / 1000)));
+    return fix32_from_parts(ms / 1000, ((ms % 1000) << 16) / 1000).bits;
+}
+
+void p8_time(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    ret_value(out, nout, RT_NUM_BITS(p8_time_value()));
 }
 
 void p8_t(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {

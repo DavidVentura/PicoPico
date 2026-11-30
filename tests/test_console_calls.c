@@ -1,0 +1,203 @@
+#include <assert.h>
+#include <string.h>
+#include "src/main.c"
+
+void gfx_flip(void) {}
+bool handle_input(void) { return false; }
+
+// the defaults the compiler passes for missing arguments, from the same list it reads them from
+#define NUM(number) ((int32_t)((number) * 65536))
+#define VALUE 0
+#define ARGS 0
+#define DIRECT_DEFAULTS(name, symbol, result, fewest, most, ...) {#symbol, {__VA_ARGS__}},
+static const struct {
+    const char* symbol;
+    int32_t defaults[8];
+} direct_defaults[] = {CONSOLE_DIRECT_API(DIRECT_DEFAULTS)};
+
+// argument i of a raw call, as the compiler passes it
+static int32_t raw_arg(const char* symbol, const rt_value* args, uint16_t nargs, uint16_t i) {
+    if (i < nargs) return args[i].num.bits;
+    for (size_t k = 0; k < sizeof(direct_defaults) / sizeof(direct_defaults[0]); k++) {
+        if (strcmp(direct_defaults[k].symbol, symbol) == 0) return direct_defaults[k].defaults[i];
+    }
+    assert(!"no such direct entry");
+    return 0;
+}
+
+static void compare_print(rt_value value, uint16_t nargs) {
+    engine_boot_look();
+    gfx_cls(0);
+    drawstate.camera_x = 3;
+    drawstate.camera_y = 2;
+    drawstate.cursor_x = 8;
+    drawstate.cursor_y = 10;
+    const DrawState_t initial = drawstate;
+    rt_value args[] = {value, RT_INT(7), RT_INT(9), RT_INT(8), RT_INT(100)};
+    const uint16_t strings = rt_debug_strings_used();
+    const uint16_t tables = rt_debug_tables_used();
+    rt_value result = rt_table_new(0, 0);
+    p8_print(&result, 1, args, nargs);
+    assert(rt_debug_tables_used() == tables);
+    assert(rt_debug_strings_used() == strings);
+    assert(result.tag == (nargs < 3 ? RT_NIL : RT_NUM));
+    assert(drawstate.cursor_y == (nargs < 3 ? initial.cursor_y + 6 : initial.cursor_y));
+    const DrawState_t expected = drawstate;
+    palidx_t pixels[sizeof(frontbuffer)];
+    memcpy(pixels, frontbuffer, sizeof(pixels));
+    drawstate = initial;
+    gfx_cls(0);
+    if (nargs < 3) {
+        p8_print_cursor(args, nargs);
+    } else {
+        assert(p8_print_at(args, nargs) == result.num.bits);
+    }
+    assert(memcmp(pixels, frontbuffer, sizeof(pixels)) == 0);
+    assert(memcmp(&expected, &drawstate, sizeof(drawstate)) == 0);
+    assert(rt_debug_strings_used() == strings);
+    drawstate = initial;
+    p8_print(NULL, RT_MULTRET, args, nargs);
+    rt_value inline_values[RT_EXPAND_INLINE];
+    uint16_t count;
+    rt_value* values = rt_expand_results(inline_values, 0, &count);
+    assert(count == (nargs < 3 ? 0 : 1));
+    if (count != 0) assert(values[0].num.bits == result.num.bits);
+    rt_expand_end(values, inline_values, 0, count);
+}
+
+static void compare_buttons(void) {
+    memset(buttons, 0, sizeof(buttons));
+    memset(buttons_frame, 0, sizeof(buttons_frame));
+    buttons[0] = buttons[5] = buttons[6] = 1;
+    buttons_frame[1] = 1;
+    assert(p8_btn_mask() == RT_INT(33).num.bits);
+    assert(p8_btnp_mask() == RT_INT(2).num.bits);
+    assert(p8_btn_raw(RT_INT(6).num.bits, 0));
+    assert(!p8_btnp_raw(RT_INT(6).num.bits, 0));
+    for (int16_t i = -1; i <= BUTTON_COUNT; i++) {
+        for (int16_t player = 0; player <= 1; player++) {
+            rt_value args[] = {RT_INT(i), RT_INT(player), RT_INT(99)};
+            for (uint16_t n = 0; n <= 3; n++) {
+                rt_value normal = RT_NIL_V, pressed = RT_NIL_V;
+                p8_btn(&normal, 1, args, n);
+                p8_btnp(&pressed, 1, args, n);
+                rt_value ordinary = p8_btn_args(args, n), edge = p8_btnp_args(args, n);
+                assert(normal.tag == ordinary.tag && normal.idx == ordinary.idx);
+                assert(pressed.tag == edge.tag && pressed.idx == edge.idx);
+                if (n != 0) {
+                    assert(normal.tag == RT_BOOL && pressed.tag == RT_BOOL);
+                    assert(normal.b == p8_btn_raw(args[0].num.bits, raw_arg("p8_btn_raw", args, n, 1)));
+                    assert(pressed.b == p8_btnp_raw(args[0].num.bits, raw_arg("p8_btnp_raw", args, n, 1)));
+                }
+            }
+        }
+    }
+    assert(p8_btn_value(RT_NIL_V, RT_NIL_V));
+    assert(p8_btn_value(RT_NIL_V, RT_FALSE_V));
+    assert(!p8_btn_value(RT_NIL_V, RT_TRUE_V));
+}
+
+static void compare_sprites(void) {
+    for (uint16_t i = 0; i < sizeof(spritesheet.sprite_data); i++) spritesheet.sprite_data[i] = 1 + i % 15;
+    rt_value args[] = {RT_INT(0), RT_INT(7), RT_INT(9), RT_NUM_BITS(0x18000), RT_INT(1), RT_FALSE_V, RT_TRUE_V};
+    for (uint16_t n = 0; n <= 7; n++) {
+        engine_boot_look();
+        gfx_cls(0);
+        p8_spr(NULL, 0, args, n);
+        palidx_t pixels[sizeof(frontbuffer)];
+        memcpy(pixels, frontbuffer, sizeof(pixels));
+        gfx_cls(0);
+        p8_spr_args(args, n);
+        assert(memcmp(pixels, frontbuffer, sizeof(pixels)) == 0);
+        if (n <= 5) {
+            gfx_cls(0);
+            p8_spr_raw(raw_arg("p8_spr_raw", args, n, 0), raw_arg("p8_spr_raw", args, n, 1),
+                       raw_arg("p8_spr_raw", args, n, 2), raw_arg("p8_spr_raw", args, n, 3),
+                       raw_arg("p8_spr_raw", args, n, 4));
+            assert(memcmp(pixels, frontbuffer, sizeof(pixels)) == 0);
+        }
+    }
+}
+
+static void compare_palettes(void) {
+    rt_value args[] = {RT_INT(2), RT_INT(5), RT_INT(1), RT_INT(99)};
+    for (uint16_t n = 0; n <= 4; n++) {
+        engine_boot_look();
+        pal_map[1] = 7;
+        drawstate.transparent[3] = 1;
+        p8_pal(NULL, 0, args, n);
+        uint8_t expected_map[sizeof(pal_map)];
+        color_t expected_palette[sizeof(palette) / sizeof(palette[0])];
+        memcpy(expected_map, pal_map, sizeof(pal_map));
+        memcpy(expected_palette, palette, sizeof(palette));
+        const DrawState_t expected = drawstate;
+        engine_boot_look();
+        pal_map[1] = 7;
+        drawstate.transparent[3] = 1;
+        p8_pal_args(args, n);
+        assert(memcmp(expected_map, pal_map, sizeof(pal_map)) == 0);
+        assert(memcmp(expected_palette, palette, sizeof(palette)) == 0);
+        assert(memcmp(&expected, &drawstate, sizeof(drawstate)) == 0);
+        engine_boot_look();
+        pal_map[1] = 7;
+        drawstate.transparent[3] = 1;
+        if (n == 0) p8_pal_reset();
+        else p8_pal_raw(args[0].num.bits, raw_arg("p8_pal_raw", args, n, 1), raw_arg("p8_pal_raw", args, n, 2));
+        assert(memcmp(expected_map, pal_map, sizeof(pal_map)) == 0);
+        assert(memcmp(expected_palette, palette, sizeof(palette)) == 0);
+        assert(memcmp(&expected, &drawstate, sizeof(drawstate)) == 0);
+    }
+    rt_value t = rt_table_new(0, 1);
+    rt_rawset(t, RT_INT(2), RT_INT(5));
+    rt_value table_args[] = {t, RT_NIL_V};
+    p8_pal_args(table_args, 2);
+    assert(pal_map[2] == 5);
+    rt_release(&t);
+}
+
+static void compare_sounds(void) {
+    const Sound idle = sound;
+    // silent sfx never start; at volume 5 every note is heard, so each sfx holds the channel it gets
+    for (uint8_t n = 0; n < 64; n++) {
+        for (uint8_t note = 0; note < NOTES_PER_SFX; note++) {
+            sound_mem[SFX_START + n * SFX_SIZE + note * 2 + 1] = 5 << 1;
+        }
+    }
+    // with channel 0 busy, an sfx left to pick its channel plays somewhere else
+    p8_sfx_raw(RT_INT(5).num.bits, 0, 0, 0);
+    assert(sound.voices[0].owner == VOICE_SFX);
+    const Sound initial = sound;
+    for (int16_t id = -2; id <= 1; id++) {
+        rt_value args[] = {RT_INT(id), RT_INT(0), RT_INT(0), RT_INT(2)};
+        for (uint16_t n = 0; n <= 4; n++) {
+            sound = initial;
+            p8_sfx(NULL, 0, args, n);
+            const Sound expected = sound;
+            sound = initial;
+            p8_sfx_args(args, n);
+            assert(memcmp(&expected, &sound, sizeof(sound)) == 0);
+            sound = initial;
+            p8_sfx_raw(raw_arg("p8_sfx_raw", args, n, 0), raw_arg("p8_sfx_raw", args, n, 1),
+                       raw_arg("p8_sfx_raw", args, n, 2), raw_arg("p8_sfx_raw", args, n, 3));
+            assert(memcmp(&expected, &sound, sizeof(sound)) == 0);
+        }
+    }
+    sound = idle;
+}
+
+int main(void) {
+    engine_init();
+    compare_buttons();
+    compare_sprites();
+    compare_palettes();
+    compare_sounds();
+    rt_value text = rt_str_new((const uint8_t*)"hello", 5);
+    rt_value table = rt_table_new(0, 0);
+    rt_value values[] = {text, RT_INT(123), RT_TRUE_V, RT_NIL_V, table};
+    for (uint8_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
+        for (uint16_t n = 0; n <= 5; n++) compare_print(values[i], n);
+    }
+    rt_release(&text);
+    rt_release(&table);
+    return 0;
+}

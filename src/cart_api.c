@@ -448,7 +448,7 @@ void p8_pal_args(const rt_value* args, uint16_t nargs) {
         p8_pal_reset();
         return;
     }
-    if (args[0].tag == RT_TAB) {
+    if (rt_is_table(args[0])) {
         // pal(table, mode): each key -> value pair remaps a color
         uint8_t mode = rt_arg_opt_int(args, nargs, 1, 0);
         rt_value k = RT_NIL_V, v = RT_NIL_V;

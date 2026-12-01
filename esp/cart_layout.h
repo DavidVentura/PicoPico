@@ -33,7 +33,7 @@
 #define CART_DIR_COPIES 2
 // identifies the image format, header and CartAssets included; bumped when either changes
 #define CART_MAGIC 0x33434350  // "PCC3"
-#define CART_DIR_MAGIC 0x32524944  // "DIR2"
+#define CART_DIR_MAGIC 0x33524944  // "DIR3"
 #define CART_ID_LEN 32
 
 #ifndef CART_LAYOUT_LD
@@ -67,11 +67,13 @@ typedef struct {
     uint32_t crc;
 } cart_dir_header;
 
-// A cart file: where it starts in the partition, on a CART_IMAGE_ALIGN boundary, and its whole length.
+// A cart file: where it starts in the partition, on a CART_IMAGE_ALIGN boundary, and its whole length. Placing it
+// adjusts its addresses, so source_crc is the CRC-32 of the file as it was built, which catalogues list.
 typedef struct {
     char id[CART_ID_LEN];
     uint32_t offset;
     uint32_t size;
+    uint32_t source_crc;
 } cart_dir_entry;
 #endif
 

@@ -250,6 +250,8 @@ CartInstallResult cart_store_install(const char* id, uint8_t* file, uint32_t siz
     Fixups fixups;
     if (!read_fixups(file, size, header->image_size, &fixups)) return INSTALL_NOT_A_CART;
     if (strlen(id) >= CART_ID_LEN) return INSTALL_NOT_A_CART;
+    // before placing it changes the file
+    uint32_t source_crc = crc32(0, file, size);
 
     xSemaphoreTake(store_lock, portMAX_DELAY);
     CartInstallResult result = INSTALL_OK;
@@ -270,7 +272,7 @@ CartInstallResult cart_store_install(const char* id, uint8_t* file, uint32_t siz
                esp_partition_write(partition, *offset, file, size) != ESP_OK || !written_as(*offset, file, size)) {
         result = INSTALL_FLASH_FAILED;
     } else {
-        next[kept] = (cart_dir_entry){.offset = *offset, .size = size};
+        next[kept] = (cart_dir_entry){.offset = *offset, .size = size, .source_crc = source_crc};
         strncpy(next[kept].id, id, CART_ID_LEN);
         if (!write_directory(next, kept + 1)) result = INSTALL_FLASH_FAILED;
     }

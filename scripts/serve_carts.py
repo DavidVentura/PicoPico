@@ -3,8 +3,9 @@
 A catalogue is a directory per console API, named by the ABI hash the carts were linked against (as 8 hex
 digits), since a cart only loads on firmware with the same one:
 
-    <abi>/index.json   {"abi": "<abi>", "carts": [{"id", "name", "size", "crc32"}, ...]}
+    <abi>/index.json   {"abi": "<abi>", "carts": [{"id", "name", "size", "crc32", "label"}, ...]}
     <abi>/<id>.cart    the cart file, as scripts/cart_file.py makes it
+    <abi>/<id>.label   its label, zlib-compressed with two pixels to a byte, for carts whose "label" is true
 
   serve_carts.py --build build                  serve on the local network
   serve_carts.py --build build --export DIR     write the same files under DIR
@@ -32,6 +33,7 @@ def firmware_abi(build: Path) -> int:
 
 
 def catalogue(build: Path) -> tuple[str, dict, dict[str, bytes]]:
+    labels = build / "generated" / "native"
     magic = layout_constant("CART_MAGIC")
     abi = firmware_abi(build)
     files: dict[str, bytes] = {}
@@ -45,11 +47,14 @@ def catalogue(build: Path) -> tuple[str, dict, dict[str, bytes]]:
             print(f"skipping {path.name}: built for API {file_abi:08x}")
             continue
         files[path.stem] = data
+        label = (labels / f"{path.stem}.label").read_bytes()
+        if label:
+            files[f"{path.stem}.label"] = label
     index = {"abi": f"{abi:08x}", "carts": [
         # the console shows the id without its source extension until the cart is installed and named by itself
         {"id": cart_id, "name": cart_id.removesuffix("_p8").replace("_", " "), "size": len(data),
-         "crc32": zlib.crc32(data)}
-        for cart_id, data in files.items()]}
+         "crc32": zlib.crc32(data), "label": f"{cart_id}.label" in files}
+        for cart_id, data in files.items() if not cart_id.endswith(".label")]}
     return f"{abi:08x}", index, files
 
 
@@ -57,14 +62,14 @@ def export(abi: str, index: dict, files: dict[str, bytes], out: Path):
     directory = out / abi
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "index.json").write_text(json.dumps(index))
-    for cart_id, data in files.items():
-        (directory / f"{cart_id}.cart").write_bytes(data)
-    print(f"{len(files)} carts for API {abi} in {directory}")
+    for name, data in files.items():
+        (directory / (name if name.endswith(".label") else f"{name}.cart")).write_bytes(data)
+    print(f"{len(index['carts'])} carts for API {abi} in {directory}")
 
 
 def serve(abi: str, index: dict, files: dict[str, bytes], port: int):
     paths = {f"/{abi}/index.json": json.dumps(index).encode()}
-    paths.update({f"/{abi}/{cart_id}.cart": data for cart_id, data in files.items()})
+    paths.update({f"/{abi}/{name if name.endswith('.label') else name + '.cart'}": data for name, data in files.items()})
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -78,7 +83,7 @@ def serve(abi: str, index: dict, files: dict[str, bytes], port: int):
             self.wfile.write(body)
 
     server = http.server.ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    print(f"serving {len(files)} carts for API {abi} on port {port}")
+    print(f"serving {len(index['carts'])} carts for API {abi} on port {port}")
     server.serve_forever()
 
 

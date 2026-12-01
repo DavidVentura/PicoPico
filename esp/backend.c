@@ -166,6 +166,7 @@ static void speaker_apply(SpeakerTuning tuning) {
 
 #include "network.c"
 #include "catalogue.c"
+#include "store.c"
 #include "debug_console.c"
 
 static void speaker_pin(gpio_num_t pin, bool inverted, bool playing) {

@@ -39,6 +39,46 @@ void video_set_brightness(uint8_t level);
 bool storage_load_cartdata(const CartdataId* id, uint8_t data[CARTDATA_SIZE]);
 void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZE]);
 
+// Carts to download, on backends with a network: a catalogue of carts built for this firmware, and the network
+// setup that leads to it. Backends without one have nothing to offer (STORE_UNSUPPORTED).
+#define STORE_ID_MAX 32
+#define STORE_NAME_MAX 32
+typedef struct {
+    char id[STORE_ID_MAX + 1];
+    char name[STORE_NAME_MAX + 1];
+    uint32_t size;
+    uint32_t crc32;
+    bool has_label;
+} StoreCart;
+typedef enum { STORE_READY, STORE_UNSUPPORTED, STORE_NO_NETWORK, STORE_UNREACHABLE, STORE_NO_CATALOGUE, STORE_FAILED } StoreState;
+typedef struct {
+    StoreState state;
+    StoreCart* carts;
+    uint16_t count;
+} StoreCatalogue;
+bool store_supported(void);
+// connects as needed; the carts are the caller's to free with store_catalogue_free
+StoreCatalogue store_catalogue(void);
+void store_catalogue_free(StoreCatalogue* catalogue);
+// the cart's label, two pixels to a byte; false when it has none or it couldn't be fetched
+bool store_label(const StoreCart* cart, uint8_t packed[8192]);
+// whether the installed cart with this id is the file the catalogue has
+bool store_installed_current(const StoreCart* cart);
+// downloads and installs a cart; NULL when it worked, else why not
+const char* store_install(const StoreCart* cart, void (*progress)(uint32_t done, uint32_t total));
+const char* store_remove(const char* id);
+typedef struct {
+    uint32_t used, total;
+} StoreSpace;
+StoreSpace store_space(void);
+// the network the console joins, or NULL when none is set
+const char* store_network_name(void);
+// network setup: the console becomes an access point with this name, serving a page at 192.168.4.1
+const char* store_setup_begin(void);
+bool store_setup_saved(void);
+// turns the radio off, ending a connection or setup
+void store_offline(void);
+
 uint8_t current_hour();
 uint8_t current_minute();
 uint8_t wifi_strength();

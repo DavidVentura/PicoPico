@@ -71,6 +71,9 @@ def main():
         except MemoryError:
             sys.exit(f'{cart}: compiling it needed more than {COMPILE_MEMORY_LIMIT >> 30}GB')
         out.write_text(generated + cart_assets(cart))
+        # the label alone, as the cart packs it, for catalogues to show before a cart is downloaded
+        label = process_cart(cart_identifier(cart), cart.read_bytes()).label
+        out.with_suffix('.label').write_bytes(zlib.compress(label, 9) if label else b'')
         print(f'{cart} -> {out}', file=sys.stderr)
 
 

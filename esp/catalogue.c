@@ -8,17 +8,10 @@ extern const uint32_t cart_vector[];
 // a cart file is a few hundred KB at most; the index a few KB
 #define CATALOGUE_INDEX_LIMIT (64 * 1024)
 #define CATALOGUE_CART_LIMIT (1024 * 1024)
-#define CATALOGUE_NAME_MAX 32
+_Static_assert(STORE_ID_MAX == CART_ID_LEN, "catalogue ids are cart store ids");
 
 typedef struct {
-    char id[CART_ID_LEN + 1];
-    char name[CATALOGUE_NAME_MAX + 1];
-    uint32_t size;
-    uint32_t crc32;
-} CatalogueCart;
-
-typedef struct {
-    CatalogueCart* carts;
+    StoreCart* carts;
     uint16_t count;
 } Catalogue;
 
@@ -46,7 +39,7 @@ static bool catalogue_parse(const char* text, Catalogue* out) {
         return false;
     }
     uint16_t count = cJSON_GetArraySize(carts);
-    CatalogueCart* parsed = calloc(MAX(count, 1), sizeof(CatalogueCart));
+    StoreCart* parsed = calloc(MAX(count, 1), sizeof(StoreCart));
     assert(parsed != NULL);
     for (uint16_t i = 0; i < count; i++) {
         const cJSON* entry = cJSON_GetArrayItem(carts, i);
@@ -54,7 +47,9 @@ static bool catalogue_parse(const char* text, Catalogue* out) {
         const cJSON* name = cJSON_GetObjectItemCaseSensitive(entry, "name");
         const cJSON* size = cJSON_GetObjectItemCaseSensitive(entry, "size");
         const cJSON* crc = cJSON_GetObjectItemCaseSensitive(entry, "crc32");
+        const cJSON* label = cJSON_GetObjectItemCaseSensitive(entry, "label");
         if (!cJSON_IsString(id) || !cJSON_IsString(name) || !cJSON_IsNumber(size) || !cJSON_IsNumber(crc) ||
+            !cJSON_IsBool(label) ||
             strlen(id->valuestring) > CART_ID_LEN) {
             free(parsed);
             cJSON_Delete(root);
@@ -64,6 +59,7 @@ static bool catalogue_parse(const char* text, Catalogue* out) {
         snprintf(parsed[i].name, sizeof(parsed[i].name), "%s", name->valuestring);
         parsed[i].size = (uint32_t)size->valuedouble;
         parsed[i].crc32 = (uint32_t)crc->valuedouble;
+        parsed[i].has_label = cJSON_IsTrue(label);
     }
     cJSON_Delete(root);
     *out = (Catalogue){parsed, count};
@@ -96,7 +92,7 @@ typedef struct {
 } DownloadStatus;
 
 // downloads a cart the catalogue lists, checks it is the file the index describes, and installs it
-DownloadStatus catalogue_install(const CatalogueCart* cart, void (*progress)(uint32_t got, uint32_t total)) {
+DownloadStatus catalogue_install(const StoreCart* cart, void (*progress)(uint32_t got, uint32_t total)) {
     char file[CART_ID_LEN + 8];
     snprintf(file, sizeof(file), "%s.cart", cart->id);
     char url[CATALOGUE_URL_MAX + 64];

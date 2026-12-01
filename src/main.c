@@ -16,77 +16,11 @@
 #elif defined(__3DS__)
 #include "3ds_backend.c"
 #endif
+#ifndef ESP_BACKEND
+#include "store_none.c"
+#endif
 
-int16_t drawMenu() {
-    int16_t highlighted = 0;
-    uint16_t cartCount = cart_count();
-    uint8_t cartsToShow = 3;
-    bool changed = true;
-    uint8_t first, last = 0;
-    delay(10);
-    while(!wants_to_quit) {
-        // carts were installed or removed: the list starts over
-        if (cart_catalogue_changed()) {
-            assert(cart_catalogue_init());
-            cartCount = cart_count();
-            highlighted = 0;
-            changed = true;
-        }
-        if (cartCount == 0) {
-            if (changed) {
-                gfx_cls(original_palette[0]);
-                _print("no carts installed", 18, 10, 60, 7);
-                changed = false;
-            }
-            flip();
-            continue;
-        }
-
-        if (buttons_frame[BTN_IDX_DOWN]) {
-            highlighted = (highlighted + 1) % cartCount;
-            changed = true;
-        }
-
-        if (buttons_frame[BTN_IDX_UP]) {
-             highlighted = highlighted == 0 ? cartCount - 1 : highlighted - 1;
-             changed = true;
-        }
-
-        if(changed) {
-            const GameCart* shown = cart_at(highlighted);
-            if (shown->section_len[CART_LABEL] > 0) {
-                cart_section_read(shown, CART_LABEL, 0, graphics.label.sprite_data, sizeof(graphics.label.sprite_data) / 2);
-                unpack_pixels_in_place(graphics.label.sprite_data, sizeof(graphics.label.sprite_data) / 2);
-            } else {
-                // dark blue where a cart has no label
-                memset(&graphics.label.sprite_data, 1, sizeof(graphics.label.sprite_data));
-            }
-            gfx_cls(original_palette[0]);
-            drawHud();
-            //render_stretched(&graphics.label, 0, 0, 128, 128, 32, 0, 64, 64);
-            render_stretched(&graphics.label, 0, 0, 127, 127, 16, 0, 96, 96, false, false);
-            //_render(&graphics.label, 0, 0, 0, 0, -1, false, false, 128, 128);
-            first = MAX(0, highlighted - cartsToShow/2);
-            last = MIN(cartsToShow, cartCount);
-            for(uint8_t i=0; i<last; i++) {
-                uint16_t idx = i+first;
-                if (idx >= cartCount) break;
-                const GameCart* cart = cart_at(idx);
-                // carts built for another firmware's console API are listed greyed out, and don't start
-                uint8_t color = !cart->runnable ? 5 : highlighted == idx ? 9 : 7;
-                _print(cart->name, strlen(cart->name), 10, 100+i*7, color);
-            }
-            changed = false;
-        }
-
-        if ((buttons[4] || buttons[5]) && cart_at(highlighted)->runnable) {
-            return highlighted;
-        }
-
-		flip();
-    }
-    return -1;
-}
+#include "launcher.c"
 
 // How a running cart ends early: run() starts it over, the pause menu's exit returns to the cart menu.
 // Either comes from deep inside the cart's code, so it jumps back to the main loop; the cart's call stack is
@@ -230,7 +164,7 @@ int pico8_main() {
 
 
     while (!wants_to_quit) {
-        int16_t game = drawMenu();
+        int16_t game = launcher_run();
         if (game < 0) break;
         handoff_select(cart_at(game));
         // run(), load() and leaving through the pause menu come back here

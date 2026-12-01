@@ -97,7 +97,7 @@ def pack(carts: list[tuple[str, bytes]]) -> bytes:
         assert len(encoded) < id_len, f"cart id {cart_id} is too long"
         offset = align(files_start + len(body), step)
         body += b"\xff" * (offset - files_start - len(body))
-        entries += struct.pack(f"<{id_len}sII", encoded, offset, len(cart))
+        entries += struct.pack(f"<{id_len}sIII", encoded, offset, len(cart), zlib.crc32(cart))
         # the partition starts on a page, so the offset in it is the offset in the page
         body += place(cart, offset % page)
     # the first copy, as the first in its sequence; the second stays erased until the console writes it

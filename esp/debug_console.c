@@ -231,14 +231,14 @@ static bool console_network(char* line) {
         }
         if (line[0] == 'c') {
             for (uint16_t i = 0; i < catalogue.count; i++) {
-                const CatalogueCart* c = &catalogue.carts[i];
+                const StoreCart* c = &catalogue.carts[i];
                 printf("catalogue %s %lu %08lx %s\n", c->id, (unsigned long)c->size, (unsigned long)c->crc32, c->name);
             }
             printf("catalogue end\n");
             catalogue_free(&catalogue);
             return true;
         }
-        const CatalogueCart* wanted = NULL;
+        const StoreCart* wanted = NULL;
         for (uint16_t i = 0; i < catalogue.count; i++) {
             if (strcmp(catalogue.carts[i].id, line + 6) == 0) wanted = &catalogue.carts[i];
         }

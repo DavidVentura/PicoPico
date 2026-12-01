@@ -1,5 +1,5 @@
 // The pause menu, opened with the pause button: the cart freezes under a list of continue, the cart's own
-// entries from menuitem(), reset and exit.
+// entries from menuitem(), options, reset and exit; options is a page of its own with the console's settings.
 
 #include "rt.h"
 
@@ -21,8 +21,11 @@ typedef struct {
 static MenuItem menu_items[MENU_ITEM_SLOTS];
 
 typedef enum {
-    ENTRY_CONTINUE, ENTRY_ITEM, ENTRY_BREADCRUMB, ENTRY_VOLUME, ENTRY_BRIGHTNESS, ENTRY_RESET, ENTRY_EXIT
+    ENTRY_CONTINUE, ENTRY_ITEM, ENTRY_BREADCRUMB, ENTRY_OPTIONS, ENTRY_RESET, ENTRY_EXIT,
+    ENTRY_VOLUME, ENTRY_BRIGHTNESS, ENTRY_BACK
 } EntryKind;
+
+typedef enum { PAGE_MAIN, PAGE_OPTIONS } MenuPage;
 
 typedef struct {
     EntryKind kind;
@@ -34,7 +37,9 @@ typedef struct {
     uint8_t count;
 } MenuEntries;
 
-typedef enum { MENU_STAY, MENU_CONTINUE, MENU_RESET, MENU_EXIT, MENU_BACK, MENU_CALLBACK, MENU_ADJUST } MenuOutcome;
+typedef enum {
+    MENU_STAY, MENU_CONTINUE, MENU_RESET, MENU_EXIT, MENU_BACK, MENU_CALLBACK, MENU_ADJUST, MENU_OPTIONS, MENU_MAIN
+} MenuOutcome;
 
 typedef struct {
     MenuOutcome outcome;
@@ -65,18 +70,30 @@ void pause_menu_forget(void) {
     memset(menu_items, 0, sizeof(menu_items));
 }
 
-static MenuEntries menu_entries(const MenuItem items[MENU_ITEM_SLOTS], bool has_breadcrumb) {
+static MenuEntries menu_entries(const MenuItem items[MENU_ITEM_SLOTS], bool has_breadcrumb, MenuPage page) {
     MenuEntries e = {.count = 0};
+    if (page == PAGE_OPTIONS) {
+        e.entries[e.count++] = (MenuEntry){ENTRY_VOLUME, 0};
+        e.entries[e.count++] = (MenuEntry){ENTRY_BRIGHTNESS, 0};
+        e.entries[e.count++] = (MenuEntry){ENTRY_BACK, 0};
+        return e;
+    }
     e.entries[e.count++] = (MenuEntry){ENTRY_CONTINUE, 0};
     for (uint8_t i = 0; i < MENU_ITEM_SLOTS; i++) {
         if (items[i].used) e.entries[e.count++] = (MenuEntry){ENTRY_ITEM, i};
     }
     if (has_breadcrumb) e.entries[e.count++] = (MenuEntry){ENTRY_BREADCRUMB, 0};
-    e.entries[e.count++] = (MenuEntry){ENTRY_VOLUME, 0};
-    e.entries[e.count++] = (MenuEntry){ENTRY_BRIGHTNESS, 0};
+    e.entries[e.count++] = (MenuEntry){ENTRY_OPTIONS, 0};
     e.entries[e.count++] = (MenuEntry){ENTRY_RESET, 0};
     e.entries[e.count++] = (MenuEntry){ENTRY_EXIT, 0};
     return e;
+}
+
+static uint8_t menu_entry_index(const MenuEntries* e, EntryKind kind) {
+    for (uint8_t i = 0; i < e->count; i++) {
+        if (e->entries[i].kind == kind) return i;
+    }
+    assert(false);
 }
 
 static MenuStep menu_step(const MenuEntries* e, uint8_t selected, const uint8_t pressed[BUTTON_COUNT]) {
@@ -107,12 +124,16 @@ static MenuStep menu_step(const MenuEntries* e, uint8_t selected, const uint8_t 
             return (MenuStep){.outcome = confirm ? MENU_EXIT : MENU_STAY, .selected = selected};
         case ENTRY_BREADCRUMB:
             return (MenuStep){.outcome = confirm ? MENU_BACK : MENU_STAY, .selected = selected};
+        case ENTRY_OPTIONS:
+            return (MenuStep){.outcome = confirm ? MENU_OPTIONS : MENU_STAY, .selected = selected};
+        case ENTRY_BACK:
+            return (MenuStep){.outcome = confirm ? MENU_MAIN : MENU_STAY, .selected = selected};
     }
     assert(false);
 }
 
-// "brightness < 10 >" is the longest built-in label
-#define MENU_TEXT_MAX 17
+// "brightness " and a bar of SETTING_LEVEL_MAX cells is the longest built-in label
+#define MENU_TEXT_MAX (11 + SETTING_LEVEL_MAX)
 _Static_assert(MENU_LABEL_MAX <= MENU_TEXT_MAX, "menuitem labels are copied into MenuLabel");
 _Static_assert(BREADCRUMB_MAX <= MENU_TEXT_MAX, "breadcrumbs are copied into MenuLabel");
 
@@ -127,6 +148,15 @@ static MenuLabel menu_label_text(const char* text) {
     return label;
 }
 
+// a setting's name, padded so the bars line up, then a cell for each level: P8SCII 0x10 is a filled block
+static MenuLabel menu_setting_label(const char* name, uint8_t level) {
+    MenuLabel label;
+    label.len = snprintf(label.text, sizeof(label.text), "%-11s", name);
+    for (uint8_t i = 0; i < SETTING_LEVEL_MAX; i++) label.text[label.len++] = i < level ? 0x10 : '-';
+    label.text[label.len] = 0;
+    return label;
+}
+
 static MenuLabel menu_entry_label(const MenuEntry* entry) {
     MenuLabel label;
     switch (entry->kind) {
@@ -134,12 +164,10 @@ static MenuLabel menu_entry_label(const MenuEntry* entry) {
         case ENTRY_RESET: return menu_label_text("reset cart");
         case ENTRY_EXIT: return menu_label_text("exit");
         case ENTRY_BREADCRUMB: return menu_label_text(handoff.breadcrumb);
-        case ENTRY_VOLUME:
-            label.len = snprintf(label.text, sizeof(label.text), "volume < %u >", setting_level(SETTING_VOLUME));
-            return label;
-        case ENTRY_BRIGHTNESS:
-            label.len = snprintf(label.text, sizeof(label.text), "brightness < %u >", setting_level(SETTING_BRIGHTNESS));
-            return label;
+        case ENTRY_OPTIONS: return menu_label_text("options");
+        case ENTRY_BACK: return menu_label_text("back");
+        case ENTRY_VOLUME: return menu_setting_label("volume", setting_level(SETTING_VOLUME));
+        case ENTRY_BRIGHTNESS: return menu_setting_label("brightness", setting_level(SETTING_BRIGHTNESS));
         case ENTRY_ITEM:
             label.len = menu_items[entry->slot].label_len;
             memcpy(label.text, menu_items[entry->slot].label, label.len);
@@ -149,7 +177,10 @@ static MenuLabel menu_entry_label(const MenuEntry* entry) {
 }
 
 static void menu_draw(const MenuEntries* e, uint8_t selected) {
-    const int16_t width = 4 * MAX(MENU_LABEL_MAX, MENU_TEXT_MAX) + 16;
+    // as wide as the page's longest label, so the short main page doesn't take the options page's width
+    uint8_t longest = 0;
+    for (uint8_t i = 0; i < e->count; i++) longest = MAX(longest, menu_entry_label(&e->entries[i]).len);
+    const int16_t width = 4 * longest + 16;
     const int16_t height = 8 * e->count + 6;
     const int16_t x0 = (SCREEN_WIDTH - width) / 2, y0 = (SCREEN_HEIGHT - height) / 2;
     gfx_rectfill(x0, y0, x0 + width - 1, y0 + height - 1, 0);
@@ -208,10 +239,11 @@ static void pause_menu_run(void) {
     CartLook look = cart_look_save();
     input_owner_set(INPUT_CONSOLE);
     uint8_t selected = 0;
+    MenuPage page = PAGE_MAIN;
     MenuOutcome outcome = MENU_STAY;
     while (outcome == MENU_STAY && !wants_to_quit) {
         // entries can change under the menu: a callback may add or remove items
-        MenuEntries entries = menu_entries(menu_items, handoff.breadcrumb_cart != NULL);
+        MenuEntries entries = menu_entries(menu_items, handoff.breadcrumb_cart != NULL, page);
         selected = MIN(selected, entries.count - 1);
         memcpy(frontbuffer, frozen, sizeof(frontbuffer));
         engine_boot_look();
@@ -223,6 +255,18 @@ static void pause_menu_run(void) {
         if (outcome == MENU_CALLBACK) outcome = menu_callback(step.slot, step.buttons, &look) ? MENU_STAY : MENU_CONTINUE;
         if (outcome == MENU_ADJUST) {
             setting_adjust(step.setting, step.delta);
+            outcome = MENU_STAY;
+        }
+        if (outcome == MENU_OPTIONS) {
+            page = PAGE_OPTIONS;
+            selected = 0;
+            outcome = MENU_STAY;
+        }
+        // back on the main page, at the options entry it was opened from
+        if (outcome == MENU_MAIN) {
+            page = PAGE_MAIN;
+            MenuEntries main = menu_entries(menu_items, handoff.breadcrumb_cart != NULL, PAGE_MAIN);
+            selected = menu_entry_index(&main, ENTRY_OPTIONS);
             outcome = MENU_STAY;
         }
     }

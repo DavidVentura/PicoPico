@@ -8,7 +8,6 @@ extern const uint32_t cart_vector[];
 // a cart file is a few hundred KB at most; the index a few KB
 #define CATALOGUE_INDEX_LIMIT (64 * 1024)
 #define CATALOGUE_CART_LIMIT (1024 * 1024)
-#define CATALOGUE_URL_MAX 128
 #define CATALOGUE_NAME_MAX 32
 
 typedef struct {

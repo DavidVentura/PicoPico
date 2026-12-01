@@ -2,10 +2,12 @@
 // while they use it: its buffers don't fit beside a running cart's tables, nor its power bursts beside a game.
 #include "esp_event.h"
 #include "esp_http_client.h"
+#include "esp_http_server.h"
 #include "esp_netif.h"
 #include "freertos/event_groups.h"
 
 #define NETWORK_NAMESPACE "network"
+#define CATALOGUE_URL_MAX 128
 #define CONNECT_ATTEMPTS 3
 
 typedef struct {
@@ -13,7 +15,7 @@ typedef struct {
     char password[65];
 } WifiCredentials;
 
-typedef enum { NETWORK_OFF, NETWORK_CONNECTED, NETWORK_NO_CREDENTIALS, NETWORK_FAILED } NetworkState;
+typedef enum { NETWORK_OFF, NETWORK_CONNECTED, NETWORK_NO_CREDENTIALS, NETWORK_FAILED, NETWORK_SETUP } NetworkState;
 
 typedef enum { FETCH_OK, FETCH_FAILED, FETCH_NOT_FOUND, FETCH_TOO_LARGE, FETCH_NO_MEMORY } FetchResult;
 
@@ -75,7 +77,8 @@ const char* network_ip(void) {
 
 static void network_event(void* arg, esp_event_base_t base, int32_t id, void* data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        // while setting up, the station side only scans
+        if (network_state != NETWORK_SETUP) esp_wifi_connect();
         return;
     }
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
@@ -94,8 +97,14 @@ static void network_event(void* arg, esp_event_base_t base, int32_t id, void* da
     }
 }
 
+static httpd_handle_t setup_server;
+
 void network_disconnect(void) {
     if (network_state == NETWORK_OFF) return;
+    if (setup_server != NULL) {
+        httpd_stop(setup_server);
+        setup_server = NULL;
+    }
     esp_wifi_stop();
     // giving its memory back is the point of stopping
     ESP_ERROR_CHECK(esp_wifi_deinit());
@@ -103,19 +112,25 @@ void network_disconnect(void) {
     network_state = NETWORK_OFF;
 }
 
+// the parts that outlive a connection, made once
+static void network_prepare(void) {
+    if (network_events != NULL) return;
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_sta();
+    esp_netif_create_default_wifi_ap();
+    network_events = xEventGroupCreate();
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, network_event, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, network_event, NULL));
+}
+
 NetworkState network_connect(uint32_t timeout_ms) {
     if (network_state == NETWORK_CONNECTED) return NETWORK_CONNECTED;
+    // setup has the radio as an access point
+    network_disconnect();
     WifiCredentials credentials;
     if (!network_credentials(&credentials)) return NETWORK_NO_CREDENTIALS;
-    if (network_events == NULL) {
-        // the parts that outlive a connection, made once
-        ESP_ERROR_CHECK(esp_netif_init());
-        ESP_ERROR_CHECK(esp_event_loop_create_default());
-        esp_netif_create_default_wifi_sta();
-        network_events = xEventGroupCreate();
-        ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, network_event, NULL));
-        ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, network_event, NULL));
-    }
+    network_prepare();
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
     // the credentials are the console's own, kept with its settings
@@ -190,4 +205,151 @@ const char* network_fetch_text(FetchResult result) {
         case FETCH_NO_MEMORY: return "no memory for it";
     }
     abort();
+}
+
+// Setup: the console becomes an open access point serving a page where a phone picks the network to join and
+// the catalogue to download from. It scans once before anyone joins, since scanning hops channels under them.
+#define SETUP_NETWORK "picopico-setup"
+#define SETUP_SCAN_MAX 16
+#define SETUP_FORM_MAX 512
+
+static wifi_ap_record_t setup_scan[SETUP_SCAN_MAX];
+static uint16_t setup_scan_count;
+static volatile bool setup_saved;
+
+static void html_send_escaped(httpd_req_t* req, const char* text) {
+    char out[4 * 33 * 2];
+    size_t n = 0;
+    for (const char* c = text; *c && n < sizeof(out) - 7; c++) {
+        const char* entity = *c == '<' ? "&lt;" : *c == '>' ? "&gt;" : *c == '&' ? "&amp;" : *c == '"' ? "&quot;" : NULL;
+        if (entity == NULL) {
+            out[n++] = *c;
+            continue;
+        }
+        n += snprintf(out + n, sizeof(out) - n, "%s", entity);
+    }
+    httpd_resp_send_chunk(req, out, n);
+}
+
+static esp_err_t setup_page(httpd_req_t* req) {
+    char catalogue[CATALOGUE_URL_MAX] = "";
+    network_catalogue_url(catalogue, sizeof(catalogue));
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_sendstr_chunk(req, "<!doctype html><meta name=viewport content='width=device-width'><title>picopico</title>"
+                                  "<body style='font-family:sans-serif;max-width:24em;margin:2em auto'><h2>picopico setup</h2>"
+                                  "<form method=post action=/save><p>Network<br><select name=ssid>");
+    for (uint16_t i = 0; i < setup_scan_count; i++) {
+        const char* name = (const char*)setup_scan[i].ssid;
+        // a network seen on several access points is listed once
+        bool seen = name[0] == 0;
+        for (uint16_t j = 0; j < i && !seen; j++) seen = strcmp(name, (const char*)setup_scan[j].ssid) == 0;
+        if (seen) continue;
+        httpd_resp_sendstr_chunk(req, "<option>");
+        html_send_escaped(req, name);
+        httpd_resp_sendstr_chunk(req, "</option>");
+    }
+    httpd_resp_sendstr_chunk(req, "</select><p>Password<br><input name=password type=password>"
+                                  "<p>Catalogue<br><input name=catalogue size=32 value=\"");
+    html_send_escaped(req, catalogue);
+    httpd_resp_sendstr_chunk(req, "\"><p><button>Save</button></form>");
+    httpd_resp_sendstr_chunk(req, NULL);
+    return ESP_OK;
+}
+
+static int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+// a field of an application/x-www-form-urlencoded body, decoded; false when it's missing, malformed or too long
+static bool form_field(const char* body, const char* key, char* out, size_t size) {
+    size_t key_len = strlen(key);
+    for (const char* at = body; at != NULL && *at; at = strchr(at, '&') ? strchr(at, '&') + 1 : NULL) {
+        if (strncmp(at, key, key_len) != 0 || at[key_len] != '=') continue;
+        size_t n = 0;
+        for (const char* c = at + key_len + 1; *c && *c != '&'; c++) {
+            if (n + 1 >= size) return false;
+            if (*c == '+') {
+                out[n++] = ' ';
+                continue;
+            }
+            if (*c != '%') {
+                out[n++] = *c;
+                continue;
+            }
+            int high = hex_digit(c[1]), low = high < 0 ? -1 : hex_digit(c[2]);
+            if (low < 0) return false;
+            out[n++] = (char)(high << 4 | low);
+            c += 2;
+        }
+        out[n] = 0;
+        return true;
+    }
+    return false;
+}
+
+static esp_err_t setup_save(httpd_req_t* req) {
+    char body[SETUP_FORM_MAX + 1];
+    if (req->content_len > SETUP_FORM_MAX) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "too long");
+        return ESP_OK;
+    }
+    int got = 0;
+    while (got < req->content_len) {
+        int n = httpd_req_recv(req, body + got, req->content_len - got);
+        if (n <= 0) return ESP_FAIL;
+        got += n;
+    }
+    body[got] = 0;
+    WifiCredentials credentials = {0};
+    char catalogue[CATALOGUE_URL_MAX];
+    if (!form_field(body, "ssid", credentials.ssid, sizeof(credentials.ssid)) || credentials.ssid[0] == 0 ||
+        !form_field(body, "password", credentials.password, sizeof(credentials.password)) ||
+        !form_field(body, "catalogue", catalogue, sizeof(catalogue))) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "pick a network");
+        return ESP_OK;
+    }
+    network_credentials_save(&credentials);
+    // a catalogue left empty keeps the one before
+    if (catalogue[0]) network_catalogue_url_save(catalogue);
+    httpd_resp_sendstr(req, "<!doctype html><meta name=viewport content='width=device-width'>"
+                            "<body style='font-family:sans-serif'><h2>Saved</h2>The console will connect to it now.");
+    setup_saved = true;
+    return ESP_OK;
+}
+
+// starts setup; network_disconnect ends it
+void network_setup_begin(void) {
+    network_disconnect();
+    network_prepare();
+    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&init));
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    wifi_config_t ap = {.ap = {.ssid = SETUP_NETWORK, .ssid_len = strlen(SETUP_NETWORK), .channel = 1,
+                               .authmode = WIFI_AUTH_OPEN, .max_connection = 2}};
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
+    network_state = NETWORK_SETUP;
+    ESP_ERROR_CHECK(esp_wifi_start());
+    setup_scan_count = SETUP_SCAN_MAX;
+    if (esp_wifi_scan_start(NULL, true) != ESP_OK || esp_wifi_scan_get_ap_records(&setup_scan_count, setup_scan) != ESP_OK) {
+        setup_scan_count = 0;
+    }
+    setup_saved = false;
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    ESP_ERROR_CHECK(httpd_start(&setup_server, &config));
+    const httpd_uri_t page = {.uri = "/", .method = HTTP_GET, .handler = setup_page};
+    const httpd_uri_t save = {.uri = "/save", .method = HTTP_POST, .handler = setup_save};
+    ESP_ERROR_CHECK(httpd_register_uri_handler(setup_server, &page));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(setup_server, &save));
+}
+
+bool network_setup_saved(void) {
+    return setup_saved;
+}
+
+const char* network_setup_name(void) {
+    return SETUP_NETWORK;
 }

@@ -157,6 +157,7 @@ static const char* network_state_text(NetworkState state) {
         case NETWORK_CONNECTED: return "connected";
         case NETWORK_NO_CREDENTIALS: return "no network set";
         case NETWORK_FAILED: return "couldn't connect";
+        case NETWORK_SETUP: return network_setup_saved() ? "setup saved" : "setting up";
     }
     abort();
 }
@@ -200,6 +201,11 @@ static bool console_network(char* line) {
     if (strcmp(line, "wifi up") == 0) {
         NetworkState state = network_connect(20000);
         printf("wifi: %s %s\n", network_state_text(state), network_ip());
+        return true;
+    }
+    if (strcmp(line, "wifi setup") == 0) {
+        network_setup_begin();
+        printf("wifi: join %s and open http://192.168.4.1\n", network_setup_name());
         return true;
     }
     if (strcmp(line, "wifi down") == 0) {

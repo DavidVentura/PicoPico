@@ -255,9 +255,41 @@ static void compare_screen_modes(void) {
     engine_reset_cart();
 }
 
+// the frames, counted from the press, on which btnp is true while a button stays held
+static uint32_t repeats_while_held(uint8_t rate, uint8_t delay, uint8_t interval, uint8_t frames) {
+    engine_reset_cart();
+    fps = rate;
+    mem_write(0x5f5c, delay);
+    mem_write(0x5f5d, interval);
+    uint32_t fired = 0;
+    for (uint8_t f = 0; f < frames; f++) {
+        // as a backend does: the press only on its own frame
+        memset(buttons_frame, 0, sizeof(buttons_frame));
+        buttons[BTN_IDX_UP] = 1;
+        buttons_frame[BTN_IDX_UP] = f == 0;
+        buttons_repeat();
+        if (buttons_frame[BTN_IDX_UP]) fired |= 1u << f;
+    }
+    buttons[BTN_IDX_UP] = 0;
+    buttons_repeat();
+    fps = 30;
+    return fired;
+}
+
+static void compare_btnp_repeat(void) {
+    assert(repeats_while_held(30, 0, 0, 28) == (1u << 0 | 1u << 15 | 1u << 19 | 1u << 23 | 1u << 27));
+    assert(repeats_while_held(30, 255, 0, 31) == 1u << 0);
+    assert(repeats_while_held(30, 2, 1, 6) == 0x3d);
+    // pico-8 counts the delays in 30fps frames, two of a 60fps cart's
+    assert(repeats_while_held(60, 0, 0, 32) == (1u << 0 | 1u << 30));
+    assert(repeats_while_held(60, 2, 2, 12) == (1u << 0 | 1u << 4 | 1u << 8));
+    engine_reset_cart();
+}
+
 int main(void) {
     engine_init();
     compare_screen_modes();
+    compare_btnp_repeat();
     check_graphics_storage();
     compare_buttons();
     compare_sprites();

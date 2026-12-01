@@ -101,6 +101,35 @@ void input_ignore_held(void) {
     memset(buttons_frame, 0, sizeof(buttons_frame));
 }
 
+#define BTNP_DELAY_REGISTER 0x5f5c
+#define BTNP_INTERVAL_REGISTER 0x5f5d
+
+// How long each button has been held, in 60ths of a second: pico-8 counts btnp's delays in 30fps frames
+// whatever rate the cart runs at, and a 60fps frame is half of one.
+static uint16_t buttons_held[BUTTON_COUNT];
+
+// btnp is also true while a button is held: after a delay, then every interval, as poked at 0x5f5c and 0x5f5d
+// (0 for the defaults of 15 and 4 frames, a delay of 255 for never)
+static void buttons_repeat(void) {
+    uint8_t delay = ram[BTNP_DELAY_REGISTER - 0x4300];
+    uint8_t interval = ram[BTNP_INTERVAL_REGISTER - 0x4300];
+    uint16_t first = (delay ? delay : 15) * 2;
+    uint16_t every = (interval ? interval : 4) * 2;
+    uint8_t step = fps == 60 ? 1 : 2;
+    for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
+        if (!buttons[i]) {
+            buttons_held[i] = 0;
+            continue;
+        }
+        // the press itself is the backend's; this counts from it
+        uint16_t since = buttons_held[i];
+        if (delay != 255 && since >= first && (since - first) % every == 0) buttons_frame[i] = 1;
+        // past the delay only the place within the interval matters, which keeps a long hold from overflowing
+        since += step;
+        buttons_held[i] = since >= first + every ? since - every : since;
+    }
+}
+
 static void input_poll(void) {
     cartdata_frame();
     wants_to_quit = handle_input();
@@ -113,6 +142,7 @@ static void input_poll(void) {
         buttons[i] = 0;
         buttons_frame[i] = 0;
     }
+    buttons_repeat();
 }
 
 // ends the frame without looking at the pause button, which the pause menu's own frames need

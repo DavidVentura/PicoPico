@@ -20,6 +20,9 @@ static void launcher_enter(void) {
 
 // a frame of the console's own screens; the pause button means nothing to the pause menu here
 static void launcher_frame(void) {
+    static uint32_t frames;
+    // the bar above the screen shows the clock and the radio, which the network screens turn on and off
+    if (frames++ % 30 == 0) drawHud();
     frame_present();
 }
 
@@ -98,6 +101,8 @@ static const char* store_state_text(StoreState state) {
         case STORE_NO_NETWORK: return "set up wi-fi first";
         case STORE_UNREACHABLE: return "can't reach the network";
         case STORE_NO_CATALOGUE: return "no catalogue set";
+        case STORE_NO_SERVER: return "can't reach the catalogue";
+        case STORE_NOT_SERVED: return "no carts for this firmware";
         case STORE_FAILED: return "can't read the catalogue";
     }
     abort();
@@ -107,6 +112,8 @@ static const char* store_state_text(StoreState state) {
 
 static void launcher_setup(void) {
     launcher_enter();
+    // starting the access point and scanning for the networks to offer takes a few seconds
+    launcher_busy("starting wi-fi setup...");
     const char* network = store_setup_begin();
     LauncherLine lines[4] = {{"on your phone, join", 6}, {"", 7}, {"and open", 6}, {"192.168.4.1", 7}};
     snprintf(lines[1].text, sizeof(lines[1].text), "%s", network);
@@ -311,44 +318,56 @@ static void launcher_store(void) {
 
 typedef enum { SETTING_WIFI, SETTING_DOWNLOAD, SETTING_STORAGE, SETTING_BACK } SettingEntry;
 
+typedef struct {
+    SettingEntry entries[4];
+    LauncherLine lines[4];
+    uint8_t count;
+} SettingsMenu;
+
+// read once per visit rather than per frame: the network name is in NVS and the space used in the cart directory
+static SettingsMenu settings_menu(void) {
+    SettingsMenu menu = {0};
+    if (store_supported()) {
+        const char* network = store_network_name();
+        menu.entries[menu.count] = SETTING_WIFI;
+        menu.lines[menu.count] = (LauncherLine){.color = 7};
+        // a 32-character network name is cut to what the line has room for
+        snprintf(menu.lines[menu.count++].text, LAUNCHER_LINE_MAX + 1, "wi-fi: %.*s", LAUNCHER_LINE_MAX - 7,
+                 network ? network : "set up");
+        menu.entries[menu.count] = SETTING_DOWNLOAD;
+        menu.lines[menu.count++] = (LauncherLine){"get carts", 7};
+        StoreSpace space = store_space();
+        menu.entries[menu.count] = SETTING_STORAGE;
+        menu.lines[menu.count] = (LauncherLine){.color = 6};
+        snprintf(menu.lines[menu.count++].text, LAUNCHER_LINE_MAX + 1, "storage %lu / %lu KB",
+                 (unsigned long)(space.used >> 10), (unsigned long)(space.total >> 10));
+    }
+    menu.entries[menu.count] = SETTING_BACK;
+    menu.lines[menu.count++] = (LauncherLine){"back", 7};
+    return menu;
+}
+
 static void launcher_settings(void) {
     launcher_enter();
     uint8_t selected = 0;
+    SettingsMenu menu = settings_menu();
     while (!wants_to_quit && !pressed(BTN_IDX_B)) {
-        SettingEntry entries[4];
-        LauncherLine lines[4];
-        uint8_t count = 0;
-        if (store_supported()) {
-            const char* network = store_network_name();
-            entries[count] = SETTING_WIFI;
-            lines[count] = (LauncherLine){.color = 7};
-            // a 32-character network name is cut to what the line has room for
-            snprintf(lines[count++].text, LAUNCHER_LINE_MAX + 1, "wi-fi: %.*s", LAUNCHER_LINE_MAX - 7,
-                     network ? network : "set up");
-            entries[count] = SETTING_DOWNLOAD;
-            lines[count++] = (LauncherLine){"get carts", 7};
-            StoreSpace space = store_space();
-            entries[count] = SETTING_STORAGE;
-            lines[count] = (LauncherLine){.color = 6};
-            snprintf(lines[count++].text, LAUNCHER_LINE_MAX + 1, "storage %lu / %lu KB",
-                     (unsigned long)(space.used >> 10), (unsigned long)(space.total >> 10));
-        }
-        entries[count] = SETTING_BACK;
-        lines[count++] = (LauncherLine){"back", 7};
-        if (pressed(BTN_IDX_DOWN)) selected = (selected + 1) % count;
-        if (pressed(BTN_IDX_UP)) selected = (selected + count - 1) % count;
+        if (pressed(BTN_IDX_DOWN)) selected = (selected + 1) % menu.count;
+        if (pressed(BTN_IDX_UP)) selected = (selected + menu.count - 1) % menu.count;
         if (pressed(BTN_IDX_A)) {
-            switch (entries[selected]) {
+            switch (menu.entries[selected]) {
                 case SETTING_WIFI: launcher_setup(); break;
                 case SETTING_DOWNLOAD: launcher_store(); break;
                 case SETTING_STORAGE: break;
                 case SETTING_BACK: return;
             }
+            // what it opened may have saved a network or installed carts
+            menu = settings_menu();
             // the press that left the screen it opened isn't this one's
             input_ignore_held();
         }
         gfx_cls(0);
-        launcher_box(lines, count, selected);
+        launcher_box(menu.lines, menu.count, selected);
         launcher_frame();
     }
 }

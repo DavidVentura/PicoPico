@@ -175,8 +175,12 @@ static bool console_network(char* line) {
     if (strcmp(line, "wifi") == 0) {
         WifiCredentials credentials;
         bool set = network_credentials(&credentials);
-        printf("wifi: %s, network %s, address %s\n", network_state_text(network_state), set ? credentials.ssid : "-",
-               network_ip()[0] ? network_ip() : "-");
+        printf("wifi: %s, network %s, address %s, signal %u/3\n", network_state_text(network_state),
+               set ? credentials.ssid : "-", network_ip()[0] ? network_ip() : "-", wifi_strength());
+        char clock[32];
+        time_t now = time(NULL);
+        strftime(clock, sizeof(clock), "%Y-%m-%d %H:%M:%S", localtime(&now));
+        printf("clock: %s\n", clock);
         return true;
     }
     if (strncmp(line, "wifi set ", 9) == 0) {

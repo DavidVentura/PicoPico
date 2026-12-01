@@ -92,11 +92,15 @@ static bool catalogue_file(const char* file, uint32_t limit, HttpBody* body, Sto
         *state = STORE_NO_CATALOGUE;
         return false;
     }
-    if (network_fetch(url, limit, body, NULL) != FETCH_OK) {
-        *state = STORE_FAILED;
-        return false;
+    switch (network_fetch(url, limit, body, NULL)) {
+        case FETCH_OK: return true;
+        case FETCH_FAILED: *state = STORE_NO_SERVER; return false;
+        // the catalogue has no directory for this firmware's console API
+        case FETCH_NOT_FOUND: *state = STORE_NOT_SERVED; return false;
+        case FETCH_TOO_LARGE:
+        case FETCH_NO_MEMORY: *state = STORE_FAILED; return false;
     }
-    return true;
+    abort();
 }
 
 StoreIndex catalogue_index(void) {

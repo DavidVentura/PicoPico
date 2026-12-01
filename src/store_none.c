@@ -39,8 +39,9 @@ const char* store_network_name(void) {
     return NULL;
 }
 
+// settings only offers setup where store_supported says there's a network
 const char* store_setup_begin(void) {
-    return NULL;
+    abort();
 }
 
 bool store_setup_saved(void) {

@@ -117,7 +117,6 @@ static void play_frames(void) {
         frame_count++;
         if ((frame_count % 150) == 0) { // ~5s
             drawHud();
-            draw_hud();
         }
 		flip();
 #ifdef ESP_BACKEND

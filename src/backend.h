@@ -58,7 +58,16 @@ typedef struct {
     // NULL for a cart without a label; the page it came with owns it
     uint8_t* cover;
 } StoreCart;
-typedef enum { STORE_READY, STORE_UNSUPPORTED, STORE_NO_NETWORK, STORE_UNREACHABLE, STORE_NO_CATALOGUE, STORE_FAILED } StoreState;
+typedef enum {
+    STORE_READY,
+    STORE_UNSUPPORTED,
+    STORE_NO_NETWORK,
+    STORE_UNREACHABLE,
+    STORE_NO_CATALOGUE,
+    STORE_NO_SERVER,
+    STORE_NOT_SERVED,
+    STORE_FAILED
+} StoreState;
 typedef struct {
     char letter;
     char page[STORE_LINK_MAX + 1];

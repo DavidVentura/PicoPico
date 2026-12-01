@@ -513,15 +513,12 @@ uint8_t wifi_strength() {
         return 0;
     }
     if (result == ESP_ERR_WIFI_NOT_CONNECT || result == ESP_ERR_WIFI_CONN) {
-        printf("ded wifi\n");
         return 0;
     }
     ESP_ERROR_CHECK(result);
-    printf("rssi %d\n", ap.rssi);
-    if (ap.rssi == 0) return 0; // probably bug, too good signal
-    // ap.rssi is -127..0
-    if (ap.rssi > -10) return 3;
-    if (ap.rssi > -30) return 2;
+    // the usual bars: about -55 dBm and up is strong, below about -70 is weak
+    if (ap.rssi > -55) return 3;
+    if (ap.rssi > -70) return 2;
     return 1;
 }
 uint8_t battery_left() {

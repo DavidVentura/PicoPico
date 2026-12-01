@@ -4,6 +4,7 @@
 #include "esp_http_client.h"
 #include "esp_http_server.h"
 #include "esp_netif.h"
+#include "esp_netif_sntp.h"
 #include "freertos/event_groups.h"
 
 #define NETWORK_NAMESPACE "network"
@@ -98,9 +99,36 @@ static void network_event(void* arg, esp_event_base_t base, int32_t id, void* da
 }
 
 static httpd_handle_t setup_server;
+static bool clock_syncing;
+
+static void clock_synced(struct timeval* now) {
+    char text[32];
+    time_t seconds = now->tv_sec;
+    strftime(text, sizeof(text), "%Y-%m-%d %H:%M:%S", localtime(&seconds));
+    printf("clock: set to %s\n", text);
+}
+
+// There's no battery-backed clock, so the time comes from the network whenever the radio is up. The server the
+// DHCP lease names goes first; most home routers name none, hence the pool after it.
+static void clock_sync_prepare(void) {
+    esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG_MULTIPLE(1, ESP_SNTP_SERVER_LIST("pool.ntp.org"));
+    config.start = false;
+    config.server_from_dhcp = true;
+    config.renew_servers_after_new_IP = true;
+    config.index_of_first_server = 1;
+    config.ip_event_to_renew = IP_EVENT_STA_GOT_IP;
+    config.sync_cb = clock_synced;
+    // the DHCP request only asks for a time server when this is set up before it goes out
+    ESP_ERROR_CHECK(esp_netif_sntp_init(&config));
+    clock_syncing = true;
+}
 
 void network_disconnect(void) {
     if (network_state == NETWORK_OFF) return;
+    if (clock_syncing) {
+        esp_netif_sntp_deinit();
+        clock_syncing = false;
+    }
     if (setup_server != NULL) {
         httpd_stop(setup_server);
         setup_server = NULL;
@@ -143,6 +171,7 @@ NetworkState network_connect(uint32_t timeout_ms) {
     connect_attempts = 0;
     xEventGroupClearBits(network_events, CONNECTED_BIT | FAILED_BIT);
     network_state = NETWORK_FAILED;
+    clock_sync_prepare();
     ESP_ERROR_CHECK(esp_wifi_start());
     EventBits_t bits = xEventGroupWaitBits(network_events, CONNECTED_BIT | FAILED_BIT, pdFALSE, pdFALSE,
                                            pdMS_TO_TICKS(timeout_ms));
@@ -151,6 +180,7 @@ NetworkState network_connect(uint32_t timeout_ms) {
         return NETWORK_FAILED;
     }
     network_state = NETWORK_CONNECTED;
+    ESP_ERROR_CHECK(esp_netif_sntp_start());
     return NETWORK_CONNECTED;
 }
 

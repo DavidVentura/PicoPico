@@ -6,6 +6,7 @@
 // documented memory layout is translated on access rather than stored.
 
 #define SCREEN_ADDR_REGISTER 0x5f55
+#define SCREEN_MODE_REGISTER 0x5f2c
 
 // pico-8 0.2.4's screen address register: drawing goes to the 8KB at value << 8
 static void set_draw_target(uint8_t value) {
@@ -33,6 +34,8 @@ static uint8_t mem_read(uint16_t addr) {
     if (addr < SOUND_START + SOUND_SIZE) {
         return sound_mem[addr - SOUND_START];
     }
+    // the screen mode is part of the drawing state, which the pause menu sets aside
+    if (addr == SCREEN_MODE_REGISTER) return drawstate.screen_mode;
     if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {
         return ram[addr - 0x4300];
     }
@@ -68,6 +71,10 @@ static void mem_write(uint16_t addr, uint8_t value) {
     }
     if (addr < SOUND_START + SOUND_SIZE) {
         sound_poke(addr - SOUND_START, value);
+        return;
+    }
+    if (addr == SCREEN_MODE_REGISTER) {
+        drawstate.screen_mode = value;
         return;
     }
     if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {

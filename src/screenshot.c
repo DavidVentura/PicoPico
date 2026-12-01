@@ -98,7 +98,7 @@ static void save_screenshot(const char* path, uint32_t s) {
     uint8_t* rgb = malloc((size_t)w * h * 3);
     for (uint32_t y = 0; y < h; y++) {
         for (uint32_t x = 0; x < w; x++) {
-            color_t c = palette[get_pixel(x / s, y / s)];
+            color_t c = palette[shown_pixel(frontbuffer, drawstate.screen_mode, x / s, y / s)];
             uint8_t* px = &rgb[(y * w + x) * 3];
             // rgb565 widened, replicating the top bits so white stays white
             px[0] = ((c >> 11) << 3) | (c >> 13);

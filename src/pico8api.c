@@ -253,6 +253,31 @@ void gfx_rectfill(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t
     for (int16_t y = MAX(y0, 0); y <= MIN(y2, SCREEN_HEIGHT - 1); y++) shape_span(x0, x2, y, color);
 }
 
+// The screen pixel a shown pixel comes from under pico-8's screen transformation (0x5f2c): bit 7 flips or
+// rotates the whole screen, otherwise bit 2 mirrors the left or top half (bits 0 and 1) into the other, and
+// without it bits 0 and 1 stretch the left or top half over the screen.
+palidx_t shown_pixel(const palidx_t* screen, uint8_t mode, uint8_t x, uint8_t y) {
+    uint8_t sx = x, sy = y;
+    if (mode & 0x80) {
+        switch (mode & 7) {
+            case 1: sx = 127 - x; break;
+            case 2: sy = 127 - y; break;
+            case 3: case 6: sx = 127 - x; sy = 127 - y; break;
+            // rotated clockwise by 90 and 270 degrees
+            case 5: sx = y; sy = 127 - x; break;
+            case 7: sx = 127 - y; sy = x; break;
+        }
+    } else if (mode & 4) {
+        if ((mode & 1) && x >= 64) sx = 127 - x;
+        if ((mode & 2) && y >= 64) sy = 127 - y;
+    } else {
+        if (mode & 1) sx = x / 2;
+        if (mode & 2) sy = y / 2;
+    }
+    palidx_t pair = screen[sy * SCREEN_WIDTH / 2 + sx / 2];
+    return sx & 1 ? pair >> 4 : pair & 0x0f;
+}
+
 palidx_t get_pixel(uint8_t x, uint8_t y) {
     if (x&0x1) {
         return (draw_target[(y*SCREEN_WIDTH/2+x/2)] & 0xf0) >> 4;

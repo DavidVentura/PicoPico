@@ -68,6 +68,8 @@ typedef struct DrawState_s {
 	uint16_t    fill_pattern;
 	bool        fill_transparent;
 	uint8_t     fill_secondary;
+	// pico-8's screen transformation register (0x5f2c): how the screen is shown, not how it's drawn
+	uint8_t     screen_mode;
 } DrawState_t;
 
 DrawState_t DrawState;

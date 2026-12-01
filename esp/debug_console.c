@@ -255,7 +255,10 @@ static void console_command(char* line) {
         for (uint8_t i = 0; i < 16; i++) printf(" %04x", palette[i]);
         printf("\n");
         for (uint8_t y = 0; y < SCREEN_HEIGHT; y++) {
-            for (uint8_t x = 0; x < SCREEN_WIDTH / 2; x++) printf("%02x", frontbuffer[y * SCREEN_WIDTH / 2 + x]);
+            for (uint8_t x = 0; x < SCREEN_WIDTH; x += 2) {
+                uint8_t mode = drawstate.screen_mode;
+                printf("%02x", shown_pixel(frontbuffer, mode, x, y) | shown_pixel(frontbuffer, mode, x + 1, y) << 4);
+            }
             printf("\n");
         }
         printf("shot end\n");

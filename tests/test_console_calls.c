@@ -208,8 +208,56 @@ static void check_graphics_storage(void) {
     _draw_hud_sprite((SpriteRows){solid,8}, 0, 0, SCREEN_WIDTH*2-2, HUD_HEIGHT-1);
 }
 
+// one lit screen pixel, and every shown pixel it appears at under each screen mode
+static void compare_screen_modes(void) {
+    static const struct {
+        uint8_t mode;
+        uint8_t count;
+        uint8_t shown[4][2];
+    } cases[] = {
+        {0, 1, {{10, 20}}},
+        {1, 2, {{20, 20}, {21, 20}}},
+        {2, 2, {{10, 40}, {10, 41}}},
+        {3, 4, {{20, 40}, {21, 40}, {20, 41}, {21, 41}}},
+        {5, 2, {{10, 20}, {117, 20}}},
+        {6, 2, {{10, 20}, {10, 107}}},
+        {7, 4, {{10, 20}, {117, 20}, {10, 107}, {117, 107}}},
+        {129, 1, {{117, 20}}},
+        {130, 1, {{10, 107}}},
+        {131, 1, {{117, 107}}},
+        {133, 1, {{107, 10}}},
+        {134, 1, {{117, 107}}},
+        {135, 1, {{20, 117}}},
+    };
+    engine_reset_cart();
+    gfx_cls(0);
+    frontbuffer[20 * SCREEN_WIDTH / 2 + 10 / 2] = 9;
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        mem_write(0x5f2c, cases[c].mode);
+        assert(mem_read(0x5f2c) == cases[c].mode);
+        uint16_t lit = 0;
+        for (uint8_t y = 0; y < SCREEN_HEIGHT; y++) {
+            for (uint8_t x = 0; x < SCREEN_WIDTH; x++) {
+                if (shown_pixel(frontbuffer, drawstate.screen_mode, x, y) != 9) continue;
+                bool expected = false;
+                for (uint8_t i = 0; i < cases[c].count; i++) {
+                    expected |= cases[c].shown[i][0] == x && cases[c].shown[i][1] == y;
+                }
+                assert(expected);
+                lit++;
+            }
+        }
+        assert(lit == cases[c].count);
+    }
+    // the console draws its own screens, like the pause menu, untransformed
+    engine_boot_look();
+    assert(mem_read(0x5f2c) == 0);
+    engine_reset_cart();
+}
+
 int main(void) {
     engine_init();
+    compare_screen_modes();
     check_graphics_storage();
     compare_buttons();
     compare_sprites();

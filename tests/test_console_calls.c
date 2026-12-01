@@ -320,8 +320,25 @@ static void compare_dpad_mouse(void) {
     assert(!presentation_now().pointer);
 }
 
+// clip's corners read back as poked, even past the screen, while drawing stays on it; crossed corners draw nothing
+static void compare_clip_registers(void) {
+    engine_reset_cart();
+    gfx_cls(1);
+    mem_write(0x5f22, 200);
+    mem_write(0x5f23, 150);
+    assert(mem_read(0x5f22) == 200 && mem_read(0x5f23) == 150);
+    gfx_rectfill(0, 0, 127, 127, 7);
+    assert(get_pixel(127, 127) == 7);
+    mem_write(0x5f20, 20);
+    mem_write(0x5f22, 10);
+    gfx_rectfill(0, 0, 127, 127, 8);
+    assert(get_pixel(15, 5) == 7 && mem_read(0x5f20) == 20 && mem_read(0x5f22) == 10);
+    engine_reset_cart();
+}
+
 int main(void) {
     engine_init();
+    compare_clip_registers();
     compare_screen_modes();
     compare_btnp_repeat();
     compare_dpad_mouse();

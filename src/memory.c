@@ -34,10 +34,7 @@ static bool draw_state_held(uint16_t addr) {
 static uint8_t draw_state_read(uint16_t addr) {
     uint16_t fraction = (uint16_t)drawstate.fill_value;
     switch (addr) {
-        case 0x5f20: return drawstate.clip_x;
-        case 0x5f21: return drawstate.clip_y;
-        case 0x5f22: return drawstate.clip_x + drawstate.clip_w;
-        case 0x5f23: return drawstate.clip_y + drawstate.clip_h;
+        case 0x5f20: case 0x5f21: case 0x5f22: case 0x5f23: return drawstate.clip_corners[addr - 0x5f20];
         case 0x5f25: return drawstate.pen_color | drawstate.fill_secondary << 4;
         case 0x5f26: return drawstate.cursor_x;
         case 0x5f27: return drawstate.cursor_y;
@@ -60,10 +57,13 @@ static void draw_state_write(uint16_t addr, uint8_t value) {
     uint16_t pattern = drawstate.fill_pattern;
     uint16_t fraction = (uint16_t)drawstate.fill_value;
     switch (addr) {
-        case 0x5f20: drawstate.clip_w += drawstate.clip_x - value; drawstate.clip_x = value; break;
-        case 0x5f21: drawstate.clip_h += drawstate.clip_y - value; drawstate.clip_y = value; break;
-        case 0x5f22: drawstate.clip_w = value > drawstate.clip_x ? value - drawstate.clip_x : 0; break;
-        case 0x5f23: drawstate.clip_h = value > drawstate.clip_y ? value - drawstate.clip_y : 0; break;
+        case 0x5f20: case 0x5f21: case 0x5f22: case 0x5f23: {
+            uint8_t corners[4];
+            memcpy(corners, drawstate.clip_corners, sizeof(corners));
+            corners[addr - 0x5f20] = value;
+            clip_set(corners[0], corners[1], corners[2], corners[3]);
+            break;
+        }
         case 0x5f25: drawstate.pen_color = value & 0x0f; drawstate.fill_secondary = value >> 4; break;
         case 0x5f26: drawstate.cursor_x = value; break;
         case 0x5f27: drawstate.cursor_y = value; break;

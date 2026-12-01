@@ -159,10 +159,7 @@ void p8_ls(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
 // ---- drawing ----
 
 static void clip_reset(void) {
-    drawstate.clip_x = 0;
-    drawstate.clip_y = 0;
-    drawstate.clip_w = SCREEN_WIDTH;
-    drawstate.clip_h = SCREEN_HEIGHT;
+    clip_set(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
 }
 
 void p8_cls(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -302,8 +299,15 @@ typedef struct {
 // pattern in its fraction and the transparency, sprite and global palette flags in 0x0700.0000. With bit 0x2,
 // 0x1800.0000 inverts circfill, ovalfill, rectfill and rrectfill.
 static Pen pen_arg(const rt_value* args, uint16_t nargs, uint8_t i) {
-    uint32_t bits = (uint32_t)rt_arg_opt_num(args, nargs, i, (fix32_t){.bits = drawstate.pen_color << 16}).bits;
     uint8_t flags = ram[FILL_FLAGS_REGISTER - 0x4300];
+    // without the flags only the integer part matters, and every shape call reads one
+    if (!(flags & 0x3)) {
+        int16_t raw = rt_arg_opt_int(args, nargs, i, drawstate.pen_color);
+        drawstate.fill_secondary = (raw >> 4) & 0x0f;
+        drawstate.pen_color = raw & 0x0f;
+        return (Pen){drawstate.pen_color, false};
+    }
+    uint32_t bits = (uint32_t)rt_arg_opt_num(args, nargs, i, (fix32_t){.bits = drawstate.pen_color << 16}).bits;
     if ((flags & 0x1) && (bits & 0x10000000)) {
         uint16_t pattern = bits & 0xffff;
         uint16_t fraction = (bits >> 24 & 1) << 15 | (bits >> 25 & 1) << 14 | (bits >> 26 & 1) << 13;
@@ -596,15 +600,13 @@ void p8_clip(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     int16_t x1 = MIN(x + rt_arg_opt_int(args, nargs, 2, SCREEN_WIDTH), SCREEN_WIDTH);
     int16_t y1 = MIN(y + rt_arg_opt_int(args, nargs, 3, SCREEN_HEIGHT), SCREEN_HEIGHT);
     if (rt_arg_opt_bool(args, nargs, 4, false)) {
-        x0 = MAX(x0, drawstate.clip_x);
-        y0 = MAX(y0, drawstate.clip_y);
-        x1 = MIN(x1, drawstate.clip_x + drawstate.clip_w);
-        y1 = MIN(y1, drawstate.clip_y + drawstate.clip_h);
+        x0 = MAX(x0, drawstate.clip.x0);
+        y0 = MAX(y0, drawstate.clip.y0);
+        x1 = MIN(x1, drawstate.clip.x1);
+        y1 = MIN(y1, drawstate.clip.y1);
     }
-    drawstate.clip_x = x0;
-    drawstate.clip_y = y0;
-    drawstate.clip_w = MAX(x1 - x0, 0);
-    drawstate.clip_h = MAX(y1 - y0, 0);
+    // an empty rectangle keeps its corners together, so nothing is drawn
+    clip_set(x0, y0, MAX(x1, x0), MAX(y1, y0));
     ret_none(out, nout);
 }
 

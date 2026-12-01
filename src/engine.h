@@ -18,6 +18,7 @@ void render_many(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int palette
 inline void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0);
 void reset_transparency();
 void palettes_reset(void);
+void clip_set(uint8_t x0, uint8_t y0, uint8_t x1, uint8_t y1);
 
 // the mouse as stat(32..34) reports it: position and buttons (1 left, 2 right)
 typedef struct {

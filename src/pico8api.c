@@ -8,20 +8,23 @@
 void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t color);
 
 // callers have to ensure this is not called with x > SCREEN_WIDTH or y > SCREEN_HEIGHT
-// the clip rectangle, as screen bounds with the right and bottom exclusive: nothing is drawn outside it
-typedef struct {
-    int16_t x0, y0, x1, y1;
-} ClipBounds;
+// The clip rectangle as pico-8 stores its corners, which can be past the screen and even crossed; drawing uses
+// them kept on the screen, worked out here once instead of for every pixel
+void clip_set(uint8_t x0, uint8_t y0, uint8_t x1, uint8_t y1) {
+    drawstate.clip_corners[0] = x0;
+    drawstate.clip_corners[1] = y0;
+    drawstate.clip_corners[2] = x1;
+    drawstate.clip_corners[3] = y1;
+    drawstate.clip = (ClipBounds){MIN(x0, SCREEN_WIDTH), MIN(y0, SCREEN_HEIGHT), MIN(x1, SCREEN_WIDTH),
+                                  MIN(y1, SCREEN_HEIGHT)};
+}
 
 static inline ClipBounds clip_bounds(void) {
-    return (ClipBounds){drawstate.clip_x, drawstate.clip_y,
-                        MIN(drawstate.clip_x + drawstate.clip_w, SCREEN_WIDTH),
-                        MIN(drawstate.clip_y + drawstate.clip_h, SCREEN_HEIGHT)};
+    return drawstate.clip;
 }
 
 static inline bool clipped(int16_t x, int16_t y) {
-    ClipBounds c = clip_bounds();
-    return x < c.x0 || x >= c.x1 || y < c.y0 || y >= c.y1;
+    return x < drawstate.clip.x0 || x >= drawstate.clip.x1 || y < drawstate.clip.y0 || y >= drawstate.clip.y1;
 }
 
 void put_pixel(uint8_t x, uint8_t y, palidx_t p){

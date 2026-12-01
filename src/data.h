@@ -48,13 +48,18 @@ _Static_assert(sizeof(artifacts_hud_p8) <= 128 * 128, "HUD image must fit the sh
 static const SpriteRows font_image = {artifacts_font_lua, 128};
 static const SpriteRows hud_image = {artifacts_hud_p8, sizeof(artifacts_hud_p8) / 128};
 
+// a rectangle on the screen, right and bottom exclusive: nothing is drawn outside the clip
+typedef struct {
+	int16_t x0, y0, x1, y1;
+} ClipBounds;
+
 typedef struct DrawState_s {
 	uint8_t     pen_color   ;
 	uint8_t     bg_color    ;
-	uint8_t     clip_x      ;
-	uint8_t     clip_y      ;
-	uint8_t     clip_w      ;
-	uint8_t     clip_h      ;
+	// the clip rectangle's corners as pico-8 keeps them at 0x5f20 (right and bottom exclusive), and the same kept
+	// on the screen, which is what drawing checks every pixel against; clip_set() writes both
+	uint8_t     clip_corners[4];
+	ClipBounds  clip;
 	int16_t     camera_x    ;
 	int16_t     camera_y    ;
 	uint16_t    line_x      ;
@@ -78,10 +83,8 @@ DrawState_t DrawState;
 DrawState_t drawstate = {
 	.pen_color   = 6,
 	.bg_color    = 0,
-	.clip_x      = 0,
-	.clip_y      = 0,
-	.clip_w      = SCREEN_WIDTH,
-	.clip_h      = SCREEN_HEIGHT,
+	.clip_corners = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT},
+	.clip        = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT},
 	.camera_x    = 0,
 	.camera_y    = 0,
 	.line_x      = 0,

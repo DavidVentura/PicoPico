@@ -13,7 +13,7 @@ from lbw.compile import compile_source  # noqa: E402
 CONSOLE_API = (PICOPICO / "src" / "console_api.h", "CONSOLE_API", "p8_", "CONSOLE_DIRECT_API")
 # carts compile in well under this; an analysis that blows up fails the build here instead of exhausting the
 # machine's memory, as a parallel build compiles several carts at once
-COMPILE_MEMORY_LIMIT = 3 << 30
+COMPILE_MEMORY_LIMIT = 1 << 30
 
 
 def cart_lua(cart: Path) -> str:

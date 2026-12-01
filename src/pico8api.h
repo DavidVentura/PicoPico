@@ -32,4 +32,12 @@ color_t palette[] = {
 
 uint8_t pal_map[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 const uint8_t orig_pal_map[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+// the screen palette as pico-8 keeps it at 0x5f10: 0-15, or 128-143 for the secret colors; palette[] is the
+// color each one shows, which the backends read
+uint8_t screen_palette[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+
+static inline void screen_color_set(uint8_t color, uint8_t shown) {
+    screen_palette[color & 0xF] = shown & 0x8F;
+    palette[color & 0xF] = (shown & 0x80) ? secret_palette[shown & 0xF] : original_palette[shown & 0xF];
+}
 #endif

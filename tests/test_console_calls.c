@@ -41,7 +41,9 @@ static void compare_print(rt_value value, uint16_t nargs) {
     assert(rt_debug_tables_used() == tables);
     assert(rt_debug_strings_used() == strings);
     assert(result.tag == (nargs < 3 ? RT_NIL : RT_NUM));
-    assert(drawstate.cursor_y == (nargs < 3 ? initial.cursor_y + 6 : initial.cursor_y));
+    // printing moves the cursor under the text, as pico-8 does: with coordinates, also to them
+    assert(drawstate.cursor_x == (nargs < 3 ? initial.cursor_x : 7));
+    assert(drawstate.cursor_y == (nargs < 3 ? initial.cursor_y : 9) + 6);
     const DrawState_t expected = drawstate;
     palidx_t pixels[sizeof(frontbuffer)];
     memcpy(pixels, frontbuffer, sizeof(pixels));

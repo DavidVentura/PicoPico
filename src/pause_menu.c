@@ -167,14 +167,14 @@ static void menu_draw(const MenuEntries* e, uint8_t selected) {
 typedef struct {
     DrawState_t draw;
     palidx_t pal_map[16];
-    color_t palette[16];
+    uint8_t screen_palette[16];
     palidx_t* target;
 } CartLook;
 
 static CartLook cart_look_save(void) {
     CartLook look = {.draw = drawstate, .target = draw_target};
     memcpy(look.pal_map, pal_map, sizeof(look.pal_map));
-    memcpy(look.palette, palette, sizeof(look.palette));
+    memcpy(look.screen_palette, screen_palette, sizeof(look.screen_palette));
     return look;
 }
 
@@ -182,7 +182,7 @@ static void cart_look_restore(const CartLook* look) {
     drawstate = look->draw;
     draw_target = look->target;
     memcpy(pal_map, look->pal_map, sizeof(pal_map));
-    memcpy(palette, look->palette, sizeof(palette));
+    for (uint8_t i = 0; i < 16; i++) screen_color_set(i, look->screen_palette[i]);
 }
 
 static bool menu_callback(uint8_t slot, uint8_t buttons, CartLook* look) {

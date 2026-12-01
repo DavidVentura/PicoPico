@@ -161,6 +161,7 @@ void p8_cls(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     gfx_cls(rt_arg_opt_int(args, nargs, 0, 0));
     drawstate.cursor_x = 0;
     drawstate.cursor_y = 0;
+    ram[PRINT_MARGIN - 0x4300] = 0;
     ret_none(out, nout);
 }
 
@@ -384,8 +385,8 @@ void p8_print_cursor(const rt_value* args, uint16_t nargs) {
     rt_tostring(&text, rt_arg(args, nargs, 0));
     // without coordinates, print at the cursor and move it to the next line
     uint8_t color = color_arg(args, nargs, 1, drawstate.pen_color);
-    _print((const char*)rt_str_data(text), rt_str_len(text), drawstate.cursor_x, drawstate.cursor_y, color);
-    drawstate.cursor_y += 6;
+    PrintEnd end = _print((const char*)rt_str_data(text), rt_str_len(text), drawstate.cursor_x, drawstate.cursor_y, color);
+    drawstate.cursor_y = end.below;
     rt_release(&text);
 }
 
@@ -395,10 +396,14 @@ int32_t p8_print_at(const rt_value* args, uint16_t nargs) {
     int16_t x = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t y = rt_arg_opt_int(args, nargs, 2, 0);
     uint8_t color = color_arg(args, nargs, 3, drawstate.pen_color);
-    int16_t end = _print((const char*)rt_str_data(text), rt_str_len(text),
-                         x-drawstate.camera_x, y-drawstate.camera_y, color) + drawstate.camera_x;
+    PrintEnd end = _print((const char*)rt_str_data(text), rt_str_len(text),
+                          x-drawstate.camera_x, y-drawstate.camera_y, color);
+    // printing somewhere also moves the cursor and its left margin there, and the cursor under the text
+    drawstate.cursor_x = x;
+    drawstate.cursor_y = end.below + drawstate.camera_y;
+    ram[PRINT_MARGIN - 0x4300] = x;
     rt_release(&text);
-    return RT_INT(end).num.bits;
+    return RT_INT(end.right + drawstate.camera_x).num.bits;
 }
 
 void p8_print(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -412,6 +417,7 @@ void p8_print(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
 
 void p8_cursor(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     drawstate.cursor_x = rt_arg_opt_int(args, nargs, 0, 0);
+    ram[PRINT_MARGIN - 0x4300] = drawstate.cursor_x;
     drawstate.cursor_y = rt_arg_opt_int(args, nargs, 1, 0);
     drawstate.pen_color = color_arg(args, nargs, 2, drawstate.pen_color);
     ret_none(out, nout);
@@ -430,13 +436,16 @@ static void remap_color(int16_t color, int16_t to, uint8_t mode) {
         pal_map[color & 0xF] = to & 0xF;
         return;
     }
-    if (mode == 1) palette[color & 0xF] = (to & 0x80) ? secret_palette[to & 0xF] : original_palette[to & 0xF];
+    if (mode == 1) screen_color_set(color, to);
+}
+
+void p8_reset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    draw_state_reset();
+    ret_none(out, nout);
 }
 
 void p8_pal_reset(void) {
-    memcpy(pal_map, orig_pal_map, sizeof(orig_pal_map));
-    memcpy(palette, original_palette, sizeof(palette));
-    reset_transparency();
+    palettes_reset();
 }
 
 void p8_pal_raw(int32_t color, int32_t to, int32_t mode) {

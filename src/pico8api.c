@@ -297,8 +297,21 @@ typedef struct {
     bool invert;
     bool custom_font;           // \14: glyphs from the font poked at 0x5600
     int16_t char_w, char_h;     // \^x, \^y override the font's sizes when set
+    int16_t char_w2;            // the width of glyphs from 128 on, when set
     int16_t tab_w;
+    int16_t offset_x, offset_y; // where glyphs are drawn relative to the cursor
+    int8_t outline;             // \^o: the outline's color, or -1 for none
+    uint8_t outline_around;     // which of the 8 neighbours of each pixel the outline covers
+    bool outline_only;          // \^o!: the outline without the glyph inside it
+    bool underline;             // \^u
 } PrintState;
+
+// where printing stopped: the furthest x drawn to, which print returns, and the line under the last one, where the
+// cursor goes
+typedef struct {
+    int16_t right;
+    int16_t below;
+} PrintEnd;
 
 // a parameter character: 0-9 then a-z for 10-35, which is how control codes take numbers
 static int16_t print_param(uint8_t c) {
@@ -317,6 +330,7 @@ static uint8_t print_hex(const uint8_t* s, uint16_t len, uint16_t* i, uint8_t di
 }
 
 static int16_t glyph_width(const PrintState* ps, uint8_t c) {
+    if (c >= 128 && ps->char_w2) return ps->char_w2;
     if (ps->char_w) return ps->char_w;
     if (ps->custom_font) return mem_read(c < 128 ? 0x5600 : 0x5601);
     // the built-in font's glyphs from 0x80 on are twice as wide
@@ -328,20 +342,40 @@ static int16_t line_height(const PrintState* ps) {
     return (ps->custom_font ? mem_read(0x5602) : 6) * ps->scale_y;
 }
 
-static void print_pixel(const PrintState* ps, int16_t x, int16_t y, bool on) {
-    if (on == ps->invert) return;
-    for (uint8_t dy = 0; dy < ps->scale_y; dy++) {
-        for (uint8_t dx = 0; dx < ps->scale_x; dx++) guarded_put_pixel(x + dx, y + dy, ps->fg);
+// whether a glyph covers a pixel, given relative to where it's drawn and after scaling
+static bool print_lit(const PrintState* ps, const uint8_t rows[8], int16_t w, int16_t h, int16_t px, int16_t py) {
+    if (px < 0 || py < 0) return false;
+    int16_t col = px / ps->scale_x, row = py / ps->scale_y;
+    if (col >= w || col >= 8 || row >= h || row >= 8) return false;
+    return (rows[row] >> col & 1) != ps->invert;
+}
+
+// a glyph's lit pixels drawn in one color, each scaled by the wide and tall modes and moved by dx, dy; an outline
+// only lands outside the glyph, so with \^o! its inside stays as it was
+static void print_mask(const PrintState* ps, int16_t x, int16_t y, const uint8_t rows[8], int16_t w, int16_t h,
+                       int16_t dx, int16_t dy, uint8_t color) {
+    bool outline = dx != 0 || dy != 0;
+    for (int16_t py = 0; py < MIN(h, 8) * ps->scale_y; py++) {
+        for (int16_t px = 0; px < MIN(w, 8) * ps->scale_x; px++) {
+            if (!print_lit(ps, rows, w, h, px, py)) continue;
+            if (outline && print_lit(ps, rows, w, h, px + dx, py + dy)) continue;
+            guarded_put_pixel(x + px + dx, y + py + dy, color);
+        }
     }
 }
 
-// an 8x8 one-bit image, a byte per row with bit 0 on the left, as custom fonts and \^: store them
+// an 8x8 one-bit image, a byte per row with bit 0 on the left, as custom fonts and \^: store them: its outline
+// first, one pixel out in each chosen direction whatever the scale, then the image over it
 static void print_bits(const PrintState* ps, int16_t x, int16_t y, const uint8_t rows[8], int16_t w, int16_t h) {
-    for (int16_t row = 0; row < h && row < 8; row++) {
-        for (int16_t col = 0; col < w && col < 8; col++) {
-            print_pixel(ps, x + col * ps->scale_x, y + row * ps->scale_y, rows[row] >> col & 1);
+    if (ps->outline >= 0) {
+        // the neighbours in reading order from the top left, skipping the pixel itself
+        static const int8_t around[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+        for (uint8_t n = 0; n < 8; n++) {
+            if (ps->outline_around >> n & 1) print_mask(ps, x, y, rows, w, h, around[n][0], around[n][1], ps->outline);
         }
+        if (ps->outline_only) return;
     }
+    print_mask(ps, x, y, rows, w, h, 0, 0, ps->fg);
 }
 
 // the built-in font as a bitmask per glyph row, bit 0 on the left, so plain text only visits a glyph's set
@@ -361,12 +395,19 @@ void font_rows_init(void) {
     }
 }
 
+// \^u: a line one pixel under the text, across the glyph's cell
+static void print_underline(const PrintState* ps, int16_t advance) {
+    if (!ps->underline) return;
+    fill_span(ps->x - 1, ps->x + advance - 1, ps->y + line_height(ps), ps->fg);
+}
+
 static void print_glyph(PrintState* ps, uint8_t c) {
     int16_t advance = glyph_width(ps, c) * ps->scale_x;
     if (ps->has_bg) {
-        for (int16_t y = ps->y - 1; y < ps->y + line_height(ps) - 1; y++) fill_span(ps->x - 1, ps->x + advance - 2, y, ps->bg);
+        for (int16_t y = ps->y - 1; y < ps->y + line_height(ps); y++) fill_span(ps->x - 1, ps->x + advance - 1, y, ps->bg);
     }
-    if (!ps->custom_font && ps->scale_x == 1 && ps->scale_y == 1 && !ps->invert) {
+    if (!ps->custom_font && ps->scale_x == 1 && ps->scale_y == 1 && !ps->invert && ps->outline < 0
+            && !ps->offset_x && !ps->offset_y) {
         uint8_t color = pal_map[ps->fg];
         for (uint8_t row = 0; row < 6; row++) {
             int16_t y = ps->y + row;
@@ -376,25 +417,26 @@ static void print_glyph(PrintState* ps, uint8_t c) {
                 if (x >= 0 && x < SCREEN_WIDTH) plot(x, y, color);
             }
         }
+        print_underline(ps, advance);
         ps->x += advance;
         ps->right = MAX(ps->right, ps->x);
         return;
     }
+    int16_t x = ps->x + ps->offset_x, y = ps->y + ps->offset_y;
     if (ps->custom_font) {
         uint8_t rows[8];
         for (uint8_t r = 0; r < 8; r++) rows[r] = mem_read(0x5600 + c * 8 + r);
         int16_t ox = (int8_t)mem_read(0x5603), oy = (int8_t)mem_read(0x5604);
-        print_bits(ps, ps->x + ox * ps->scale_x, ps->y + oy * ps->scale_y, rows, 8, 8);
+        // only the font's height of rows is drawn, and at most 8 columns
+        print_bits(ps, x + ox * ps->scale_x, y + oy * ps->scale_y, rows, MIN(glyph_width(ps, c), 8), mem_read(0x5602));
     } else {
-        // the built-in font is a sprite sheet with one 8x8 cell per code
-        for (int16_t row = 0; row < 6; row++) {
-            uint8_t bits = font_rows[c][row];
-            for (int16_t col = 0; col < 8; col++) {
-                print_pixel(ps, ps->x + col * ps->scale_x, ps->y + row * ps->scale_y,
-                            (bits & (1u << col)) != 0);
-            }
-        }
+        // the built-in font is a sprite sheet with one 8x8 cell per code; a glyph covers its width, which invert
+        // fills around it
+        uint8_t rows[8] = {0};
+        memcpy(rows, font_rows[c], 6);
+        print_bits(ps, x, y, rows, glyph_width(ps, c), 6);
     }
+    print_underline(ps, advance);
     ps->x += advance;
     ps->right = MAX(ps->right, ps->x);
 }
@@ -415,9 +457,23 @@ static bool print_command(PrintState* ps, const uint8_t* s, uint16_t len, uint16
         case 'p': ps->scale_x = ps->scale_y = on ? 2 : 1; return true;
         case 'i': ps->invert = on; return true;
         case '#': ps->has_bg = on; return true;
-        // stripes, borders and outlines aren't drawn; their switches are still consumed
+        case 'u': ps->underline = on; return true;
+        // stripes and borders aren't drawn; their switches are still consumed
         case '=': case 'b': return true;
-        case 'o': *i = MIN(len, *i + 3); return true;
+        case 'o': {
+            if (!on) {
+                ps->outline = -1;
+                return true;
+            }
+            // the color, "$" for the current one or "!" for the current one around an empty glyph, then which
+            // neighbours as two hex digits
+            if (*i >= len) return false;
+            uint8_t color = s[(*i)++];
+            ps->outline_only = color == '!';
+            ps->outline = (color == '$' || color == '!') ? ps->fg : print_param(color) & 0xf;
+            ps->outline_around = print_hex(s, len, i, 2);
+            return true;
+        }
         case 'g': ps->x = ps->home_x; ps->y = ps->home_y; return true;
         case 'h': ps->home_x = ps->x; ps->home_y = ps->y; return true;
         case 'c': if (*i < len) gfx_cls(print_param(s[(*i)++]) & 0xf); return true;
@@ -457,12 +513,32 @@ static bool print_command(PrintState* ps, const uint8_t* s, uint16_t len, uint16
     return true;
 }
 
+static PrintEnd print_end(const PrintState* ps) {
+    return (PrintEnd){.right = ps->right, .below = ps->y + line_height(ps)};
+}
+
 // Prints P8SCII: control codes below 0x10 change the cursor, colors and modes; everything else is a glyph.
-// Returns the furthest x it drew to.
-uint16_t _print(const char* text, uint16_t len, int16_t x, int16_t y, int16_t paletteIdx) {
+PrintEnd _print(const char* text, uint16_t len, int16_t x, int16_t y, int16_t paletteIdx) {
     drawstate.pen_color = paletteIdx;
     PrintState ps = {.home_x = x, .home_y = y, .x = x, .y = y, .right = x, .fg = paletteIdx & 0xf,
-                     .scale_x = 1, .scale_y = 1, .tab_w = 16};
+                     .scale_x = 1, .scale_y = 1, .tab_w = 16, .outline = -1};
+    // the attributes every print starts with, as poked at 0x5f58..0x5f5b; bit 0 turns them on
+    uint8_t attributes = mem_read(0x5f58);
+    if (attributes & 0x01) {
+        ps.scale_x = attributes & 0x04 ? 2 : 1;
+        ps.scale_y = attributes & 0x08 ? 2 : 1;
+        ps.has_bg = attributes & 0x10;
+        ps.invert = attributes & 0x20;
+        ps.custom_font = attributes & 0x80;
+        uint8_t sizes = mem_read(0x5f59), widths = mem_read(0x5f5a), offsets = mem_read(0x5f5b);
+        // a nibble of 0 keeps the font's own size
+        if (sizes & 0x0f) ps.char_w = sizes & 0x0f;
+        if (sizes >> 4) ps.char_h = sizes >> 4;
+        if (widths & 0x0f) ps.char_w2 = widths & 0x0f;
+        if (widths >> 4) ps.tab_w = (widths >> 4) * 4;
+        ps.offset_x = offsets & 0x0f;
+        ps.offset_y = offsets >> 4;
+    }
     const uint8_t* s = (const uint8_t*)text;
     uint16_t repeat = 1;
     uint16_t i = 0;
@@ -474,18 +550,18 @@ uint16_t _print(const char* text, uint16_t len, int16_t x, int16_t y, int16_t pa
             continue;
         }
         switch (c) {
-            case 0: return ps.right;
+            case 0: return print_end(&ps);
             case 1: if (i < len) repeat = print_param(s[i++]); break;               // \*
             case 2: if (i < len) { ps.bg = print_param(s[i++]) & 0xf; ps.has_bg = true; } break;   // \#
             case 3: if (i < len) ps.x += print_param(s[i++]) - 16; break;          // \-
             case 4: if (i < len) ps.y += print_param(s[i++]) - 16; break;          // \|
             case 5:                                                                // \+
-                if (i + 1 >= len) return ps.right;
+                if (i + 1 >= len) return print_end(&ps);
                 ps.x += print_param(s[i]) - 16;
                 ps.y += print_param(s[i + 1]) - 16;
                 i += 2;
                 break;
-            case 6: if (!print_command(&ps, s, len, &i)) return ps.right; break;   // \^
+            case 6: if (!print_command(&ps, s, len, &i)) return print_end(&ps); break;   // \^
             case 7:                                                                // \a: sound, which print doesn't play
                 while (i < len && s[i] != ' ') i++;
                 break;
@@ -493,7 +569,7 @@ uint16_t _print(const char* text, uint16_t len, int16_t x, int16_t y, int16_t pa
             case 9: ps.x = ps.home_x + ((ps.x - ps.home_x) / ps.tab_w + 1) * ps.tab_w; break;
             case 10: ps.x = ps.home_x; ps.y += line_height(&ps); break;
             case 11: {                                                             // \v: decorates the last glyph
-                if (i + 1 >= len) return ps.right;
+                if (i + 1 >= len) return print_end(&ps);
                 int16_t offset = print_param(s[i]);
                 uint8_t mark = s[i + 1];
                 i += 2;
@@ -512,7 +588,7 @@ uint16_t _print(const char* text, uint16_t len, int16_t x, int16_t y, int16_t pa
             case 15: ps.custom_font = false; break;
         }
     }
-    return ps.right;
+    return print_end(&ps);
 }
 
 // Bresenham line algorithm
@@ -682,8 +758,6 @@ void render(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int paletteIdx, 
 
 void _pset(int16_t x, int16_t y, int16_t idx) {
     drawstate.pen_color = idx;
-    if(drawstate.transparent[idx] == 1)
-        return;
     int16_t tx = x-drawstate.camera_x;
     int16_t ty = y-drawstate.camera_y;
     if (tx < 0 || tx >= SCREEN_WIDTH || ty < 0 || ty  >= SCREEN_HEIGHT) return;

@@ -7,6 +7,10 @@
 
 #define SCREEN_ADDR_REGISTER 0x5f55
 #define SCREEN_MODE_REGISTER 0x5f2c
+// where print's lines start: cursor() and print with coordinates set it
+#define PRINT_MARGIN 0x5f24
+#define DRAW_PALETTE 0x5f00
+#define SCREEN_PALETTE 0x5f10
 
 // pico-8 0.2.4's screen address register: drawing goes to the 8KB at value << 8
 static void set_draw_target(uint8_t value) {
@@ -17,6 +21,69 @@ static void set_draw_target(uint8_t value) {
     // the sprite sheet is kept unpacked, so of the rest only upper memory has the screen's layout
     if (value < 0x80 || value > 0xe0) rt_error("poke(0x5f55, 0x%02x): drawing goes to the screen or upper memory only", value);
     draw_target = &upper_ram[(value << 8) - UPPER_RAM_START];
+}
+
+// The draw state pico-8 keeps at 0x5f20-0x5f3f, which the engine holds unpacked in drawstate. Clip is stored as
+// its corners, camera and the line's end as little-endian 16-bit numbers, and the fill pattern's fraction bits
+// (transparency, sprites, secondary palette) as bits 0-2 of 0x5f33.
+static bool draw_state_held(uint16_t addr) {
+    return (addr >= 0x5f20 && addr <= 0x5f23) || (addr >= 0x5f25 && addr <= 0x5f2b) ||
+           (addr >= 0x5f31 && addr <= 0x5f33) || (addr >= 0x5f3c && addr <= 0x5f3f);
+}
+
+static uint8_t draw_state_read(uint16_t addr) {
+    uint16_t fraction = (uint16_t)drawstate.fill_value;
+    switch (addr) {
+        case 0x5f20: return drawstate.clip_x;
+        case 0x5f21: return drawstate.clip_y;
+        case 0x5f22: return drawstate.clip_x + drawstate.clip_w;
+        case 0x5f23: return drawstate.clip_y + drawstate.clip_h;
+        case 0x5f25: return drawstate.pen_color | drawstate.fill_secondary << 4;
+        case 0x5f26: return drawstate.cursor_x;
+        case 0x5f27: return drawstate.cursor_y;
+        case 0x5f28: return (uint16_t)drawstate.camera_x & 0xff;
+        case 0x5f29: return (uint16_t)drawstate.camera_x >> 8;
+        case 0x5f2a: return (uint16_t)drawstate.camera_y & 0xff;
+        case 0x5f2b: return (uint16_t)drawstate.camera_y >> 8;
+        case 0x5f31: return drawstate.fill_pattern & 0xff;
+        case 0x5f32: return drawstate.fill_pattern >> 8;
+        case 0x5f33: return (fraction >> 15 & 1) | (fraction >> 13 & 2) | (fraction >> 11 & 4);
+        case 0x5f3c: return drawstate.line_x & 0xff;
+        case 0x5f3d: return drawstate.line_x >> 8;
+        case 0x5f3e: return drawstate.line_y & 0xff;
+        case 0x5f3f: return drawstate.line_y >> 8;
+    }
+    abort();
+}
+
+static void draw_state_write(uint16_t addr, uint8_t value) {
+    uint16_t pattern = drawstate.fill_pattern;
+    uint16_t fraction = (uint16_t)drawstate.fill_value;
+    switch (addr) {
+        case 0x5f20: drawstate.clip_w += drawstate.clip_x - value; drawstate.clip_x = value; break;
+        case 0x5f21: drawstate.clip_h += drawstate.clip_y - value; drawstate.clip_y = value; break;
+        case 0x5f22: drawstate.clip_w = value > drawstate.clip_x ? value - drawstate.clip_x : 0; break;
+        case 0x5f23: drawstate.clip_h = value > drawstate.clip_y ? value - drawstate.clip_y : 0; break;
+        case 0x5f25: drawstate.pen_color = value & 0x0f; drawstate.fill_secondary = value >> 4; break;
+        case 0x5f26: drawstate.cursor_x = value; break;
+        case 0x5f27: drawstate.cursor_y = value; break;
+        case 0x5f28: drawstate.camera_x = (int16_t)(((uint16_t)drawstate.camera_x & 0xff00) | value); break;
+        case 0x5f29: drawstate.camera_x = (int16_t)(((uint16_t)drawstate.camera_x & 0x00ff) | value << 8); break;
+        case 0x5f2a: drawstate.camera_y = (int16_t)(((uint16_t)drawstate.camera_y & 0xff00) | value); break;
+        case 0x5f2b: drawstate.camera_y = (int16_t)(((uint16_t)drawstate.camera_y & 0x00ff) | value << 8); break;
+        case 0x5f31: pattern = (pattern & 0xff00) | value; break;
+        case 0x5f32: pattern = (pattern & 0x00ff) | value << 8; break;
+        case 0x5f33: fraction = (value & 1) << 15 | (value & 2) << 13 | (value & 4) << 11; break;
+        case 0x5f3c: drawstate.line_x = (drawstate.line_x & 0xff00) | value; break;
+        case 0x5f3d: drawstate.line_x = (drawstate.line_x & 0x00ff) | value << 8; break;
+        case 0x5f3e: drawstate.line_y = (drawstate.line_y & 0xff00) | value; break;
+        case 0x5f3f: drawstate.line_y = (drawstate.line_y & 0x00ff) | value << 8; break;
+        default: abort();
+    }
+    // the fill pattern is kept as fillp's argument too, which fillp() hands back
+    drawstate.fill_pattern = pattern;
+    drawstate.fill_value = (int32_t)((uint32_t)pattern << 16 | fraction);
+    drawstate.fill_transparent = (fraction & 0x8000) != 0;
 }
 
 static uint8_t mem_read(uint16_t addr) {
@@ -34,8 +101,14 @@ static uint8_t mem_read(uint16_t addr) {
     if (addr < SOUND_START + SOUND_SIZE) {
         return sound_mem[addr - SOUND_START];
     }
-    // the screen mode is part of the drawing state, which the pause menu sets aside
+    // the palettes and screen mode are part of the drawing state, which the pause menu sets aside
+    if (addr >= DRAW_PALETTE && addr < DRAW_PALETTE + 16) {
+        uint8_t c = addr - DRAW_PALETTE;
+        return pal_map[c] | (drawstate.transparent[c] ? 0x10 : 0);
+    }
+    if (addr >= SCREEN_PALETTE && addr < SCREEN_PALETTE + 16) return screen_palette[addr - SCREEN_PALETTE];
     if (addr == SCREEN_MODE_REGISTER) return drawstate.screen_mode;
+    if (draw_state_held(addr)) return draw_state_read(addr);
     if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {
         return ram[addr - 0x4300];
     }
@@ -73,8 +146,23 @@ static void mem_write(uint16_t addr, uint8_t value) {
         sound_poke(addr - SOUND_START, value);
         return;
     }
+    // a draw palette entry is the color drawn instead, with 0x10 set for a color palt makes transparent
+    if (addr >= DRAW_PALETTE && addr < DRAW_PALETTE + 16) {
+        uint8_t c = addr - DRAW_PALETTE;
+        pal_map[c] = value & 0x0f;
+        drawstate.transparent[c] = (value & 0x10) != 0;
+        return;
+    }
+    if (addr >= SCREEN_PALETTE && addr < SCREEN_PALETTE + 16) {
+        screen_color_set(addr - SCREEN_PALETTE, value);
+        return;
+    }
     if (addr == SCREEN_MODE_REGISTER) {
         drawstate.screen_mode = value;
+        return;
+    }
+    if (draw_state_held(addr)) {
+        draw_state_write(addr, value);
         return;
     }
     if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {

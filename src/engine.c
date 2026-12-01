@@ -30,22 +30,46 @@ void reset_transparency() {
 
 static DrawState_t drawstate_at_boot;
 
+void palettes_reset(void) {
+    memcpy(pal_map, orig_pal_map, sizeof(pal_map));
+    for (uint8_t i = 0; i < 16; i++) screen_color_set(i, i);
+    reset_transparency();
+}
+
 void engine_boot_look(void) {
     drawstate = drawstate_at_boot;
     draw_target = frontbuffer;
-    memcpy(pal_map, orig_pal_map, sizeof(pal_map));
-    memcpy(palette, original_palette, sizeof(palette));
-    reset_transparency();
+    palettes_reset();
+}
+
+// the registers at 0x5f20-0x5f7f this engine keeps in memory, as pico-8 boots with them: zero but for where the
+// sprite sheet, screen and map are placed, the map's width and the bitplane mask
+static void memory_registers_boot(void) {
+    memset(&ram[0x5f20 - 0x4300], 0, 0x60);
+    mem_write(0x5f54, 0x00);
+    mem_write(SCREEN_ADDR_REGISTER, 0x60);
+    mem_write(0x5f56, 0x20);
+    mem_write(0x5f57, 0x80);
+    mem_write(0x5f5e, 0xff);
+}
+
+// reset(): pico-8 sets its draw state back to how it boots, all but the print cursor and 0x5f24
+void draw_state_reset(void) {
+    uint8_t cursor_x = drawstate.cursor_x, cursor_y = drawstate.cursor_y;
+    uint8_t kept = ram[0x5f24 - 0x4300];
+    drawstate = drawstate_at_boot;
+    drawstate.cursor_x = cursor_x;
+    drawstate.cursor_y = cursor_y;
+    palettes_reset();
+    memory_registers_boot();
+    ram[0x5f24 - 0x4300] = kept;
 }
 
 void engine_reset_cart(void) {
     engine_boot_look();
     pause_menu_forget();
     memset(ram, 0, sizeof(ram));
-    // the registers that place the sprite sheet, screen and map start where pico-8 boots with them
-    mem_write(0x5f54, 0x00);
-    mem_write(SCREEN_ADDR_REGISTER, 0x60);
-    mem_write(0x5f56, 0x20);
+    memory_registers_boot();
     memset(upper_ram, 0, 0x10000 - UPPER_RAM_START);
     gfx_cls(0);
     sound_apply((SoundCommand){.kind = SOUND_STOP_ALL_SFX});

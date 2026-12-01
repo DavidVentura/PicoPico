@@ -76,7 +76,7 @@ DrawState_t DrawState;
 
 
 DrawState_t drawstate = {
-	.pen_color   = 7,
+	.pen_color   = 6,
 	.bg_color    = 0,
 	.clip_x      = 0,
 	.clip_y      = 0,

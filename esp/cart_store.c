@@ -72,9 +72,16 @@ bool cart_store_open(void) {
     for (uint8_t c = 0; c < CART_DIR_COPIES; c++) {
         if (copies[c] != NULL && (current < 0 || headers[c].seq > headers[current].seq)) current = c;
     }
+    // a new console, or one whose directory is from an older format: no carts yet, and the first install writes
+    // copy 0, as if copy 1 were current
     if (current < 0) {
-        ESP_LOGE(TAG, "the carts partition holds no directory; flash carts.bin");
-        return false;
+        ESP_LOGW(TAG, "the carts partition holds no directory; starting with no carts");
+        entries = calloc(1, sizeof(cart_dir_entry));
+        assert(entries != NULL);
+        entry_count = 0;
+        dir_seq = 0;
+        dir_copy = CART_DIR_COPIES - 1;
+        return true;
     }
     for (uint8_t c = 0; c < CART_DIR_COPIES; c++) {
         if (c != current) free(copies[c]);

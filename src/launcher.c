@@ -483,6 +483,11 @@ int16_t launcher_run(void) {
             if (highlighted == 0) {
                 launcher_label(NULL);
                 launcher_text("settings", 48, 46, 7);
+                // a new console has nothing to play until carts are downloaded
+                if (cart_count() == 0) {
+                    launcher_text("no carts yet:", 38, 60, 6);
+                    launcher_text("get some in settings", 24, 68, 6);
+                }
             } else {
                 const GameCart* shown = cart_at(highlighted - 1);
                 if (shown->section_len[CART_LABEL] > 0) {

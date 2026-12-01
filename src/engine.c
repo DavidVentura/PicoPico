@@ -125,6 +125,53 @@ void input_ignore_held(void) {
     memset(buttons_frame, 0, sizeof(buttons_frame));
 }
 
+#define DEVKIT_REGISTER 0x5f2d
+
+// With the devkit mouse on (0x5f2d bit 0x1) the console has no mouse to give, so the d-pad moves a pointer and O
+// and X are its left and right buttons, which btn() then doesn't see. The position is kept in half pixels so a
+// 60fps frame moves it half as far as a 30fps one; holding a direction speeds it up.
+static struct {
+    int16_t x2, y2;
+    uint8_t buttons;
+    uint16_t held;
+} pointer = {.x2 = 128, .y2 = 128};
+
+static InputOwner input_owner = INPUT_CART;
+
+void input_owner_set(InputOwner owner) {
+    input_owner = owner;
+}
+
+static bool pointer_active(void) {
+    return input_owner == INPUT_CART && (ram[DEVKIT_REGISTER - 0x4300] & 0x1);
+}
+
+Mouse mouse_read(void) {
+    if (!pointer_active()) return (Mouse){0, 0, 0};
+    return (Mouse){pointer.x2 / 2, pointer.y2 / 2, pointer.buttons};
+}
+
+Presentation presentation_now(void) {
+    return (Presentation){drawstate.screen_mode, pointer_active(), pointer.x2 / 2, pointer.y2 / 2};
+}
+
+static void pointer_move(void) {
+    if (!pointer_active()) return;
+    int8_t dx = (int8_t)buttons[BTN_IDX_RIGHT] - (int8_t)buttons[BTN_IDX_LEFT];
+    int8_t dy = (int8_t)buttons[BTN_IDX_DOWN] - (int8_t)buttons[BTN_IDX_UP];
+    uint8_t step = fps == 60 ? 1 : 2;
+    pointer.held = (dx || dy) ? MIN(pointer.held + step, 1000) : 0;
+    // one pixel a 30fps frame at first, then one more for each 8 frames held, up to 4
+    int16_t speed = MIN(1 + pointer.held / 16, 4) * step;
+    pointer.x2 = MAX(0, MIN(pointer.x2 + dx * speed, 2 * (SCREEN_WIDTH - 1)));
+    pointer.y2 = MAX(0, MIN(pointer.y2 + dy * speed, 2 * (SCREEN_HEIGHT - 1)));
+    pointer.buttons = (buttons[BTN_IDX_A] ? 1 : 0) | (buttons[BTN_IDX_B] ? 2 : 0);
+    for (uint8_t i = BTN_IDX_LEFT; i <= BTN_IDX_B; i++) {
+        buttons[i] = 0;
+        buttons_frame[i] = 0;
+    }
+}
+
 #define BTNP_DELAY_REGISTER 0x5f5c
 #define BTNP_INTERVAL_REGISTER 0x5f5d
 
@@ -166,6 +213,7 @@ static void input_poll(void) {
         buttons[i] = 0;
         buttons_frame[i] = 0;
     }
+    pointer_move();
     buttons_repeat();
 }
 

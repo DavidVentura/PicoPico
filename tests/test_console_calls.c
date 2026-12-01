@@ -240,7 +240,7 @@ static void compare_screen_modes(void) {
         uint16_t lit = 0;
         for (uint8_t y = 0; y < SCREEN_HEIGHT; y++) {
             for (uint8_t x = 0; x < SCREEN_WIDTH; x++) {
-                if (shown_pixel(frontbuffer, drawstate.screen_mode, x, y) != 9) continue;
+                if (shown_pixel(frontbuffer, presentation_now(), x, y) != 9) continue;
                 bool expected = false;
                 for (uint8_t i = 0; i < cases[c].count; i++) {
                     expected |= cases[c].shown[i][0] == x && cases[c].shown[i][1] == y;
@@ -288,10 +288,43 @@ static void compare_btnp_repeat(void) {
     engine_reset_cart();
 }
 
+// the d-pad drives the devkit mouse while a cart has it on, speeding up while held, and the cart's buttons don't
+// see those presses; the pause menu still does
+static void compare_dpad_mouse(void) {
+    engine_reset_cart();
+    fps = 30;
+    memset(buttons, 0, sizeof(buttons));
+    assert(mouse_read().x == 0 && !presentation_now().pointer);
+    mem_write(0x5f2d, 1);
+    assert(mouse_read().x == 64 && mouse_read().y == 64 && presentation_now().pointer);
+    uint8_t moved[3];
+    for (uint8_t f = 0; f < 24; f++) {
+        buttons[BTN_IDX_RIGHT] = 1;
+        input_poll();
+        assert(buttons[BTN_IDX_RIGHT] == 0 && buttons_frame[BTN_IDX_RIGHT] == 0);
+        if (f % 8 == 7) moved[f / 8] = mouse_read().x;
+    }
+    // a pixel a frame at first, then 2, 3 and 4 as the hold goes on
+    assert(moved[0] == 73 && moved[1] == 90 && moved[2] == 115);
+    buttons[BTN_IDX_A] = 1;
+    buttons[BTN_IDX_B] = 1;
+    input_poll();
+    assert(mouse_read().buttons == 3 && buttons[BTN_IDX_A] == 0 && buttons_frame[BTN_IDX_B] == 0);
+    input_owner_set(INPUT_CONSOLE);
+    buttons[BTN_IDX_UP] = 1;
+    input_poll();
+    assert(buttons[BTN_IDX_UP] == 1 && !presentation_now().pointer);
+    input_owner_set(INPUT_CART);
+    memset(buttons, 0, sizeof(buttons));
+    engine_reset_cart();
+    assert(!presentation_now().pointer);
+}
+
 int main(void) {
     engine_init();
     compare_screen_modes();
     compare_btnp_repeat();
+    compare_dpad_mouse();
     check_graphics_storage();
     compare_buttons();
     compare_sprites();

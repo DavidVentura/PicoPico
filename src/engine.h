@@ -18,6 +18,24 @@ void render_many(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int palette
 inline void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0);
 void reset_transparency();
 void palettes_reset(void);
+
+// the mouse as stat(32..34) reports it: position and buttons (1 left, 2 right)
+typedef struct {
+    uint8_t x, y, buttons;
+} Mouse;
+Mouse mouse_read(void);
+
+// who the buttons are for: the cart, or the console's own screens, like the pause menu, which use them as they are
+typedef enum { INPUT_CART, INPUT_CONSOLE } InputOwner;
+void input_owner_set(InputOwner owner);
+
+// what turns the screen into what's shown: pico-8's screen mode, and the mouse pointer when the d-pad drives one
+typedef struct {
+    uint8_t screen_mode;
+    bool pointer;
+    uint8_t pointer_x, pointer_y;
+} Presentation;
+Presentation presentation_now(void);
 void draw_state_reset(void);
 void cartParser(const GameCart* parsingCart);
 // the cart whose data cartParser loaded last, for reload()

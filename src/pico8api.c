@@ -312,7 +312,24 @@ void gfx_rectfill(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t
 // The screen pixel a shown pixel comes from under pico-8's screen transformation (0x5f2c): bit 7 flips or
 // rotates the whole screen, otherwise bit 2 mirrors the left or top half (bits 0 and 1) into the other, and
 // without it bits 0 and 1 stretch the left or top half over the screen.
-palidx_t shown_pixel(const palidx_t* screen, uint8_t mode, uint8_t x, uint8_t y) {
+// the d-pad mouse's pointer: an arrow, outlined so it shows on any color
+static const uint8_t POINTER_OUTLINE[] = {0x01, 0x03, 0x05, 0x09, 0x11, 0x1d, 0x03};
+static const uint8_t POINTER_FILL[] = {0x00, 0x00, 0x02, 0x06, 0x0e, 0x02, 0x00};
+
+static palidx_t screen_pixel(const palidx_t* screen, uint8_t mode, uint8_t x, uint8_t y);
+
+palidx_t shown_pixel(const palidx_t* screen, Presentation shown, uint8_t x, uint8_t y) {
+    if (shown.pointer) {
+        int16_t px = x - shown.pointer_x, py = y - shown.pointer_y;
+        if (px >= 0 && px < 8 && py >= 0 && py < (int16_t)sizeof(POINTER_OUTLINE)) {
+            if (POINTER_FILL[py] >> px & 1) return 7;
+            if (POINTER_OUTLINE[py] >> px & 1) return 0;
+        }
+    }
+    return screen_pixel(screen, shown.screen_mode, x, y);
+}
+
+static palidx_t screen_pixel(const palidx_t* screen, uint8_t mode, uint8_t x, uint8_t y) {
     uint8_t sx = x, sy = y;
     if (mode & 0x80) {
         switch (mode & 7) {

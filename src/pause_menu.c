@@ -206,6 +206,7 @@ static void pause_menu_run(void) {
     assert(frozen != NULL);
     memcpy(frozen, frontbuffer, sizeof(frontbuffer));
     CartLook look = cart_look_save();
+    input_owner_set(INPUT_CONSOLE);
     uint8_t selected = 0;
     MenuOutcome outcome = MENU_STAY;
     while (outcome == MENU_STAY && !wants_to_quit) {
@@ -226,6 +227,7 @@ static void pause_menu_run(void) {
         }
     }
     settings_save();
+    input_owner_set(INPUT_CART);
     memcpy(frontbuffer, frozen, sizeof(frontbuffer));
     free(frozen);
     cart_look_restore(&look);

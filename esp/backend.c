@@ -28,7 +28,7 @@ static i2s_chan_handle_t audio_tx;
 #define STRIP_BYTES (CONFIG_WIDTH * STRIP_LINES * 2)
 static palidx_t frame_snapshot[sizeof(frontbuffer)];
 static color_t palette_snapshot[16];
-static uint8_t screen_mode_snapshot;
+static Presentation presentation_snapshot;
 static uint8_t* strips[2];
 static SemaphoreHandle_t snapshot_free;
 static SemaphoreHandle_t snapshot_ready;
@@ -53,16 +53,16 @@ void gfx_flip() {
     xSemaphoreTake(snapshot_free, portMAX_DELAY);
     memcpy(frame_snapshot, frontbuffer, sizeof(frame_snapshot));
     memcpy(palette_snapshot, palette, sizeof(palette_snapshot));
-    screen_mode_snapshot = drawstate.screen_mode;
+    presentation_snapshot = presentation_now();
     xSemaphoreGive(snapshot_ready);
 }
 
 static void convert_strip(uint8_t* strip, uint8_t first_line) {
-    if (screen_mode_snapshot != 0) {
+    if (presentation_snapshot.screen_mode != 0 || presentation_snapshot.pointer) {
         for (uint8_t y = 0; y < STRIP_LINES; y++) {
             uint8_t* out = &strip[y * SCREEN_WIDTH * 2];
             for (uint8_t x = 0; x < SCREEN_WIDTH; x++) {
-                color_t c = palette_snapshot[shown_pixel(frame_snapshot, screen_mode_snapshot, x, first_line + y)];
+                color_t c = palette_snapshot[shown_pixel(frame_snapshot, presentation_snapshot, x, first_line + y)];
                 out[x * 2] = c >> 8;
                 out[x * 2 + 1] = c & 0xFF;
             }

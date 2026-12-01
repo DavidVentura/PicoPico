@@ -79,7 +79,7 @@ void draw_hud() {
 void gfx_flip() {
     for(uint8_t y=0; y<SCREEN_HEIGHT; y++)
         for(uint8_t x=0; x<SCREEN_WIDTH; x++){
-            palidx_t idx = shown_pixel(frontbuffer, drawstate.screen_mode, x, y);
+            palidx_t idx = shown_pixel(frontbuffer, presentation_now(), x, y);
 	    color_t color = palette[idx];
             // uint16_t color = 0xffff;
             SDL_SetRenderDrawColor(gRenderer, (color >> 11) << 3, ((color >> 5) & 0x3f) << 2, (color & 0x1f) << 3, 0xFF );

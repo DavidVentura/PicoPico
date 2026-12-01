@@ -1,3 +1,4 @@
+#include <time.h>
 #include "console_api.h"
 
 // The pico-8 console API, called by compiled carts with the lbw builtin calling convention: arguments are
@@ -741,6 +742,11 @@ void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
             return;
         }
         // the devkit keyboard: this console has none, so no key is ever down and nothing was typed
+        case 32: ret_int(out, nout, mouse_read().x); return;
+        case 33: ret_int(out, nout, mouse_read().y); return;
+        case 34: ret_int(out, nout, mouse_read().buttons); return;
+        // the wheel, which the d-pad mouse doesn't have
+        case 36: ret_int(out, nout, 0); return;
         case 28: case 30:
             ret_value(out, nout, RT_FALSE_V);
             return;
@@ -775,6 +781,19 @@ void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
         case 102: // bbs domain; 0 when running locally
             ret_int(out, nout, 0);
             return;
+        // the date and time, in UTC (80..85) or local time (90..95): year, month, day, hour, minute, second. The
+        // console has no battery clock, so until its clock is set this counts from the epoch at boot
+        case 80: case 81: case 82: case 83: case 84: case 85:
+        case 90: case 91: case 92: case 93: case 94: case 95: {
+            time_t seconds = time(NULL);
+            struct tm parts;
+            if (n < 90) gmtime_r(&seconds, &parts);
+            else localtime_r(&seconds, &parts);
+            const int fields[] = {parts.tm_year + 1900, parts.tm_mon + 1, parts.tm_mday, parts.tm_hour, parts.tm_min,
+                                  parts.tm_sec};
+            ret_int(out, nout, fields[n % 10]);
+            return;
+        }
     }
     // once per stat: carts can ask every frame, and printing that much stalls the console
     static uint32_t warned[256 / 32];

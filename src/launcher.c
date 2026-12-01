@@ -133,62 +133,178 @@ static InstalledState launcher_installed(const StoreCart* cart) {
     return INSTALLED_NONE;
 }
 
+// a catalogue cover in the menu's picture area, as packed at its size; NULL for a cart without a label, shown dark blue
+static void launcher_cover(const uint8_t* packed) {
+    const int16_t x0 = (SCREEN_WIDTH - STORE_COVER_SIZE) / 2;
+    if (packed == NULL) {
+        gfx_rectfill(x0, 0, x0 + STORE_COVER_SIZE - 1, STORE_COVER_SIZE - 1, 1);
+        return;
+    }
+    for (int16_t y = 0; y < STORE_COVER_SIZE; y++) {
+        for (int16_t x = 0; x < STORE_COVER_SIZE; x++) {
+            uint8_t pair = packed[(y * STORE_COVER_SIZE + x) / 2];
+            put_pixel(x0 + x, y, x & 1 ? pair >> 4 : pair & 0x0f);
+        }
+    }
+}
+
+// The pages browsed so far, as fetched by their links: the one shown and its neighbours, so scrolling across a
+// page's edge doesn't wait on the network.
+#define STORE_CACHED_PAGES 3
+typedef struct {
+    char link[STORE_LINK_MAX + 1];
+    StorePage page;
+    InstalledState* installed;
+    uint32_t used;
+} CachedPage;
+
+typedef struct {
+    CachedPage slots[STORE_CACHED_PAGES];
+    uint32_t clock;
+} PageCache;
+
+static void page_cache_free(PageCache* cache) {
+    for (uint8_t i = 0; i < STORE_CACHED_PAGES; i++) {
+        if (cache->slots[i].link[0] == 0) continue;
+        store_page_free(&cache->slots[i].page);
+        free(cache->slots[i].installed);
+        cache->slots[i] = (CachedPage){0};
+    }
+}
+
+static CachedPage* page_find(PageCache* cache, const char* link) {
+    for (uint8_t i = 0; i < STORE_CACHED_PAGES; i++) {
+        if (cache->slots[i].link[0] && strcmp(cache->slots[i].link, link) == 0) return &cache->slots[i];
+    }
+    return NULL;
+}
+
+// the page behind a link, fetched into the least recently used slot when it isn't cached; NULL when it can't be read
+static CachedPage* page_load(PageCache* cache, const char* link) {
+    CachedPage* cached = page_find(cache, link);
+    if (cached != NULL) {
+        cached->used = ++cache->clock;
+        return cached;
+    }
+    StorePage page = store_page(link);
+    if (page.state != STORE_READY || page.count == 0) {
+        if (page.state == STORE_READY) store_page_free(&page);
+        return NULL;
+    }
+    CachedPage* oldest = &cache->slots[0];
+    for (uint8_t i = 1; i < STORE_CACHED_PAGES; i++) {
+        if (cache->slots[i].used < oldest->used) oldest = &cache->slots[i];
+    }
+    if (oldest->link[0]) {
+        store_page_free(&oldest->page);
+        free(oldest->installed);
+    }
+    *oldest = (CachedPage){.page = page, .used = ++cache->clock};
+    snprintf(oldest->link, sizeof(oldest->link), "%s", link);
+    oldest->installed = malloc(page.count * sizeof(InstalledState));
+    assert(oldest->installed != NULL);
+    for (uint8_t i = 0; i < page.count; i++) oldest->installed[i] = launcher_installed(&page.carts[i]);
+    return oldest;
+}
+
+static char lowered(char c) {
+    return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
+}
+
+// where a letter jump lands on the page the index gives: the first cart there with the letter
+static uint8_t letter_start(const StorePage* page, char letter) {
+    for (uint8_t i = 0; i < page->count; i++) {
+        if (lowered(page->carts[i].name[0]) == letter) return i;
+    }
+    return 0;
+}
+
 static void launcher_store(void) {
     launcher_enter();
     launcher_busy("connecting...");
-    StoreCatalogue catalogue = store_catalogue();
-    if (catalogue.state != STORE_READY) {
-        launcher_message(store_state_text(catalogue.state), NULL);
+    StoreIndex index = store_index();
+    if (index.state != STORE_READY) {
+        launcher_message(store_state_text(index.state), NULL);
         return;
     }
-    if (catalogue.count == 0) {
-        store_catalogue_free(&catalogue);
+    if (index.count == 0) {
+        store_index_free(&index);
         launcher_message("the catalogue is empty", NULL);
         return;
     }
-    InstalledState* installed = malloc(catalogue.count * sizeof(InstalledState));
-    assert(installed != NULL);
-    for (uint16_t i = 0; i < catalogue.count; i++) installed[i] = launcher_installed(&catalogue.carts[i]);
-    uint8_t* label = malloc(8192);
-    assert(label != NULL);
-    uint16_t highlighted = 0;
-    bool changed = true, has_label = false;
+    PageCache cache = {0};
+    CachedPage* shown = page_load(&cache, index.first);
+    if (shown == NULL) {
+        store_index_free(&index);
+        launcher_message("can't read the catalogue", NULL);
+        return;
+    }
+    uint8_t pos = 0;
     while (!wants_to_quit && !pressed(BTN_IDX_B)) {
-        if (pressed(BTN_IDX_DOWN)) highlighted = (highlighted + 1) % catalogue.count;
-        if (pressed(BTN_IDX_UP)) highlighted = (highlighted + catalogue.count - 1) % catalogue.count;
-        changed |= pressed(BTN_IDX_DOWN) || pressed(BTN_IDX_UP);
-        const StoreCart* cart = &catalogue.carts[highlighted];
-        if (pressed(BTN_IDX_A) && installed[highlighted] != INSTALLED_CURRENT) {
+        CachedPage* moved = NULL;
+        uint8_t moved_pos = 0;
+        if (pressed(BTN_IDX_DOWN)) {
+            if (pos + 1 < shown->page.count) pos++;
+            else if (shown->page.next[0]) moved = page_load(&cache, shown->page.next);
+        }
+        if (pressed(BTN_IDX_UP)) {
+            if (pos > 0) pos--;
+            else if (shown->page.prev[0] && (moved = page_load(&cache, shown->page.prev)) != NULL) moved_pos = moved->page.count - 1;
+        }
+        if (pressed(BTN_IDX_LEFT) || pressed(BTN_IDX_RIGHT)) {
+            char current = lowered(shown->page.carts[pos].name[0]);
+            const StoreLetter* target = NULL;
+            for (uint8_t i = 0; i < index.letter_count; i++) {
+                char letter = lowered(index.letters[i].letter);
+                if (pressed(BTN_IDX_RIGHT) && letter > current) {
+                    target = &index.letters[i];
+                    break;
+                }
+                if (pressed(BTN_IDX_LEFT) && letter < current) target = &index.letters[i];
+            }
+            if (target != NULL && (moved = page_load(&cache, target->page)) != NULL) {
+                moved_pos = letter_start(&moved->page, lowered(target->letter));
+            }
+        }
+        if (moved != NULL) {
+            shown = moved;
+            pos = moved_pos;
+        }
+        const StorePage* page = &shown->page;
+        const StoreCart* cart = &page->carts[pos];
+        if (pressed(BTN_IDX_A) && shown->installed[pos] != INSTALLED_CURRENT) {
             const char* problem = store_install(cart, launcher_progress);
-            if (problem == NULL) installed[highlighted] = INSTALLED_CURRENT;
+            if (problem == NULL) shown->installed[pos] = INSTALLED_CURRENT;
             launcher_message(problem ? problem : "installed", cart->name);
             // the press that closed the message isn't this screen's
             input_ignore_held();
-            changed = true;
-        }
-        if (changed) {
-            has_label = store_label(cart, label);
-            changed = false;
         }
         gfx_cls(0);
-        launcher_label(has_label ? label : NULL);
-        uint16_t first = highlighted < LAUNCHER_VISIBLE / 2 ? 0 : highlighted - LAUNCHER_VISIBLE / 2;
-        for (uint16_t i = 0; i < LAUNCHER_VISIBLE && first + i < catalogue.count; i++) {
-            uint16_t index = first + i;
-            const StoreCart* listed = &catalogue.carts[index];
+        launcher_cover(cart->cover);
+        uint8_t first = pos == 0 || page->count <= LAUNCHER_VISIBLE ? 0 : MIN(pos - 1, page->count - LAUNCHER_VISIBLE);
+        for (uint8_t i = 0; i < LAUNCHER_VISIBLE && first + i < page->count; i++) {
+            uint8_t at = first + i;
+            const StoreCart* listed = &page->carts[at];
             char state[12];
-            if (installed[index] == INSTALLED_CURRENT) snprintf(state, sizeof(state), "installed");
-            else if (installed[index] == INSTALLED_OUTDATED) snprintf(state, sizeof(state), "update");
+            if (shown->installed[at] == INSTALLED_CURRENT) snprintf(state, sizeof(state), "installed");
+            else if (shown->installed[at] == INSTALLED_OUTDATED) snprintf(state, sizeof(state), "update");
             else snprintf(state, sizeof(state), "%luKB", (unsigned long)((listed->size + 1023) >> 10));
-            uint8_t color = index == highlighted ? 9 : 7;
-            launcher_text(listed->name, 10, 100 + i * 7, color);
-            launcher_text(state, 118 - 4 * strlen(state), 100 + i * 7, index == highlighted ? 9 : 5);
+            launcher_text(listed->name, 10, 100 + i * 7, at == pos ? 9 : 7);
+            launcher_text(state, 118 - 4 * strlen(state), 100 + i * 7, at == pos ? 9 : 5);
         }
         launcher_frame();
+        // the neighbour about to be scrolled into, fetched once this frame shows rather than when it's needed; the
+        // page shown stays the most recently used, so fetching a neighbour never evicts it
+        char next[STORE_LINK_MAX + 1], prev[STORE_LINK_MAX + 1];
+        snprintf(next, sizeof(next), "%s", pos + 2 >= page->count ? page->next : "");
+        snprintf(prev, sizeof(prev), "%s", pos <= 1 ? page->prev : "");
+        shown->used = ++cache.clock;
+        if (next[0] && page_find(&cache, next) == NULL) page_load(&cache, next);
+        if (prev[0] && page_find(&cache, prev) == NULL) page_load(&cache, prev);
+        shown->used = ++cache.clock;
     }
-    free(label);
-    free(installed);
-    store_catalogue_free(&catalogue);
+    page_cache_free(&cache);
+    store_index_free(&index);
 }
 
 // ---- settings ----
@@ -254,27 +370,42 @@ static bool launcher_confirm(const char* question, const char* name) {
     return false;
 }
 
-// the catalogue's build of an installed cart, when it has a different one
+// the catalogue's build of an installed cart, when it has a different one: carts are listed by name, so the search
+// starts on the page the name's letter does and stops once names are past it
 static void launcher_update(const char* id, const char* name) {
     launcher_busy("connecting...");
-    StoreCatalogue catalogue = store_catalogue();
-    if (catalogue.state != STORE_READY) {
-        launcher_message(store_state_text(catalogue.state), NULL);
+    StoreIndex index = store_index();
+    if (index.state != STORE_READY) {
+        launcher_message(store_state_text(index.state), NULL);
         return;
     }
-    const StoreCart* found = NULL;
-    for (uint16_t i = 0; i < catalogue.count; i++) {
-        if (strcmp(catalogue.carts[i].id, id) == 0) found = &catalogue.carts[i];
+    char link[STORE_LINK_MAX + 1];
+    snprintf(link, sizeof(link), "%s", index.first);
+    for (uint8_t i = 0; i < index.letter_count; i++) {
+        if (lowered(index.letters[i].letter) == lowered(name[0])) snprintf(link, sizeof(link), "%s", index.letters[i].page);
     }
-    if (found == NULL) {
-        launcher_message("not in the catalogue", name);
-    } else if (store_installed_current(found)) {
-        launcher_message("already up to date", name);
-    } else {
-        const char* problem = store_install(found, launcher_progress);
-        launcher_message(problem ? problem : "updated", name);
+    bool found = false, past = false;
+    // a catalogue whose pages link in a loop would otherwise never end
+    for (uint16_t pages = 0; link[0] && !found && !past && pages <= index.count; pages++) {
+        StorePage page = store_page(link);
+        if (page.state != STORE_READY) break;
+        for (uint8_t i = 0; i < page.count && !found && !past; i++) {
+            const StoreCart* cart = &page.carts[i];
+            past = lowered(cart->name[0]) > lowered(name[0]);
+            if (strcmp(cart->id, id) != 0) continue;
+            found = true;
+            if (store_installed_current(cart)) {
+                launcher_message("already up to date", name);
+            } else {
+                const char* problem = store_install(cart, launcher_progress);
+                launcher_message(problem ? problem : "updated", name);
+            }
+        }
+        snprintf(link, sizeof(link), "%s", page.next);
+        store_page_free(&page);
     }
-    store_catalogue_free(&catalogue);
+    store_index_free(&index);
+    if (!found) launcher_message("not in the catalogue", name);
 }
 
 typedef enum { OPTION_UPDATE, OPTION_DELETE, OPTION_CANCEL } CartOption;

@@ -3,16 +3,20 @@ bool store_supported(void) {
     return false;
 }
 
-StoreCatalogue store_catalogue(void) {
-    return (StoreCatalogue){STORE_UNSUPPORTED, NULL, 0};
+StoreIndex store_index(void) {
+    return (StoreIndex){.state = STORE_UNSUPPORTED};
 }
 
-void store_catalogue_free(StoreCatalogue* catalogue) {
-    *catalogue = (StoreCatalogue){STORE_UNSUPPORTED, NULL, 0};
+void store_index_free(StoreIndex* index) {
+    *index = (StoreIndex){.state = STORE_UNSUPPORTED};
 }
 
-bool store_label(const StoreCart* cart, uint8_t packed[8192]) {
-    return false;
+StorePage store_page(const char* link) {
+    return (StorePage){.state = STORE_UNSUPPORTED};
+}
+
+void store_page_free(StorePage* page) {
+    *page = (StorePage){.state = STORE_UNSUPPORTED};
 }
 
 bool store_installed_current(const StoreCart* cart) {

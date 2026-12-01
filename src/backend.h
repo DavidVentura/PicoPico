@@ -39,29 +39,53 @@ void video_set_brightness(uint8_t level);
 bool storage_load_cartdata(const CartdataId* id, uint8_t data[CARTDATA_SIZE]);
 void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZE]);
 
-// Carts to download, on backends with a network: a catalogue of carts built for this firmware, and the network
-// setup that leads to it. Backends without one have nothing to offer (STORE_UNSUPPORTED).
+// Carts to download, on backends with a network: a catalogue of carts built for this firmware, listed by name a
+// page at a time, and the network setup that leads to it. Backends without one have nothing to offer
+// (STORE_UNSUPPORTED).
 #define STORE_ID_MAX 32
 #define STORE_NAME_MAX 32
+// pages and letters are reached through links the catalogue gives, relative to its directory
+#define STORE_LINK_MAX 64
+#define STORE_LETTERS_MAX 40
+// a cover is the cart's label at the size the menu shows it, two pixels to a byte
+#define STORE_COVER_SIZE 96
+#define STORE_COVER_BYTES (STORE_COVER_SIZE * STORE_COVER_SIZE / 2)
 typedef struct {
     char id[STORE_ID_MAX + 1];
     char name[STORE_NAME_MAX + 1];
     uint32_t size;
     uint32_t crc32;
-    bool has_label;
+    // NULL for a cart without a label; the page it came with owns it
+    uint8_t* cover;
 } StoreCart;
 typedef enum { STORE_READY, STORE_UNSUPPORTED, STORE_NO_NETWORK, STORE_UNREACHABLE, STORE_NO_CATALOGUE, STORE_FAILED } StoreState;
 typedef struct {
+    char letter;
+    char page[STORE_LINK_MAX + 1];
+} StoreLetter;
+typedef struct {
     StoreState state;
-    StoreCart* carts;
     uint16_t count;
-} StoreCatalogue;
+    char first[STORE_LINK_MAX + 1];
+    // each starting letter, in order, and the page it begins on; freed with store_index_free
+    StoreLetter* letters;
+    uint8_t letter_count;
+} StoreIndex;
+typedef struct {
+    StoreState state;
+    // the neighbouring pages, empty at either end
+    char prev[STORE_LINK_MAX + 1];
+    char next[STORE_LINK_MAX + 1];
+    StoreCart* carts;
+    uint8_t count;
+} StorePage;
 bool store_supported(void);
-// connects as needed; the carts are the caller's to free with store_catalogue_free
-StoreCatalogue store_catalogue(void);
-void store_catalogue_free(StoreCatalogue* catalogue);
-// the cart's label, two pixels to a byte; false when it has none or it couldn't be fetched
-bool store_label(const StoreCart* cart, uint8_t packed[8192]);
+// connects as needed
+StoreIndex store_index(void);
+void store_index_free(StoreIndex* index);
+// the carts and their covers are the caller's to free with store_page_free
+StorePage store_page(const char* link);
+void store_page_free(StorePage* page);
 // whether the installed cart with this id is the file the catalogue has
 bool store_installed_current(const StoreCart* cart);
 // downloads and installs a cart; NULL when it worked, else why not

@@ -1,4 +1,4 @@
-set(requires esp_timer esp_psram driver esp_driver_i2s esp_driver_spi esp_driver_gpio esp_driver_uart esp_driver_ledc esp_wifi esp_netif esp_event esp_http_client esp_http_server json spi_flash log esp_mm esp_partition hal heap nvs_flash)
+set(requires esp_timer esp_psram driver esp_driver_i2s esp_driver_spi esp_driver_gpio esp_driver_uart esp_driver_ledc esp_wifi esp_netif esp_event esp_http_client esp_http_server spi_flash log esp_mm esp_partition hal heap nvs_flash)
 if(CMAKE_BUILD_EARLY_EXPANSION)
     # IDF first evaluates this file in script mode only to collect requirements; custom commands aren't allowed there
     idf_component_register(REQUIRES ${requires})

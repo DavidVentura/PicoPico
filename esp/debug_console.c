@@ -223,31 +223,39 @@ static bool console_network(char* line) {
         return true;
     }
     if (strcmp(line, "catalogue") == 0 || strncmp(line, "fetch ", 6) == 0) {
-        Catalogue catalogue;
-        CatalogueStatus status = catalogue_fetch(&catalogue);
-        if (status.result != CATALOGUE_OK) {
-            printf("catalogue: %s\n", catalogue_status_text(status));
+        StoreIndex index = catalogue_index();
+        if (index.state != STORE_READY) {
+            printf("catalogue: can't read the index\n");
             return true;
         }
-        if (line[0] == 'c') {
-            for (uint16_t i = 0; i < catalogue.count; i++) {
-                const StoreCart* c = &catalogue.carts[i];
-                printf("catalogue %s %lu %08lx %s\n", c->id, (unsigned long)c->size, (unsigned long)c->crc32, c->name);
+        bool listing = line[0] == 'c';
+        if (listing) printf("catalogue %u carts\n", index.count);
+        char link[STORE_LINK_MAX + 1];
+        strcpy(link, index.first);
+        bool found = false;
+        // a catalogue whose pages link in a loop would otherwise never end
+        for (uint16_t pages = 0; link[0] && !found && pages <= index.count; pages++) {
+            StorePage page = catalogue_page(link);
+            if (page.state != STORE_READY) {
+                printf("catalogue: can't read %s\n", link);
+                break;
             }
-            printf("catalogue end\n");
-            catalogue_free(&catalogue);
-            return true;
+            for (uint8_t i = 0; i < page.count && !found; i++) {
+                const StoreCart* c = &page.carts[i];
+                if (listing) {
+                    printf("catalogue %s %lu %08lx %s%s\n", c->id, (unsigned long)c->size, (unsigned long)c->crc32,
+                           c->name, c->cover ? " (cover)" : "");
+                } else if (strcmp(c->id, line + 6) == 0) {
+                    found = true;
+                    printf("fetch: %s\n", catalogue_download_text(catalogue_install(c, console_progress)));
+                }
+            }
+            strcpy(link, page.next);
+            catalogue_page_free(&page);
         }
-        const StoreCart* wanted = NULL;
-        for (uint16_t i = 0; i < catalogue.count; i++) {
-            if (strcmp(catalogue.carts[i].id, line + 6) == 0) wanted = &catalogue.carts[i];
-        }
-        if (wanted == NULL) {
-            printf("fetch: %s isn't in the catalogue\n", line + 6);
-        } else {
-            printf("fetch: %s\n", catalogue_download_text(catalogue_install(wanted, console_progress)));
-        }
-        catalogue_free(&catalogue);
+        if (listing) printf("catalogue end\n");
+        else if (!found) printf("fetch: %s isn't in the catalogue\n", line + 6);
+        catalogue_index_free(&index);
         return true;
     }
     return false;

@@ -1,46 +1,28 @@
 // The store on the console: the catalogue over Wi-Fi, installed into the carts partition.
-#include "miniz.h"
-
 #define STORE_CONNECT_MS 20000
-#define STORE_LABEL_LIMIT (16 * 1024)
 
 bool store_supported(void) {
     return true;
 }
 
-StoreCatalogue store_catalogue(void) {
+StoreIndex store_index(void) {
     NetworkState network = network_connect(STORE_CONNECT_MS);
-    if (network == NETWORK_NO_CREDENTIALS) return (StoreCatalogue){STORE_NO_NETWORK, NULL, 0};
-    if (network != NETWORK_CONNECTED) return (StoreCatalogue){STORE_UNREACHABLE, NULL, 0};
-    Catalogue catalogue;
-    CatalogueStatus status = catalogue_fetch(&catalogue);
-    if (status.result == CATALOGUE_NO_URL) return (StoreCatalogue){STORE_NO_CATALOGUE, NULL, 0};
-    if (status.result != CATALOGUE_OK) return (StoreCatalogue){STORE_FAILED, NULL, 0};
-    return (StoreCatalogue){STORE_READY, catalogue.carts, catalogue.count};
+    if (network == NETWORK_NO_CREDENTIALS) return (StoreIndex){.state = STORE_NO_NETWORK};
+    if (network != NETWORK_CONNECTED) return (StoreIndex){.state = STORE_UNREACHABLE};
+    return catalogue_index();
 }
 
-void store_catalogue_free(StoreCatalogue* catalogue) {
-    free(catalogue->carts);
-    *catalogue = (StoreCatalogue){STORE_FAILED, NULL, 0};
+void store_index_free(StoreIndex* index) {
+    catalogue_index_free(index);
 }
 
-bool store_label(const StoreCart* cart, uint8_t packed[8192]) {
-    if (!cart->has_label) return false;
-    char file[STORE_ID_MAX + 8];
-    snprintf(file, sizeof(file), "%s.label", cart->id);
-    char url[CATALOGUE_URL_MAX + 64];
-    if (!catalogue_url(url, sizeof(url), file)) return false;
-    HttpBody body;
-    if (network_fetch(url, STORE_LABEL_LIMIT, &body, NULL) != FETCH_OK) return false;
-    tinfl_decompressor* inflater = heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_SPIRAM);
-    assert(inflater != NULL);
-    tinfl_init(inflater);
-    size_t in = body.size, out = 8192;
-    tinfl_status status = tinfl_decompress(inflater, body.data, &in, packed, packed, &out,
-                                           TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
-    free(inflater);
-    free(body.data);
-    return status == TINFL_STATUS_DONE && out == 8192;
+StorePage store_page(const char* link) {
+    if (network_connect(STORE_CONNECT_MS) != NETWORK_CONNECTED) return (StorePage){.state = STORE_UNREACHABLE};
+    return catalogue_page(link);
+}
+
+void store_page_free(StorePage* page) {
+    catalogue_page_free(page);
 }
 
 bool store_installed_current(const StoreCart* cart) {

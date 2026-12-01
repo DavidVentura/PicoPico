@@ -1,27 +1,82 @@
-// The catalogue of carts the console can download: <url>/<abi>/index.json lists the carts built for this
-// firmware's console API, each at <url>/<abi>/<id>.cart (scripts/serve_carts.py serves or exports one).
-#include "cJSON.h"
+// The catalogue of carts the console can download, in scripts/serve_carts.py's binary format: for this firmware's
+// console API, <url>/<abi>/index.bin says how many carts there are and links to the first page and to the page each
+// starting letter is on, and each page lists carts with their covers and links to its neighbours. A cart file is
+// <url>/<abi>/<id>.cart.
 #include "cart_store.h"
+#include "miniz.h"
 
 extern const uint32_t cart_vector[];
 
-// a cart file is a few hundred KB at most; the index a few KB
-#define CATALOGUE_INDEX_LIMIT (64 * 1024)
+// a page is a few covers' worth, the index a few hundred bytes, a cart file a few hundred KB at most
+#define CATALOGUE_INDEX_LIMIT (4 * 1024)
+#define CATALOGUE_PAGE_LIMIT (128 * 1024)
 #define CATALOGUE_CART_LIMIT (1024 * 1024)
+#define CATALOGUE_FIELD_LEN 32
+
+_Static_assert(STORE_ID_MAX == CATALOGUE_FIELD_LEN && STORE_NAME_MAX == CATALOGUE_FIELD_LEN,
+               "a cart's id and name fill their fields with room for the NUL");
 _Static_assert(STORE_ID_MAX == CART_ID_LEN, "catalogue ids are cart store ids");
 
+// Reads a downloaded file front to back; any read past its end, or of a field that doesn't hold what it should,
+// marks the whole file bad.
 typedef struct {
-    StoreCart* carts;
-    uint16_t count;
-} Catalogue;
+    const uint8_t* data;
+    uint32_t size, at;
+    bool bad;
+} Reader;
 
-typedef enum { CATALOGUE_OK, CATALOGUE_NO_URL, CATALOGUE_UNREADABLE, CATALOGUE_FETCH } CatalogueResult;
+static const uint8_t* read_bytes(Reader* r, uint32_t n) {
+    if (r->bad || n > r->size - r->at) {
+        r->bad = true;
+        return NULL;
+    }
+    const uint8_t* at = r->data + r->at;
+    r->at += n;
+    return at;
+}
 
-// a fetched catalogue, or why there is none: fetch holds the download's result for CATALOGUE_FETCH
-typedef struct {
-    CatalogueResult result;
-    FetchResult fetch;
-} CatalogueStatus;
+static uint32_t read_uint(Reader* r, uint8_t width) {
+    const uint8_t* at = read_bytes(r, width);
+    uint32_t value = 0;
+    for (uint8_t i = 0; at != NULL && i < width; i++) value |= (uint32_t)at[i] << (8 * i);
+    return value;
+}
+
+// a link the catalogue gave, relative to its directory: printable, and with no way out of it; empty for none
+static void read_link(Reader* r, char out[STORE_LINK_MAX + 1]) {
+    uint8_t len = read_uint(r, 1);
+    const uint8_t* text = read_bytes(r, len);
+    out[0] = 0;
+    if (text == NULL || len > STORE_LINK_MAX) {
+        r->bad = true;
+        return;
+    }
+    for (uint8_t i = 0; i < len; i++) {
+        if (text[i] <= ' ' || text[i] > '~') r->bad = true;
+    }
+    memcpy(out, text, len);
+    out[len] = 0;
+    if (len > 0 && (out[0] == '/' || strstr(out, "..") || strstr(out, "://"))) r->bad = true;
+}
+
+// a NUL-padded field, which must leave room for its NUL
+static void read_field(Reader* r, char out[CATALOGUE_FIELD_LEN + 1]) {
+    const uint8_t* field = read_bytes(r, CATALOGUE_FIELD_LEN);
+    out[0] = 0;
+    if (field == NULL) return;
+    if (memchr(field, 0, CATALOGUE_FIELD_LEN) == NULL) {
+        r->bad = true;
+        return;
+    }
+    memcpy(out, field, CATALOGUE_FIELD_LEN);
+    out[CATALOGUE_FIELD_LEN] = 0;
+}
+
+static bool read_magic(Reader* r, const char magic[4]) {
+    const uint8_t* at = read_bytes(r, 4);
+    if (at != NULL && memcmp(at, magic, 4) != 0) r->bad = true;
+    return !r->bad;
+}
 
 static bool catalogue_url(char* out, size_t size, const char* file) {
     char base[CATALOGUE_URL_MAX];
@@ -30,57 +85,111 @@ static bool catalogue_url(char* out, size_t size, const char* file) {
     return true;
 }
 
-// parses the index whole: an entry missing a field, or with one of the wrong kind, makes the index unreadable
-static bool catalogue_parse(const char* text, Catalogue* out) {
-    cJSON* root = cJSON_Parse(text);
-    const cJSON* carts = cJSON_GetObjectItemCaseSensitive(root, "carts");
-    if (!cJSON_IsArray(carts)) {
-        cJSON_Delete(root);
+// fetches a catalogue file; on failure, why in *state
+static bool catalogue_file(const char* file, uint32_t limit, HttpBody* body, StoreState* state) {
+    char url[CATALOGUE_URL_MAX + STORE_LINK_MAX + 16];
+    if (!catalogue_url(url, sizeof(url), file)) {
+        *state = STORE_NO_CATALOGUE;
         return false;
     }
-    uint16_t count = cJSON_GetArraySize(carts);
-    StoreCart* parsed = calloc(MAX(count, 1), sizeof(StoreCart));
-    assert(parsed != NULL);
-    for (uint16_t i = 0; i < count; i++) {
-        const cJSON* entry = cJSON_GetArrayItem(carts, i);
-        const cJSON* id = cJSON_GetObjectItemCaseSensitive(entry, "id");
-        const cJSON* name = cJSON_GetObjectItemCaseSensitive(entry, "name");
-        const cJSON* size = cJSON_GetObjectItemCaseSensitive(entry, "size");
-        const cJSON* crc = cJSON_GetObjectItemCaseSensitive(entry, "crc32");
-        const cJSON* label = cJSON_GetObjectItemCaseSensitive(entry, "label");
-        if (!cJSON_IsString(id) || !cJSON_IsString(name) || !cJSON_IsNumber(size) || !cJSON_IsNumber(crc) ||
-            !cJSON_IsBool(label) ||
-            strlen(id->valuestring) > CART_ID_LEN) {
-            free(parsed);
-            cJSON_Delete(root);
-            return false;
-        }
-        snprintf(parsed[i].id, sizeof(parsed[i].id), "%s", id->valuestring);
-        snprintf(parsed[i].name, sizeof(parsed[i].name), "%s", name->valuestring);
-        parsed[i].size = (uint32_t)size->valuedouble;
-        parsed[i].crc32 = (uint32_t)crc->valuedouble;
-        parsed[i].has_label = cJSON_IsTrue(label);
+    if (network_fetch(url, limit, body, NULL) != FETCH_OK) {
+        *state = STORE_FAILED;
+        return false;
     }
-    cJSON_Delete(root);
-    *out = (Catalogue){parsed, count};
     return true;
 }
 
-CatalogueStatus catalogue_fetch(Catalogue* out) {
-    *out = (Catalogue){0};
-    char url[CATALOGUE_URL_MAX + 64];
-    if (!catalogue_url(url, sizeof(url), "index.json")) return (CatalogueStatus){CATALOGUE_NO_URL, FETCH_OK};
+StoreIndex catalogue_index(void) {
+    StoreIndex index = {0};
     HttpBody body;
-    FetchResult fetched = network_fetch(url, CATALOGUE_INDEX_LIMIT, &body, NULL);
-    if (fetched != FETCH_OK) return (CatalogueStatus){CATALOGUE_FETCH, fetched};
-    bool parsed = catalogue_parse((const char*)body.data, out);
+    if (!catalogue_file("index.bin", CATALOGUE_INDEX_LIMIT, &body, &index.state)) return index;
+    Reader r = {.data = body.data, .size = body.size};
+    if (read_magic(&r, "PCI1")) {
+        index.count = read_uint(&r, 2);
+        read_link(&r, index.first);
+        index.letter_count = read_uint(&r, 1);
+        if (index.letter_count > STORE_LETTERS_MAX || index.first[0] == 0) r.bad = true;
+    }
+    index.letters = calloc(MAX(index.letter_count, 1), sizeof(StoreLetter));
+    assert(index.letters != NULL);
+    if (!r.bad) {
+        for (uint8_t i = 0; !r.bad && i < index.letter_count; i++) {
+            const uint8_t* letter = read_bytes(&r, 1);
+            index.letters[i].letter = letter ? (char)*letter : 0;
+            read_link(&r, index.letters[i].page);
+            if (index.letters[i].page[0] == 0) r.bad = true;
+        }
+    }
     free(body.data);
-    return (CatalogueStatus){parsed ? CATALOGUE_OK : CATALOGUE_UNREADABLE, FETCH_OK};
+    if (r.bad) {
+        free(index.letters);
+        return (StoreIndex){.state = STORE_FAILED};
+    }
+    index.state = STORE_READY;
+    return index;
 }
 
-void catalogue_free(Catalogue* catalogue) {
-    free(catalogue->carts);
-    *catalogue = (Catalogue){0};
+void catalogue_index_free(StoreIndex* index) {
+    free(index->letters);
+    *index = (StoreIndex){.state = STORE_FAILED};
+}
+
+void catalogue_page_free(StorePage* page) {
+    for (uint8_t i = 0; i < page->count; i++) free(page->carts[i].cover);
+    free(page->carts);
+    *page = (StorePage){.state = STORE_FAILED};
+}
+
+// a cover: zlib of STORE_COVER_BYTES, or none for an empty one
+static uint8_t* read_cover(Reader* r) {
+    uint16_t len = read_uint(r, 2);
+    const uint8_t* packed = read_bytes(r, len);
+    if (packed == NULL || len == 0) return NULL;
+    uint8_t* pixels = heap_caps_malloc(STORE_COVER_BYTES, MALLOC_CAP_SPIRAM);
+    tinfl_decompressor* inflater = heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_SPIRAM);
+    assert(pixels != NULL && inflater != NULL);
+    tinfl_init(inflater);
+    size_t in = len, out = STORE_COVER_BYTES;
+    tinfl_status status = tinfl_decompress(inflater, packed, &in, pixels, pixels, &out,
+                                           TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    free(inflater);
+    if (status != TINFL_STATUS_DONE || out != STORE_COVER_BYTES) {
+        free(pixels);
+        r->bad = true;
+        return NULL;
+    }
+    return pixels;
+}
+
+StorePage catalogue_page(const char* link) {
+    StorePage page = {0};
+    HttpBody body;
+    if (!catalogue_file(link, CATALOGUE_PAGE_LIMIT, &body, &page.state)) return page;
+    Reader r = {.data = body.data, .size = body.size};
+    uint8_t count = 0;
+    if (read_magic(&r, "PCP1")) {
+        read_link(&r, page.prev);
+        read_link(&r, page.next);
+        count = read_uint(&r, 1);
+    }
+    page.carts = calloc(MAX(count, 1), sizeof(StoreCart));
+    assert(page.carts != NULL);
+    for (uint8_t i = 0; !r.bad && i < count; i++) {
+        StoreCart* cart = &page.carts[page.count++];
+        read_field(&r, cart->id);
+        read_field(&r, cart->name);
+        cart->size = read_uint(&r, 4);
+        cart->crc32 = read_uint(&r, 4);
+        cart->cover = read_cover(&r);
+        if (cart->id[0] == 0) r.bad = true;
+    }
+    free(body.data);
+    if (r.bad) {
+        catalogue_page_free(&page);
+        return (StorePage){.state = STORE_FAILED};
+    }
+    page.state = STORE_READY;
+    return page;
 }
 
 typedef enum { DOWNLOAD_OK, DOWNLOAD_FETCH, DOWNLOAD_DAMAGED, DOWNLOAD_INSTALL } DownloadResult;
@@ -91,11 +200,11 @@ typedef struct {
     CartInstallResult install;
 } DownloadStatus;
 
-// downloads a cart the catalogue lists, checks it is the file the index describes, and installs it
+// downloads a cart the catalogue lists, checks it is the file the page describes, and installs it
 DownloadStatus catalogue_install(const StoreCart* cart, void (*progress)(uint32_t got, uint32_t total)) {
     char file[CART_ID_LEN + 8];
     snprintf(file, sizeof(file), "%s.cart", cart->id);
-    char url[CATALOGUE_URL_MAX + 64];
+    char url[CATALOGUE_URL_MAX + STORE_LINK_MAX + 16];
     assert(catalogue_url(url, sizeof(url), file));
     HttpBody body;
     FetchResult fetched = network_fetch(url, CATALOGUE_CART_LIMIT, &body, progress);
@@ -108,16 +217,6 @@ DownloadStatus catalogue_install(const StoreCart* cart, void (*progress)(uint32_
     CartInstallResult installed = cart_store_install(cart->id, body.data, body.size, &offset);
     free(body.data);
     return (DownloadStatus){installed == INSTALL_OK ? DOWNLOAD_OK : DOWNLOAD_INSTALL, FETCH_OK, installed};
-}
-
-const char* catalogue_status_text(CatalogueStatus status) {
-    switch (status.result) {
-        case CATALOGUE_OK: return "ok";
-        case CATALOGUE_NO_URL: return "no catalogue set";
-        case CATALOGUE_UNREADABLE: return "the catalogue can't be read";
-        case CATALOGUE_FETCH: return network_fetch_text(status.fetch);
-    }
-    abort();
 }
 
 const char* catalogue_download_text(DownloadStatus status) {

@@ -151,7 +151,104 @@ static void console_install(char* args) {
     free(file);
 }
 
+static const char* network_state_text(NetworkState state) {
+    switch (state) {
+        case NETWORK_OFF: return "off";
+        case NETWORK_CONNECTED: return "connected";
+        case NETWORK_NO_CREDENTIALS: return "no network set";
+        case NETWORK_FAILED: return "couldn't connect";
+    }
+    abort();
+}
+
+static void console_progress(uint32_t got, uint32_t total) {
+    static uint32_t reported;
+    // a line per quarter, and a fresh count for each download
+    if (got * 4 / total != reported * 4 / total || got < reported) printf("fetch: %lu of %lu\n", (unsigned long)got, (unsigned long)total);
+    reported = got;
+}
+
+// wifi: status; wifi set SSID PASSWORD (the SSID without spaces; the password is the rest of the line); wifi up;
+// wifi down. catalogue URL sets where carts come from; catalogue lists it; fetch ID downloads and installs a cart.
+static bool console_network(char* line) {
+    if (strcmp(line, "wifi") == 0) {
+        WifiCredentials credentials;
+        bool set = network_credentials(&credentials);
+        printf("wifi: %s, network %s, address %s\n", network_state_text(network_state), set ? credentials.ssid : "-",
+               network_ip()[0] ? network_ip() : "-");
+        return true;
+    }
+    if (strncmp(line, "wifi set ", 9) == 0) {
+        char* ssid = line + 9;
+        char* space = strchr(ssid, ' ');
+        if (space == NULL) {
+            printf("wifi: expected SSID PASSWORD\n");
+            return true;
+        }
+        *space = 0;
+        WifiCredentials credentials = {0};
+        if (strlen(ssid) >= sizeof(credentials.ssid) || strlen(space + 1) >= sizeof(credentials.password)) {
+            printf("wifi: SSID or password too long\n");
+            return true;
+        }
+        strcpy(credentials.ssid, ssid);
+        strcpy(credentials.password, space + 1);
+        network_credentials_save(&credentials);
+        printf("wifi: saved %s\n", credentials.ssid);
+        return true;
+    }
+    if (strcmp(line, "wifi up") == 0) {
+        NetworkState state = network_connect(20000);
+        printf("wifi: %s %s\n", network_state_text(state), network_ip());
+        return true;
+    }
+    if (strcmp(line, "wifi down") == 0) {
+        network_disconnect();
+        printf("wifi: off\n");
+        return true;
+    }
+    if (strncmp(line, "catalogue ", 10) == 0) {
+        if (strlen(line + 10) >= CATALOGUE_URL_MAX) {
+            printf("catalogue: URL too long\n");
+            return true;
+        }
+        network_catalogue_url_save(line + 10);
+        printf("catalogue: %s\n", line + 10);
+        return true;
+    }
+    if (strcmp(line, "catalogue") == 0 || strncmp(line, "fetch ", 6) == 0) {
+        Catalogue catalogue;
+        CatalogueStatus status = catalogue_fetch(&catalogue);
+        if (status.result != CATALOGUE_OK) {
+            printf("catalogue: %s\n", catalogue_status_text(status));
+            return true;
+        }
+        if (line[0] == 'c') {
+            for (uint16_t i = 0; i < catalogue.count; i++) {
+                const CatalogueCart* c = &catalogue.carts[i];
+                printf("catalogue %s %lu %08lx %s\n", c->id, (unsigned long)c->size, (unsigned long)c->crc32, c->name);
+            }
+            printf("catalogue end\n");
+            catalogue_free(&catalogue);
+            return true;
+        }
+        const CatalogueCart* wanted = NULL;
+        for (uint16_t i = 0; i < catalogue.count; i++) {
+            if (strcmp(catalogue.carts[i].id, line + 6) == 0) wanted = &catalogue.carts[i];
+        }
+        if (wanted == NULL) {
+            printf("fetch: %s isn't in the catalogue\n", line + 6);
+        } else {
+            printf("fetch: %s\n", catalogue_download_text(catalogue_install(wanted, console_progress)));
+        }
+        catalogue_free(&catalogue);
+        return true;
+    }
+    return false;
+}
+
 static void console_command(char* line) {
+    if (console_network(line)) return;
     if (strcmp(line, "carts") == 0) {
         uint32_t count;
         cart_dir_entry* entries = cart_store_entries(&count);
@@ -292,7 +389,8 @@ void debug_console_start() {
     // the driver makes reads block; output keeps going through the same UART
     // room for a cart file's bytes to wait while the console is busy
     ESP_ERROR_CHECK(uart_driver_install(CONSOLE_UART, 8192, 0, 0, NULL, 0));
-    xTaskCreatePinnedToCore(console_task, "console", 3072, NULL, 1, NULL, 1);
+    // downloads run here, and the HTTP client and the catalogue's parser need the room
+    xTaskCreatePinnedToCore(console_task, "console", 6144, NULL, 1, NULL, 1);
 }
 
 // the remote buttons for this input poll, each bit one of buttons[]
@@ -320,6 +418,9 @@ void debug_console_frame(uint32_t update_us, uint32_t draw_us, uint32_t idle_us)
     printf("perf: update %lu us, draw %lu us, idle %lu us per frame; free internal %u, psram %u\n",
            (unsigned long)(update / frames), (unsigned long)(draw / frames), (unsigned long)(idle / frames),
            heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    printf("placement: largest internal block %u, hot arrays in psram %u, tables internal %u of %u\n",
+           heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), rt_debug_hot_external(), rt_debug_tables_internal(),
+           rt_debug_tables_used());
     update = draw = idle = 0;
     frames = 0;
 }

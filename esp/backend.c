@@ -164,6 +164,8 @@ static void speaker_apply(SpeakerTuning tuning) {
     gpio_set_drive_capability(CONFIG_GPIO_SPEAKER_INVERTED, tuning.drive);
 }
 
+#include "network.c"
+#include "catalogue.c"
 #include "debug_console.c"
 
 static void speaker_pin(gpio_num_t pin, bool inverted, bool playing) {

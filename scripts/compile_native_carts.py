@@ -1,4 +1,5 @@
 import argparse
+import resource
 import sys
 import zlib
 from pathlib import Path
@@ -10,6 +11,9 @@ sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
 from lbw.compile import compile_source  # noqa: E402
 
 CONSOLE_API = (PICOPICO / "src" / "console_api.h", "CONSOLE_API", "p8_", "CONSOLE_DIRECT_API")
+# carts compile in well under this; an analysis that blows up fails the build here instead of exhausting the
+# machine's memory, as a parallel build compiles several carts at once
+COMPILE_MEMORY_LIMIT = 3 << 30
 
 
 def cart_lua(cart: Path) -> str:
@@ -54,10 +58,19 @@ def main():
     p.add_argument('carts', nargs='+', type=Path)
     args = p.parse_args()
 
+    # only Linux enforces an address space limit
+    if sys.platform == 'linux':
+        _, hard = resource.getrlimit(resource.RLIMIT_AS)
+        limit = COMPILE_MEMORY_LIMIT if hard == resource.RLIM_INFINITY else min(COMPILE_MEMORY_LIMIT, hard)
+        resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for cart in args.carts:
         out = args.out_dir / f'{cart_identifier(cart)}.c'
-        out.write_text(compile_source(cart_lua(cart), [CONSOLE_API], source_name=f"{cart.stem}.lua") + cart_assets(cart))
+        try:
+            generated = compile_source(cart_lua(cart), [CONSOLE_API], source_name=f"{cart.stem}.lua")
+        except MemoryError:
+            sys.exit(f'{cart}: compiling it needed more than {COMPILE_MEMORY_LIMIT >> 30}GB')
+        out.write_text(generated + cart_assets(cart))
         print(f'{cart} -> {out}', file=sys.stderr)
 
 

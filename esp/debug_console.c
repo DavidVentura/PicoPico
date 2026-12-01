@@ -250,18 +250,21 @@ static void console_command(char* line) {
         return;
     }
     if (strcmp(line, "shot") == 0) {
-        // read while the game keeps drawing, so a row can mix two frames; good enough to see what's on screen
+        // the last frame sent to the panel, as it was flipped; holding the snapshot keeps the next flip from
+        // replacing it mid-read, where the live screen would show a frame the cart is still drawing
+        xSemaphoreTake(snapshot_free, portMAX_DELAY);
         printf("shot:");
-        for (uint8_t i = 0; i < 16; i++) printf(" %04x", palette[i]);
+        for (uint8_t i = 0; i < 16; i++) printf(" %04x", palette_snapshot[i]);
         printf("\n");
         for (uint8_t y = 0; y < SCREEN_HEIGHT; y++) {
             for (uint8_t x = 0; x < SCREEN_WIDTH; x += 2) {
-                uint8_t mode = drawstate.screen_mode;
-                printf("%02x", shown_pixel(frontbuffer, mode, x, y) | shown_pixel(frontbuffer, mode, x + 1, y) << 4);
+                uint8_t mode = screen_mode_snapshot;
+                printf("%02x", shown_pixel(frame_snapshot, mode, x, y) | shown_pixel(frame_snapshot, mode, x + 1, y) << 4);
             }
             printf("\n");
         }
         printf("shot end\n");
+        xSemaphoreGive(snapshot_free);
         return;
     }
     printf("console: unknown command '%s'\n", line);

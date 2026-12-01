@@ -157,8 +157,16 @@ void p8_ls(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
 
 // ---- drawing ----
 
+static void clip_reset(void) {
+    drawstate.clip_x = 0;
+    drawstate.clip_y = 0;
+    drawstate.clip_w = SCREEN_WIDTH;
+    drawstate.clip_h = SCREEN_HEIGHT;
+}
+
 void p8_cls(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     gfx_cls(rt_arg_opt_int(args, nargs, 0, 0));
+    clip_reset();
     drawstate.cursor_x = 0;
     drawstate.cursor_y = 0;
     ram[PRINT_MARGIN - 0x4300] = 0;
@@ -280,12 +288,35 @@ static uint8_t color_arg(const rt_value* args, uint16_t nargs, uint8_t i, uint8_
     return rt_arg_opt_int(args, nargs, i, fallback) & 0x0f;
 }
 
-// a shape's color argument: the low nibble is the color, the high one the secondary color fillp patterns use
+#define FILL_FLAGS_REGISTER 0x5f34
+
+// what a shape's color argument asks for: the color, and whether a filled shape covers everything but itself
+typedef struct {
+    uint8_t color;
+    bool inverted;
+} Pen;
+
+// A shape's color argument: the low nibble is the color, the next the secondary color fill patterns use. With
+// 0x5f34 bit 0x1, an argument with 0x1000.0000 set also sets the fill pattern, which stays like fillp's: the
+// pattern in its fraction and the transparency, sprite and global palette flags in 0x0700.0000. With bit 0x2,
+// 0x1800.0000 inverts circfill, ovalfill, rectfill and rrectfill.
+static Pen pen_arg(const rt_value* args, uint16_t nargs, uint8_t i) {
+    uint32_t bits = (uint32_t)rt_arg_opt_num(args, nargs, i, (fix32_t){.bits = drawstate.pen_color << 16}).bits;
+    uint8_t flags = ram[FILL_FLAGS_REGISTER - 0x4300];
+    if ((flags & 0x1) && (bits & 0x10000000)) {
+        uint16_t pattern = bits & 0xffff;
+        uint16_t fraction = (bits >> 24 & 1) << 15 | (bits >> 25 & 1) << 14 | (bits >> 26 & 1) << 13;
+        drawstate.fill_pattern = pattern;
+        drawstate.fill_value = (int32_t)((uint32_t)pattern << 16 | fraction);
+        drawstate.fill_transparent = (fraction & 0x8000) != 0;
+    }
+    drawstate.fill_secondary = (bits >> 20) & 0x0f;
+    drawstate.pen_color = (bits >> 16) & 0x0f;
+    return (Pen){drawstate.pen_color, (flags & 0x2) && (bits & 0x18000000) == 0x18000000};
+}
+
 static uint8_t pen(const rt_value* args, uint16_t nargs, uint8_t i) {
-    int16_t raw = rt_arg_opt_int(args, nargs, i, drawstate.pen_color);
-    drawstate.fill_secondary = (raw >> 4) & 0x0f;
-    drawstate.pen_color = raw & 0x0f;
-    return drawstate.pen_color;
+    return pen_arg(args, nargs, i).color;
 }
 
 void p8_line(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -321,8 +352,10 @@ void p8_rect(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 void p8_rectfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t x0 = rt_arg_opt_int(args, nargs, 0, 0), y0 = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0), y1 = rt_arg_opt_int(args, nargs, 3, 0);
-    uint8_t color = pen(args, nargs, 4);
-    gfx_rectfill(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, color);
+    Pen p = pen_arg(args, nargs, 4);
+    if (p.inverted) inverted_begin();
+    gfx_rectfill(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, p.color);
+    if (p.inverted) inverted_end(p.color);
     ret_none(out, nout);
 }
 
@@ -330,8 +363,11 @@ static void rounded_rect(rt_value* out, uint8_t nout, const rt_value* args, uint
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t w = rt_arg_opt_int(args, nargs, 2, 0), h = rt_arg_opt_int(args, nargs, 3, 0);
     int16_t r = rt_arg_opt_int(args, nargs, 4, 0);
-    uint8_t color = pen(args, nargs, 5);
-    gfx_rrect(x - drawstate.camera_x, y - drawstate.camera_y, w, h, r, color, fill);
+    Pen p = pen_arg(args, nargs, 5);
+    bool inverted = fill && p.inverted;
+    if (inverted) inverted_begin();
+    gfx_rrect(x - drawstate.camera_x, y - drawstate.camera_y, w, h, r, p.color, fill);
+    if (inverted) inverted_end(p.color);
     ret_none(out, nout);
 }
 
@@ -358,8 +394,15 @@ void p8_circ(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 void p8_circfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t r = rt_arg_opt_int(args, nargs, 2, 4);
-    uint8_t color = pen(args, nargs, 3);
-    gfx_circlefill(x-drawstate.camera_x, y-drawstate.camera_y, r, color);
+    Pen p = pen_arg(args, nargs, 3);
+    // a negative radius draws nothing, inverted or not
+    if (r < 0) {
+        ret_none(out, nout);
+        return;
+    }
+    if (p.inverted) inverted_begin();
+    gfx_circlefill(x-drawstate.camera_x, y-drawstate.camera_y, r, p.color);
+    if (p.inverted) inverted_end(p.color);
     ret_none(out, nout);
 }
 
@@ -374,8 +417,10 @@ void p8_oval(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 void p8_ovalfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t x0 = rt_arg_opt_int(args, nargs, 0, 0), y0 = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0), y1 = rt_arg_opt_int(args, nargs, 3, 0);
-    uint8_t color = pen(args, nargs, 4);
-    gfx_ovalfill(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, color);
+    Pen p = pen_arg(args, nargs, 4);
+    if (p.inverted) inverted_begin();
+    gfx_ovalfill(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, p.color);
+    if (p.inverted) inverted_end(p.color);
     ret_none(out, nout);
 }
 
@@ -425,7 +470,9 @@ void p8_cursor(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
 
 void p8_color(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     uint8_t old_color = drawstate.pen_color;
-    drawstate.pen_color = color_arg(args, nargs, 0, 6);
+    // like a shape's color, it can carry a fill pattern; color() alone is 6
+    rt_value color = nargs > 0 ? args[0] : RT_INT(6);
+    pen_arg(&color, 1, 0);
     ret_int(out, nout, old_color);
 }
 
@@ -505,7 +552,8 @@ void p8_pset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 void p8_pget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0) - drawstate.camera_x;
     int16_t y = rt_arg_opt_int(args, nargs, 1, 0) - drawstate.camera_y;
-    if (x < 0 || y < 0 || x >= SCREEN_WIDTH || y >= SCREEN_HEIGHT) {
+    // pixels outside the clip rectangle read as 0
+    if (clipped(x, y)) {
         ret_int(out, nout, 0);
         return;
     }
@@ -533,25 +581,29 @@ void p8_camera(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
     ret_int(out, nout, old_x);
 }
 
+// clip(x, y, w, h, [clip_previous]): in screen coordinates and kept on the screen; clip_previous narrows the
+// current rectangle to its overlap with this one
 void p8_clip(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     if (nargs == 0) {
-        drawstate.clip_x = 0;
-        drawstate.clip_y = 0;
-        drawstate.clip_w = SCREEN_WIDTH;
-        drawstate.clip_h = SCREEN_HEIGHT;
+        clip_reset();
         ret_none(out, nout);
         return;
     }
-    uint8_t x = rt_arg_opt_int(args, nargs, 0, 0);
-    uint8_t y = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
+    int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t x0 = MAX(x, 0), y0 = MAX(y, 0);
+    int16_t x1 = MIN(x + rt_arg_opt_int(args, nargs, 2, SCREEN_WIDTH), SCREEN_WIDTH);
+    int16_t y1 = MIN(y + rt_arg_opt_int(args, nargs, 3, SCREEN_HEIGHT), SCREEN_HEIGHT);
     if (rt_arg_opt_bool(args, nargs, 4, false)) {
-        x += drawstate.clip_x;
-        y += drawstate.clip_y;
+        x0 = MAX(x0, drawstate.clip_x);
+        y0 = MAX(y0, drawstate.clip_y);
+        x1 = MIN(x1, drawstate.clip_x + drawstate.clip_w);
+        y1 = MIN(y1, drawstate.clip_y + drawstate.clip_h);
     }
-    drawstate.clip_x = x;
-    drawstate.clip_y = y;
-    drawstate.clip_w = rt_arg_opt_int(args, nargs, 2, SCREEN_WIDTH);
-    drawstate.clip_h = rt_arg_opt_int(args, nargs, 3, SCREEN_HEIGHT);
+    drawstate.clip_x = x0;
+    drawstate.clip_y = y0;
+    drawstate.clip_w = MAX(x1 - x0, 0);
+    drawstate.clip_h = MAX(y1 - y0, 0);
     ret_none(out, nout);
 }
 

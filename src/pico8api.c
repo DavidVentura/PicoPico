@@ -8,6 +8,22 @@
 void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t color);
 
 // callers have to ensure this is not called with x > SCREEN_WIDTH or y > SCREEN_HEIGHT
+// the clip rectangle, as screen bounds with the right and bottom exclusive: nothing is drawn outside it
+typedef struct {
+    int16_t x0, y0, x1, y1;
+} ClipBounds;
+
+static inline ClipBounds clip_bounds(void) {
+    return (ClipBounds){drawstate.clip_x, drawstate.clip_y,
+                        MIN(drawstate.clip_x + drawstate.clip_w, SCREEN_WIDTH),
+                        MIN(drawstate.clip_y + drawstate.clip_h, SCREEN_HEIGHT)};
+}
+
+static inline bool clipped(int16_t x, int16_t y) {
+    ClipBounds c = clip_bounds();
+    return x < c.x0 || x >= c.x1 || y < c.y0 || y >= c.y1;
+}
+
 void put_pixel(uint8_t x, uint8_t y, palidx_t p){
     if (x&0x1) {
         draw_target[(y*SCREEN_WIDTH/2+x/2)] &= 0x0f;
@@ -21,9 +37,10 @@ void put_pixel(uint8_t x, uint8_t y, palidx_t p){
 // a horizontal run of one color: clipped once and written two pixels per byte, which is how every filled
 // shape draws; plotting each pixel costs a bounds check, a palette lookup and a nibble read-modify-write
 void fill_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
-    if (y < 0 || y >= SCREEN_HEIGHT) return;
-    x0 = MAX(x0, 0);
-    x1 = MIN(x1, SCREEN_WIDTH - 1);
+    ClipBounds clip = clip_bounds();
+    if (y < clip.y0 || y >= clip.y1) return;
+    x0 = MAX(x0, clip.x0);
+    x1 = MIN(x1, clip.x1 - 1);
     if (x0 > x1) return;
     uint8_t c = pal_map[color];
     uint8_t* row = &draw_target[y * SCREEN_WIDTH / 2];
@@ -55,15 +72,51 @@ static void sprite_colors(uint8_t lut[16], int paletteIdx) {
 }
 
 void guarded_put_pixel(int16_t x, int16_t y, palidx_t p){
-	if(x>=0&&x<SCREEN_WIDTH && y<SCREEN_HEIGHT&&y>=0) {
-		put_pixel(x, y, p);
-	}
+	if (!clipped(x, y)) put_pixel(x, y, p);
+}
+
+// Inverted fills (0x5f34): while a filled shape is drawn its rows are only measured, then everything inside the
+// clip but the shape is filled. Each of these shapes covers one run per row.
+static bool inverting;
+static int16_t inverted_left[SCREEN_HEIGHT], inverted_right[SCREEN_HEIGHT];
+
+static void inverted_note(int16_t x0, int16_t x1, int16_t y) {
+    if (y < 0 || y >= SCREEN_HEIGHT) return;
+    inverted_left[y] = MIN(inverted_left[y], x0);
+    inverted_right[y] = MAX(inverted_right[y], x1);
+}
+
+void inverted_begin(void) {
+    inverting = true;
+    for (int16_t y = 0; y < SCREEN_HEIGHT; y++) {
+        inverted_left[y] = INT16_MAX;
+        inverted_right[y] = INT16_MIN;
+    }
+}
+
+void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color);
+
+void inverted_end(palidx_t color) {
+    inverting = false;
+    ClipBounds clip = clip_bounds();
+    for (int16_t y = clip.y0; y < clip.y1; y++) {
+        if (inverted_left[y] > inverted_right[y]) {
+            shape_span(clip.x0, clip.x1 - 1, y, color);
+            continue;
+        }
+        shape_span(clip.x0, inverted_left[y] - 1, y, color);
+        shape_span(inverted_right[y] + 1, clip.x1 - 1, y, color);
+    }
 }
 
 // a shape's pixel under the fill pattern, which is aligned to the screen; sprites and text don't go through
 // here, since fillp doesn't apply to them
 void shape_pixel(int16_t x, int16_t y, palidx_t color) {
-    if (x < 0 || x >= SCREEN_WIDTH || y < 0 || y >= SCREEN_HEIGHT) return;
+    if (inverting) {
+        inverted_note(x, x, y);
+        return;
+    }
+    if (clipped(x, y)) return;
     if (drawstate.fill_pattern >> (15 - ((y & 3) * 4 + (x & 3))) & 1) {
         if (drawstate.fill_transparent) return;
         color = drawstate.fill_secondary;
@@ -72,11 +125,16 @@ void shape_pixel(int16_t x, int16_t y, palidx_t color) {
 }
 
 void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
+    if (inverting) {
+        inverted_note(x0, x1, y);
+        return;
+    }
     if (drawstate.fill_pattern == 0) {
         fill_span(x0, x1, y, color);
         return;
     }
-    for (int16_t x = MAX(x0, 0); x <= MIN(x1, SCREEN_WIDTH - 1); x++) shape_pixel(x, y, color);
+    ClipBounds clip = clip_bounds();
+    for (int16_t x = MAX(x0, clip.x0); x <= MIN(x1, clip.x1 - 1); x++) shape_pixel(x, y, color);
 }
 
 void gfx_ovalfill(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p){
@@ -157,48 +215,44 @@ void gfx_oval(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p){
    }
 }
 
-void gfx_circlefill(int16_t x, int16_t y, int16_t radius, palidx_t p){
+// Circles step around an octant with the midpoint algorithm, its error starting at 1 - r, which is what gives
+// pico-8's shapes; circfill spans between the points that circ plots
+void gfx_circlefill(int16_t cx, int16_t cy, int16_t radius, palidx_t p) {
     if (radius < 0) return;
-    int32_t r_sq = (int32_t)radius * radius;
-    // each row spans the pixels within the radius; going outwards from the middle the span only narrows
-    int16_t half = radius;
-    for (int16_t dy = 0; dy <= radius; dy++) {
-        while ((int32_t)half * half > r_sq - (int32_t)dy * dy) half--;
-        shape_span(x - half, x + half, y + dy, p);
-        if (dy) shape_span(x - half, x + half, y - dy, p);
+    int16_t x = radius, y = 0, err = 1 - radius;
+    while (x >= y) {
+        shape_span(cx - x, cx + x, cy + y, p);
+        shape_span(cx - x, cx + x, cy - y, p);
+        shape_span(cx - y, cx + y, cy + x, p);
+        shape_span(cx - y, cx + y, cy - x, p);
+        y++;
+        if (err < 0) {
+            err += 2 * y + 1;
+        } else {
+            x--;
+            err += 2 * (y - x) + 1;
+        }
     }
 }
 
-void gfx_circle(int32_t centreX, int32_t centreY, int32_t radius, palidx_t color){
-    const int32_t diameter = (radius * 2);
-
-    int32_t x = (radius - 1);
-    int32_t y = 0;
-    int32_t tx = 1;
-    int32_t ty = 1;
-    int32_t error = (tx - diameter);
-
+void gfx_circle(int32_t cx, int32_t cy, int32_t radius, palidx_t color) {
+    if (radius < 0) return;
+    int32_t x = radius, y = 0, err = 1 - radius;
     while (x >= y) {
-        //  Each of the following renders an octant of the circle
-        shape_pixel(centreX + x, centreY - y, color);
-        shape_pixel(centreX + x, centreY + y, color);
-        shape_pixel(centreX - x, centreY - y, color);
-        shape_pixel(centreX - x, centreY + y, color);
-        shape_pixel(centreX + y, centreY - x, color);
-        shape_pixel(centreX + y, centreY + x, color);
-        shape_pixel(centreX - y, centreY - x, color);
-        shape_pixel(centreX - y, centreY + x, color);
-
-        if (error <= 0) {
-            ++y;
-            error += ty;
-            ty += 2;
-        }
-
-        if (error > 0) {
-            --x;
-            tx += 2;
-            error += (tx - diameter);
+        shape_pixel(cx + x, cy + y, color);
+        shape_pixel(cx - x, cy + y, color);
+        shape_pixel(cx + x, cy - y, color);
+        shape_pixel(cx - x, cy - y, color);
+        shape_pixel(cx + y, cy + x, color);
+        shape_pixel(cx - y, cy + x, color);
+        shape_pixel(cx + y, cy - x, color);
+        shape_pixel(cx - y, cy - x, color);
+        y++;
+        if (err < 0) {
+            err += 2 * y + 1;
+        } else {
+            x--;
+            err += 2 * (y - x) + 1;
         }
     }
 }
@@ -208,12 +262,13 @@ void gfx_cls(palidx_t c) {
 }
 
 void gfx_rect(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t color) {
-    // the edges stay where they are when they're off screen; only what's on screen is drawn
-    for (int16_t x = MAX(x0, 0); x <= MIN(x2, SCREEN_WIDTH - 1); x++) {
+    // the edges stay where they are when they're clipped; only what's inside the clip is drawn
+    ClipBounds clip = clip_bounds();
+    for (int16_t x = MAX(x0, clip.x0); x <= MIN(x2, clip.x1 - 1); x++) {
         shape_pixel(x, y0, color);
         shape_pixel(x, y2, color);
     }
-    for (int16_t y = MAX(y0, 0); y <= MIN(y2, SCREEN_HEIGHT - 1); y++) {
+    for (int16_t y = MAX(y0, clip.y0); y <= MIN(y2, clip.y1 - 1); y++) {
         shape_pixel(x0, y, color);
         shape_pixel(x2, y, color);
     }
@@ -250,7 +305,8 @@ void gfx_rectfill(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t
     // this is _inclusive_, and pico-8 takes the corners in either order
     if (x0 > x2) { int16_t t = x0; x0 = x2; x2 = t; }
     if (y0 > y2) { int16_t t = y0; y0 = y2; y2 = t; }
-    for (int16_t y = MAX(y0, 0); y <= MIN(y2, SCREEN_HEIGHT - 1); y++) shape_span(x0, x2, y, color);
+    ClipBounds clip = clip_bounds();
+    for (int16_t y = MAX(y0, clip.y0); y <= MIN(y2, clip.y1 - 1); y++) shape_span(x0, x2, y, color);
 }
 
 // The screen pixel a shown pixel comes from under pico-8's screen transformation (0x5f2c): bit 7 flips or
@@ -409,12 +465,13 @@ static void print_glyph(PrintState* ps, uint8_t c) {
     if (!ps->custom_font && ps->scale_x == 1 && ps->scale_y == 1 && !ps->invert && ps->outline < 0
             && !ps->offset_x && !ps->offset_y) {
         uint8_t color = pal_map[ps->fg];
+        ClipBounds clip = clip_bounds();
         for (uint8_t row = 0; row < 6; row++) {
             int16_t y = ps->y + row;
-            if (y < 0 || y >= SCREEN_HEIGHT) continue;
+            if (y < clip.y0 || y >= clip.y1) continue;
             for (uint8_t bits = font_rows[c][row]; bits; bits &= bits - 1) {
                 int16_t x = ps->x + __builtin_ctz(bits);
-                if (x >= 0 && x < SCREEN_WIDTH) plot(x, y, color);
+                if (x >= clip.x0 && x < clip.x1) plot(x, y, color);
             }
         }
         print_underline(ps, advance);
@@ -652,8 +709,7 @@ void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t m
         // a cell is 8 map pixels, so the map pixel is the 16.16 position times 8
         int32_t px = mx.bits >> 13, py = my.bits >> 13;
         int32_t cx = px >> 3, cy = py >> 3;
-        bool on_screen = x0 >= 0 && x0 < SCREEN_WIDTH && y0 >= 0 && y0 < SCREEN_HEIGHT;
-        if (on_screen && cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
+        if (!clipped(x0, y0) && cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
             uint8_t sprite = map_data[cx + cy * 128];
             if (sprite != 0 && (graphics.game.flags[sprite] & layerFlags) == layerFlags) {
                 uint8_t c = lut[graphics.game.sprite_data[((sprite / 16) * 8 + (py & 7)) * 128 + (sprite % 16) * 8 + (px & 7)]];
@@ -671,8 +727,9 @@ void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t m
 
 void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0) {
     int16_t dx = x0 - drawstate.camera_x, dy = y0 - drawstate.camera_y;
-    int16_t xmin = MAX(0, -dx), xmax = MIN(8, SCREEN_WIDTH - dx);
-    int16_t ymin = MAX(0, -dy), ymax = MIN(8, SCREEN_HEIGHT - dy);
+    ClipBounds clip = clip_bounds();
+    int16_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(8, clip.x1 - dx);
+    int16_t ymin = MAX(0, clip.y0 - dy), ymax = MIN(8, clip.y1 - dy);
     if (xmin >= xmax || ymin >= ymax) return;
     uint8_t lut[16];
     sprite_colors(lut, -1);
@@ -693,8 +750,9 @@ void _render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0, i
     int16_t ph = MIN(fix32_ceil(fix32_mul(height, fix32_from_int8(8))).i, 128 - sy);
     int16_t dx = x0 - drawstate.camera_x;
     int16_t dy = y0 - drawstate.camera_y;
-    int16_t xmin = MAX(0, -dx), xmax = MIN(pw, SCREEN_WIDTH - dx);
-    int16_t ymin = MAX(0, -dy), ymax = MIN(ph, SCREEN_HEIGHT - dy);
+    ClipBounds clip = clip_bounds();
+    int16_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(pw, clip.x1 - dx);
+    int16_t ymin = MAX(0, clip.y0 - dy), ymax = MIN(ph, clip.y1 - dy);
 
     uint8_t lut[16];
     sprite_colors(lut, paletteIdx);
@@ -713,8 +771,9 @@ void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_
     if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
     int16_t screen_x0 = dx - drawstate.camera_x;
     int16_t screen_y0 = dy - drawstate.camera_y;
-    int16_t xmin = MAX(0, -screen_x0), xmax = MIN(dw, SCREEN_WIDTH - screen_x0);
-    int16_t ymin = MAX(0, -screen_y0), ymax = MIN(dh, SCREEN_HEIGHT - screen_y0);
+    ClipBounds clip = clip_bounds();
+    int16_t xmin = MAX(0, clip.x0 - screen_x0), xmax = MIN(dw, clip.x1 - screen_x0);
+    int16_t ymin = MAX(0, clip.y0 - screen_y0), ymax = MIN(dh, clip.y1 - screen_y0);
 
     uint8_t lut[16];
     sprite_colors(lut, -1);

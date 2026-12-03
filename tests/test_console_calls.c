@@ -373,9 +373,22 @@ static void check_console_nav(void) {
     assert(menu_step(&options, PAGE_OPTIONS, 0, NAV_PICK).outcome == MENU_STAY);
 }
 
+// sizes read the same everywhere, six characters wide whatever they are, and never smaller than they are
+static void check_size_text(void) {
+    assert(strcmp(size_text(0).text, "  0 KB") == 0);
+    assert(strcmp(size_text(1).text, "  1 KB") == 0);
+    assert(strcmp(size_text(99 * 1024 + 1).text, "100 KB") == 0);
+    assert(strcmp(size_text(999 * 1024).text, "999 KB") == 0);
+    assert(strcmp(size_text(999 * 1024 + 1).text, "1.0 MB") == 0);
+    assert(strcmp(size_text(0x2B0000).text, "2.7 MB") == 0);
+    assert(strcmp(size_text(16 * 1024 * 1024).text, " 16 MB") == 0);
+    assert(strcmp(size_text(UINT32_MAX).text, "4.0 GB") != 0 && strlen(size_text(UINT32_MAX).text) == 6);
+}
+
 int main(void) {
     engine_init();
     check_console_nav();
+    check_size_text();
     compare_clip_registers();
     compare_screen_modes();
     compare_btnp_repeat();

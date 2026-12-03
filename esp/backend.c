@@ -16,6 +16,7 @@
 #include "nvs_flash.h"
 #include "esp_wifi.h"
 #include <time.h>
+#include "miniz.h"
 
 // TX channel to the MAX98357 amp; MCLK stays unused, the amp derives its clock from BCLK
 static i2s_chan_handle_t audio_tx;
@@ -162,6 +163,22 @@ SpeakerTuning speaker_current_tuning(void) {
 static void speaker_apply(SpeakerTuning tuning) {
     gpio_set_drive_capability(CONFIG_GPIO_SPEAKER, tuning.drive);
     gpio_set_drive_capability(CONFIG_GPIO_SPEAKER_INVERTED, tuning.drive);
+}
+
+void* bulk_alloc(size_t size) {
+    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+}
+
+// the decompressor's state alone is 11KB, more than callers' stacks have
+bool inflate_exact(const uint8_t* packed, size_t packed_len, uint8_t* out, size_t len) {
+    tinfl_decompressor* inflater = heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_SPIRAM);
+    assert(inflater != NULL);
+    tinfl_init(inflater);
+    size_t in = packed_len, inflated = len;
+    tinfl_status status = tinfl_decompress(inflater, packed, &in, out, out, &inflated,
+                                           TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    free(inflater);
+    return status == TINFL_STATUS_DONE && inflated == len;
 }
 
 #include "network.c"

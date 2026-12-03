@@ -78,3 +78,60 @@ function(link_static_carts target variant carts)
 	file(CONFIGURE OUTPUT ${table} CONTENT "#include \"native_cart_static.h\"\n${decls}const StaticCart static_carts[] = {\n${entries}};\nconst size_t static_cart_count = ${count};\n" @ONLY)
 	target_sources(${target} PRIVATE ${table})
 endfunction()
+
+# Builds carts as cart files for a console on this machine that loads them into RAM (scripts/cart_file.py
+# --loaded), and the table of console functions their imports index. Position-independent, so a cart runs
+# wherever it's loaded; hidden symbols keep its own calls direct, which leaves only its pointers and its calls
+# into the console to relocate.
+function(loaded_carts files_var imports_var carts)
+	if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+		set(machine EM_X86_64)
+	elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+		set(machine EM_AARCH64)
+	else()
+		message(FATAL_ERROR "no cart machine for ${CMAKE_SYSTEM_PROCESSOR}")
+	endif()
+	set(dir ${CMAKE_CURRENT_BINARY_DIR}/carts)
+	file(MAKE_DIRECTORY ${dir})
+	file(GLOB headers ${PICOPICO_DIR}/lua-but-worse/rt/*.h ${PICOPICO_DIR}/src/console_api.h)
+	set(imports ${CMAKE_CURRENT_BINARY_DIR}/cart_imports.c)
+	if(NOT TARGET cart_imports_generated)
+		add_custom_command(OUTPUT ${imports} ${dir}/abi
+			COMMAND ${PYTHON3} scripts/cart_vector.py --imports ${imports} --machine ${machine} --abi-out ${dir}/abi
+			WORKING_DIRECTORY ${PICOPICO_DIR}
+			DEPENDS ${PICOPICO_DIR}/scripts/cart_vector.py ${headers}
+			VERBATIM)
+		add_custom_target(cart_imports_generated DEPENDS ${imports} ${dir}/abi)
+	endif()
+	list(TRANSFORM LBW_INCLUDE_DIRS PREPEND -I OUTPUT_VARIABLE includes)
+	set(files)
+	foreach(cart ${carts})
+		native_cart_sources(cart_c ${cart})
+		get_filename_component(id ${cart_c} NAME_WE)
+		set(so ${dir}/${id}.so)
+		set(file ${dir}/${id}.cart)
+		if(NOT TARGET loaded_cart_${id})
+			add_custom_command(OUTPUT ${file}
+				COMMAND ${CMAKE_C_COMPILER} -std=gnu11 -O2 -fPIC -fvisibility=hidden -fno-stack-protector -fno-plt
+					-ffunction-sections -fdata-sections ${includes} -c ${cart_c} -o ${so}.o
+				COMMAND ${CMAKE_C_COMPILER} -shared -nostdlib -Wl,-z,now -Wl,--gc-sections -Wl,-Bsymbolic
+					-Wl,-z,noseparate-code -Wl,-z,max-page-size=16 -Wl,-e,cart_exports -Wl,--undefined=cart_assets
+					${so}.o -o ${so}
+				COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/cart_file.py --loaded --elf ${so} --out ${file}
+				DEPENDS ${cart_c} ${headers} ${PICOPICO_DIR}/scripts/cart_file.py ${PICOPICO_DIR}/scripts/cart_vector.py
+				VERBATIM)
+			add_custom_target(loaded_cart_${id} DEPENDS ${file})
+		endif()
+		list(APPEND files ${file})
+	endforeach()
+	set(${files_var} ${files} PARENT_SCOPE)
+	set(${imports_var} ${imports} PARENT_SCOPE)
+endfunction()
+
+# fills a PC console's cart store with these cart files, replacing what it held
+function(cart_store_seed store files)
+	add_custom_command(OUTPUT ${store}/carts.txt
+		COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/host_store.py --store ${store} ${files}
+		DEPENDS ${files} ${PICOPICO_DIR}/scripts/host_store.py
+		VERBATIM)
+endfunction()

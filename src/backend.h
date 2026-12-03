@@ -54,6 +54,8 @@ typedef struct {
     char id[STORE_ID_MAX + 1];
     char name[STORE_NAME_MAX + 1];
     uint32_t size;
+    // the part of the file mapped to run it, which bounds where in the partition it can go
+    uint32_t image_size;
     uint32_t crc32;
     // NULL for a cart without a label; the page it came with owns it
     uint8_t* cover;
@@ -62,6 +64,11 @@ typedef enum {
     STORE_READY,
     STORE_UNSUPPORTED,
     STORE_NO_NETWORK,
+    STORE_CONNECTING,
+    STORE_CANCELLED,
+    STORE_NETWORK_NOT_FOUND,
+    STORE_WRONG_PASSWORD,
+    STORE_NO_ADDRESS,
     STORE_UNREACHABLE,
     STORE_NO_CATALOGUE,
     STORE_NO_SERVER,
@@ -89,14 +96,20 @@ typedef struct {
     uint8_t count;
 } StorePage;
 bool store_supported(void);
-// connects as needed
+// joining the saved network: begin starts it, poll says how it goes, both STORE_CONNECTING until it's done
+StoreState store_connect_begin(void);
+StoreState store_connect_poll(void);
+// these need the network joined
 StoreIndex store_index(void);
 void store_index_free(StoreIndex* index);
 // the carts and their covers are the caller's to free with store_page_free
 StorePage store_page(const char* link);
 void store_page_free(StorePage* page);
-// whether the installed cart with this id is the file the catalogue has
-bool store_installed_current(const StoreCart* cart);
+// whether a cart with this id is installed, and if so whether it's the file the catalogue has
+typedef enum { INSTALLED_NONE, INSTALLED_CURRENT, INSTALLED_OUTDATED } InstalledState;
+InstalledState store_installed(const StoreCart* cart);
+// whether the cart has a place in the free space; an update needs room for the new one beside the old
+bool store_fits(const StoreCart* cart);
 // downloads and installs a cart; NULL when it worked, else why not
 const char* store_install(const StoreCart* cart, void (*progress)(uint32_t done, uint32_t total));
 const char* store_remove(const char* id);

@@ -1,16 +1,11 @@
-// The console's own menu: the carts to play, under settings for the network, downloading carts and the space they
-// take. O picks, X goes back, and the pause button opens a cart's options (update, delete).
+// The console's own menu: the carts to play, under get carts, which joins the network to browse the catalogue and
+// sets it up when there's none to join. O picks and X goes back; in the catalogue, the pause button opens a cart's
+// options (its size, delete).
 
 #define LAUNCHER_VISIBLE 3
-#define LAUNCHER_LINE_MAX 32
 
-typedef struct {
-    char text[LAUNCHER_LINE_MAX + 1];
-    uint8_t color;
-} LauncherLine;
-
-static bool pressed(uint8_t button) {
-    return buttons_frame[button];
+static Nav launcher_nav(void) {
+    return nav_read(buttons_frame);
 }
 
 // each screen starts without the press that opened it, which is still in buttons_frame until the next frame
@@ -30,56 +25,101 @@ static void launcher_text(const char* text, int16_t x, int16_t y, uint8_t color)
     _print(text, strlen(text), x, y, color);
 }
 
-// a box of lines in the middle of the screen, with a marker at the selected one (-1 for none)
-static void launcher_box(const LauncherLine* lines, uint8_t count, int8_t selected) {
-    uint8_t longest = 0;
-    for (uint8_t i = 0; i < count; i++) longest = MAX(longest, strlen(lines[i].text));
-    const int16_t width = 4 * longest + 16, height = 8 * count + 6;
-    const int16_t x0 = (SCREEN_WIDTH - width) / 2, y0 = (SCREEN_HEIGHT - height) / 2;
-    gfx_rectfill(x0, y0, x0 + width - 1, y0 + height - 1, 0);
-    gfx_rect(x0 + 1, y0 + 1, x0 + width - 2, y0 + height - 2, 7);
-    for (uint8_t i = 0; i < count; i++) {
-        int16_t y = y0 + 4 + 8 * i;
-        // P8SCII 0x17 is the right-pointing triangle
-        if (i == selected) _print("\x17", 1, x0 + 4, y, 7);
-        launcher_text(lines[i].text, x0 + 12, y, lines[i].color);
+// What a popup is drawn over: the screen as it was when the popup opened, so the cart it's about stays in view.
+// Popups given none draw on a blank screen.
+typedef struct {
+    palidx_t* pixels;
+} Backdrop;
+
+static Backdrop backdrop_take(void) {
+    Backdrop backdrop = {malloc(sizeof(frontbuffer))};
+    assert(backdrop.pixels != NULL);
+    memcpy(backdrop.pixels, frontbuffer, sizeof(frontbuffer));
+    return backdrop;
+}
+
+static void backdrop_draw(const Backdrop* backdrop) {
+    if (backdrop == NULL) {
+        gfx_cls(0);
+        return;
     }
+    memcpy(frontbuffer, backdrop->pixels, sizeof(frontbuffer));
+}
+
+static void backdrop_free(Backdrop* backdrop) {
+    free(backdrop->pixels);
+    *backdrop = (Backdrop){0};
+}
+
+// "999 KB", "2.7 MB", " 16 MB": three digits at most, always six characters
+typedef struct {
+    char text[7];
+} SizeText;
+
+// Every size the console shows, as wide whatever it is, so text around it doesn't shift as it changes: a cart in KB,
+// the store in MB. Rounded up, so nothing is shown smaller than it is.
+static SizeText size_text(uint32_t bytes) {
+    SizeText size;
+    uint32_t kb = bytes / 1024 + (bytes % 1024 != 0);
+    uint32_t tenths_mb = (uint32_t)(((uint64_t)bytes * 10 + 1024 * 1024 - 1) / (1024 * 1024));
+    // each value in range of its format, which the compiler can't see without the % 1000s
+    if (kb < 1000) snprintf(size.text, sizeof(size.text), "%3" PRIu32 " KB", kb % 1000);
+    else if (tenths_mb < 100) snprintf(size.text, sizeof(size.text), "%" PRIu32 ".%" PRIu32 " MB", tenths_mb / 10 % 10, tenths_mb % 10);
+    else snprintf(size.text, sizeof(size.text), "%3" PRIu32 " MB", (tenths_mb + 9) / 10 % 1000);
+    return size;
 }
 
 // a message until O or X
-static void launcher_message(const char* first, const char* second) {
+static void launcher_message(const Backdrop* backdrop, const char* first, const char* second) {
     launcher_enter();
-    LauncherLine lines[2] = {{.color = 7}, {.color = 6}};
-    snprintf(lines[0].text, sizeof(lines[0].text), "%s", first);
-    snprintf(lines[1].text, sizeof(lines[1].text), "%s", second ? second : "");
-    do {
-        gfx_cls(0);
-        launcher_box(lines, second ? 2 : 1, -1);
+    ConsoleLine lines[2] = {console_line(first, 7), console_line(second ? second : "", 6)};
+    Nav nav = NAV_NONE;
+    while (!wants_to_quit && nav != NAV_PICK && nav != NAV_BACK) {
+        backdrop_draw(backdrop);
+        console_box(lines, second ? 2 : 1, -1);
         launcher_frame();
-    } while (!wants_to_quit && !pressed(BTN_IDX_A) && !pressed(BTN_IDX_B));
+        nav = launcher_nav();
+    }
+}
+
+static bool launcher_confirm(const Backdrop* backdrop, const char* question) {
+    launcher_enter();
+    ConsoleLine lines[2] = {console_line(question, 7), console_line("o: yes   x: no", 6)};
+    Nav nav = NAV_NONE;
+    while (!wants_to_quit && nav != NAV_PICK && nav != NAV_BACK) {
+        backdrop_draw(backdrop);
+        console_box(lines, 2, -1);
+        launcher_frame();
+        nav = launcher_nav();
+    }
+    return nav == NAV_PICK;
 }
 
 // a single frame saying what the console is busy with, shown before something that blocks
 static void launcher_busy(const char* doing) {
-    LauncherLine line = {.color = 7};
-    snprintf(line.text, sizeof(line.text), "%s", doing);
+    ConsoleLine line = console_line(doing, 7);
     gfx_cls(0);
-    launcher_box(&line, 1, -1);
+    console_box(&line, 1, -1);
     launcher_frame();
 }
+
+// what downloads draw their progress over; the progress callback has no room to be told
+static const Backdrop* progress_backdrop;
 
 static void launcher_progress(uint32_t done, uint32_t total) {
     static uint32_t drawn;
     // a frame per 4KB is plenty, and the download isn't held up waiting on the screen
     if (done < total && done - drawn < 4096 && done > drawn) return;
     drawn = done;
-    char text[24];
-    snprintf(text, sizeof(text), "%lu / %lu KB", (unsigned long)(done >> 10), (unsigned long)(total >> 10));
-    gfx_cls(0);
-    launcher_text("downloading", 40, 50, 7);
-    gfx_rect(14, 60, 113, 67, 7);
-    gfx_rectfill(16, 62, 16 + (int32_t)96 * done / MAX(total, 1) - 1, 65, 11);
-    launcher_text(text, 64 - 2 * strlen(text), 72, 6);
+    char text[CONSOLE_LINE_MAX + 1];
+    snprintf(text, sizeof(text), "%s / %s", size_text(done).text, size_text(total).text);
+    // the middle line is the bar's room
+    ConsoleLine lines[3] = {console_line("downloading", 7), console_line("", 7), console_line(text, 6)};
+    backdrop_draw(progress_backdrop);
+    ConsoleBox box = console_box(lines, 3, -1);
+    int16_t left = box.x + 12, right = box.x + box.width - 13, top = box.y + 12;
+    gfx_rect(left, top, right, top + 5, 7);
+    gfx_rectfill(left + 2, top + 2, left + 2 + (int32_t)(right - left - 4) * done / MAX(total, 1) - 1, top + 3, 11);
     launcher_frame();
 }
 
@@ -98,8 +138,13 @@ static const char* store_state_text(StoreState state) {
     switch (state) {
         case STORE_READY: return "ready";
         case STORE_UNSUPPORTED: return "no network on this console";
-        case STORE_NO_NETWORK: return "set up wi-fi first";
-        case STORE_UNREACHABLE: return "can't reach the network";
+        case STORE_NO_NETWORK: return "no wi-fi set up yet";
+        case STORE_CONNECTING: return "connecting";
+        case STORE_CANCELLED: return "cancelled";
+        case STORE_NETWORK_NOT_FOUND: return "wi-fi network not found";
+        case STORE_WRONG_PASSWORD: return "wrong wi-fi password?";
+        case STORE_NO_ADDRESS: return "no address from the network";
+        case STORE_UNREACHABLE: return "can't connect to wi-fi";
         case STORE_NO_CATALOGUE: return "no catalogue set";
         case STORE_NO_SERVER: return "can't reach the catalogue";
         case STORE_NOT_SERVED: return "no carts for this firmware";
@@ -108,36 +153,104 @@ static const char* store_state_text(StoreState state) {
     abort();
 }
 
-// ---- network setup ----
+// ---- network ----
 
-static void launcher_setup(void) {
+// Joins the saved network with the screen alive: it says which network, and X gives up. STORE_READY once joined,
+// STORE_CANCELLED for X, else why it couldn't.
+static StoreState launcher_connect(void) {
+    StoreState state = store_connect_begin();
+    ConsoleLine lines[2] = {console_line("connecting to", 6), console_line(store_network_name(), 7)};
+    Nav nav = NAV_NONE;
+    for (uint32_t frame = 0; state == STORE_CONNECTING; frame++) {
+        if (wants_to_quit || nav == NAV_BACK) {
+            store_offline();
+            return STORE_CANCELLED;
+        }
+        // dots that come and go, so a long wait doesn't look like a hang
+        int dots = frame / 8 % 4;
+        // padded to the same width, so the box doesn't change size with them
+        snprintf(lines[0].text, sizeof(lines[0].text), "connecting to%.*s%.*s", dots, "...", 3 - dots, "   ");
+        lines[0].len = strlen(lines[0].text);
+        gfx_cls(0);
+        console_box(lines, 2, -1);
+        launcher_text("x: cancel", 46, 112, 5);
+        launcher_frame();
+        nav = launcher_nav();
+        state = store_connect_poll();
+    }
+    return state;
+}
+
+// Why the catalogue can't be had, with the only way on: setting up the network, and the catalogue with it. Whether
+// that was picked; X goes back instead.
+static bool launcher_offline(StoreState why) {
+    launcher_enter();
+    const char* network = store_network_name();
+    ConsoleLine lines[4] = {console_line(store_state_text(why), 7)};
+    uint8_t count = 1;
+    if (network != NULL) lines[count++] = console_line(network, 6);
+    lines[count++] = console_line("", 7);
+    lines[count++] = console_line("wi-fi settings", 7);
+    Nav nav = NAV_NONE;
+    while (!wants_to_quit && nav != NAV_BACK) {
+        if (nav == NAV_PICK) return true;
+        gfx_cls(0);
+        console_box(lines, count, count - 1);
+        launcher_frame();
+        nav = launcher_nav();
+    }
+    return false;
+}
+
+// the phone setup page; whether it saved a network
+static bool launcher_setup(void) {
     launcher_enter();
     // starting the access point and scanning for the networks to offer takes a few seconds
     launcher_busy("starting wi-fi setup...");
     const char* network = store_setup_begin();
-    LauncherLine lines[4] = {{"on your phone, join", 6}, {"", 7}, {"and open", 6}, {"192.168.4.1", 7}};
-    snprintf(lines[1].text, sizeof(lines[1].text), "%s", network);
-    while (!wants_to_quit && !pressed(BTN_IDX_B) && !store_setup_saved()) {
+    ConsoleLine lines[4] = {console_line("on your phone, join", 6), console_line(network, 7), console_line("and open", 6),
+                            console_line("192.168.4.1", 7)};
+    Nav nav = NAV_NONE;
+    while (!wants_to_quit && nav != NAV_BACK && !store_setup_saved()) {
         gfx_cls(0);
-        launcher_box(lines, 4, -1);
+        console_box(lines, 4, -1);
         launcher_text("x: cancel", 46, 112, 5);
         launcher_frame();
+        nav = launcher_nav();
     }
     bool saved = store_setup_saved();
     store_offline();
-    if (saved) launcher_message("wi-fi saved", store_network_name());
+    return saved;
+}
+
+// ---- lists: the carts, and the catalogue's ----
+
+// A list shows its selected entry's picture above a few rows; the rows scroll to keep the selected one second when
+// there are entries above it.
+static uint16_t list_first(uint16_t pos, uint16_t count) {
+    return pos == 0 || count <= LAUNCHER_VISIBLE ? 0 : MIN(pos - 1, count - LAUNCHER_VISIBLE);
+}
+
+// a row: the entry's name, and on the right what state it's in, if any; dim for an entry that can't be picked,
+// which stays grey when selected so it doesn't look like it could be
+static void list_row(uint8_t slot, const char* name, const char* state, bool selected, bool dim) {
+    int16_t y = 100 + slot * 7;
+    launcher_text(name, 10, y, dim ? (selected ? 6 : 5) : selected ? 9 : 7);
+    launcher_text(state, 118 - 4 * strlen(state), y, selected && !dim ? 9 : 5);
 }
 
 // ---- downloading carts ----
 
-typedef enum { INSTALLED_NONE, INSTALLED_CURRENT, INSTALLED_OUTDATED } InstalledState;
+// a catalogue cart as the console stands with it
+typedef struct {
+    InstalledState installed;
+    // checked before downloading, so a cart without room says so rather than failing after the wait
+    bool fits;
+} ListedCart;
 
-static InstalledState launcher_installed(const StoreCart* cart) {
-    for (uint16_t i = 0; i < cart_count(); i++) {
-        if (strcmp(cart_at(i)->id, cart->id) != 0) continue;
-        return store_installed_current(cart) ? INSTALLED_CURRENT : INSTALLED_OUTDATED;
-    }
-    return INSTALLED_NONE;
+static ListedCart listed_state(const StoreCart* cart) {
+    InstalledState installed = store_installed(cart);
+    return (ListedCart){installed, installed == INSTALLED_CURRENT || store_fits(cart)};
 }
 
 // a catalogue cover in the menu's picture area, as packed at its size; NULL for a cart without a label, shown dark blue
@@ -161,7 +274,7 @@ static void launcher_cover(const uint8_t* packed) {
 typedef struct {
     char link[STORE_LINK_MAX + 1];
     StorePage page;
-    InstalledState* installed;
+    ListedCart* listed;
     uint32_t used;
 } CachedPage;
 
@@ -174,7 +287,7 @@ static void page_cache_free(PageCache* cache) {
     for (uint8_t i = 0; i < STORE_CACHED_PAGES; i++) {
         if (cache->slots[i].link[0] == 0) continue;
         store_page_free(&cache->slots[i].page);
-        free(cache->slots[i].installed);
+        free(cache->slots[i].listed);
         cache->slots[i] = (CachedPage){0};
     }
 }
@@ -204,73 +317,104 @@ static CachedPage* page_load(PageCache* cache, const char* link) {
     }
     if (oldest->link[0]) {
         store_page_free(&oldest->page);
-        free(oldest->installed);
+        free(oldest->listed);
     }
     *oldest = (CachedPage){.page = page, .used = ++cache->clock};
     snprintf(oldest->link, sizeof(oldest->link), "%s", link);
-    oldest->installed = malloc(page.count * sizeof(InstalledState));
-    assert(oldest->installed != NULL);
-    for (uint8_t i = 0; i < page.count; i++) oldest->installed[i] = launcher_installed(&page.carts[i]);
+    oldest->listed = malloc(page.count * sizeof(ListedCart));
+    assert(oldest->listed != NULL);
+    for (uint8_t i = 0; i < page.count; i++) oldest->listed[i] = listed_state(&page.carts[i]);
     return oldest;
 }
 
-static char lowered(char c) {
-    return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
+// installing or deleting changes the space left, and so what fits, for every cart listed
+static void page_cache_refresh(PageCache* cache) {
+    for (uint8_t s = 0; s < STORE_CACHED_PAGES; s++) {
+        CachedPage* slot = &cache->slots[s];
+        for (uint8_t i = 0; slot->link[0] && i < slot->page.count; i++) slot->listed[i] = listed_state(&slot->page.carts[i]);
+    }
+}
+
+// A catalogue cart's options, from the pause button, over the cart's cover: its size and the room left, and delete
+// when it's installed. Whether it deleted it.
+static bool launcher_store_options(const Backdrop* backdrop, const StoreCart* cart, ListedCart listed) {
+    launcher_enter();
+    StoreSpace space = store_space();
+    char size[CONSOLE_LINE_MAX + 1], free_space[CONSOLE_LINE_MAX + 1];
+    snprintf(size, sizeof(size), "size %s", size_text(cart->size).text);
+    snprintf(free_space, sizeof(free_space), "free %s of %s", size_text(space.total - space.used).text,
+             size_text(space.total).text);
+    // the sizes, then what can be picked
+    ConsoleLine lines[4] = {console_line(size, 6), console_line(free_space, 6)};
+    const uint8_t info = 2;
+    bool installed = listed.installed != INSTALLED_NONE;
+    uint8_t options = 0;
+    if (installed) lines[info + options++] = console_line("delete", 7);
+    lines[info + options++] = console_line("cancel", 7);
+    uint8_t selected = 0;
+    Nav nav = NAV_NONE;
+    while (!wants_to_quit && nav != NAV_BACK) {
+        selected = nav_menu_move(selected, options, nav);
+        if (nav == NAV_PICK) {
+            if (!installed || selected != 0 || !launcher_confirm(backdrop, "delete this cart?")) return false;
+            const char* problem = store_remove(cart->id);
+            if (problem) launcher_message(backdrop, problem, NULL);
+            return problem == NULL;
+        }
+        backdrop_draw(backdrop);
+        console_box(lines, info + options, info + selected);
+        launcher_frame();
+        nav = launcher_nav();
+    }
+    return false;
 }
 
 // where a letter jump lands on the page the index gives: the first cart there with the letter
 static uint8_t letter_start(const StorePage* page, char letter) {
     for (uint8_t i = 0; i < page->count; i++) {
-        if (lowered(page->carts[i].name[0]) == letter) return i;
+        if (nav_lowered(page->carts[i].name[0]) == letter) return i;
     }
     return 0;
 }
 
-static void launcher_store(void) {
+// The catalogue, once the network is joined, until X. STORE_READY after browsing it, else why it couldn't be shown,
+// which the catalogue's address in the network's settings may be behind.
+static StoreState launcher_catalogue(void) {
     launcher_enter();
-    launcher_busy("connecting...");
+    launcher_busy("loading the catalogue...");
     StoreIndex index = store_index();
-    if (index.state != STORE_READY) {
-        launcher_message(store_state_text(index.state), NULL);
-        return;
-    }
+    if (index.state != STORE_READY) return index.state;
     if (index.count == 0) {
         store_index_free(&index);
-        launcher_message("the catalogue is empty", NULL);
-        return;
+        launcher_message(NULL, "the catalogue is empty", NULL);
+        return STORE_READY;
     }
     PageCache cache = {0};
     CachedPage* shown = page_load(&cache, index.first);
     if (shown == NULL) {
         store_index_free(&index);
-        launcher_message("can't read the catalogue", NULL);
-        return;
+        return STORE_FAILED;
     }
+    // the index's letters, lowercase, for jumping by them
+    char letters[STORE_LETTERS_MAX];
+    for (uint8_t i = 0; i < index.letter_count; i++) letters[i] = nav_lowered(index.letters[i].letter);
     uint8_t pos = 0;
-    while (!wants_to_quit && !pressed(BTN_IDX_B)) {
+    Nav nav = NAV_NONE;
+    while (!wants_to_quit && nav != NAV_BACK) {
         CachedPage* moved = NULL;
         uint8_t moved_pos = 0;
-        if (pressed(BTN_IDX_DOWN)) {
+        if (nav == NAV_DOWN) {
             if (pos + 1 < shown->page.count) pos++;
             else if (shown->page.next[0]) moved = page_load(&cache, shown->page.next);
         }
-        if (pressed(BTN_IDX_UP)) {
+        if (nav == NAV_UP) {
             if (pos > 0) pos--;
             else if (shown->page.prev[0] && (moved = page_load(&cache, shown->page.prev)) != NULL) moved_pos = moved->page.count - 1;
         }
-        if (pressed(BTN_IDX_LEFT) || pressed(BTN_IDX_RIGHT)) {
-            char current = lowered(shown->page.carts[pos].name[0]);
-            const StoreLetter* target = NULL;
-            for (uint8_t i = 0; i < index.letter_count; i++) {
-                char letter = lowered(index.letters[i].letter);
-                if (pressed(BTN_IDX_RIGHT) && letter > current) {
-                    target = &index.letters[i];
-                    break;
-                }
-                if (pressed(BTN_IDX_LEFT) && letter < current) target = &index.letters[i];
-            }
-            if (target != NULL && (moved = page_load(&cache, target->page)) != NULL) {
-                moved_pos = letter_start(&moved->page, lowered(target->letter));
+        if (nav == NAV_LEFT || nav == NAV_RIGHT) {
+            int16_t target = nav_letter(letters, index.letter_count, nav_lowered(shown->page.carts[pos].name[0]), nav);
+            if (target >= 0 && (moved = page_load(&cache, index.letters[target].page)) != NULL) {
+                moved_pos = letter_start(&moved->page, letters[target]);
             }
         }
         if (moved != NULL) {
@@ -279,25 +423,45 @@ static void launcher_store(void) {
         }
         const StorePage* page = &shown->page;
         const StoreCart* cart = &page->carts[pos];
-        if (pressed(BTN_IDX_A) && shown->installed[pos] != INSTALLED_CURRENT) {
+        // an installed cart that's the catalogue's own build has nothing to pick
+        bool wanted = shown->listed[pos].installed != INSTALLED_CURRENT;
+        // popups go over the screen as last drawn, which is still in the frame buffer: this cart's cover and its row
+        if (nav == NAV_PICK && wanted && !shown->listed[pos].fits) {
+            Backdrop backdrop = backdrop_take();
+            launcher_message(&backdrop, "not enough free space", "delete carts to make room");
+            backdrop_free(&backdrop);
+            input_ignore_held();
+        } else if (nav == NAV_PICK && wanted) {
+            Backdrop backdrop = backdrop_take();
+            progress_backdrop = &backdrop;
             const char* problem = store_install(cart, launcher_progress);
-            if (problem == NULL) shown->installed[pos] = INSTALLED_CURRENT;
-            launcher_message(problem ? problem : "installed", cart->name);
+            progress_backdrop = NULL;
+            page_cache_refresh(&cache);
+            // the progress box going away, and the row's state, say it worked
+            if (problem) launcher_message(&backdrop, problem, NULL);
+            backdrop_free(&backdrop);
             // the press that closed the message isn't this screen's
+            input_ignore_held();
+        }
+        if (nav == NAV_PAUSE) {
+            Backdrop backdrop = backdrop_take();
+            if (launcher_store_options(&backdrop, cart, shown->listed[pos])) page_cache_refresh(&cache);
+            backdrop_free(&backdrop);
             input_ignore_held();
         }
         gfx_cls(0);
         launcher_cover(cart->cover);
-        uint8_t first = pos == 0 || page->count <= LAUNCHER_VISIBLE ? 0 : MIN(pos - 1, page->count - LAUNCHER_VISIBLE);
+        uint16_t first = list_first(pos, page->count);
         for (uint8_t i = 0; i < LAUNCHER_VISIBLE && first + i < page->count; i++) {
             uint8_t at = first + i;
-            const StoreCart* listed = &page->carts[at];
             char state[12];
-            if (shown->installed[at] == INSTALLED_CURRENT) snprintf(state, sizeof(state), "installed");
-            else if (shown->installed[at] == INSTALLED_OUTDATED) snprintf(state, sizeof(state), "update");
-            else snprintf(state, sizeof(state), "%luKB", (unsigned long)((listed->size + 1023) >> 10));
-            launcher_text(listed->name, 10, 100 + i * 7, at == pos ? 9 : 7);
-            launcher_text(state, 118 - 4 * strlen(state), 100 + i * 7, at == pos ? 9 : 5);
+            // installed and the same build as the catalogue's: nothing to say
+            if (shown->listed[at].installed == INSTALLED_CURRENT) state[0] = 0;
+            else if (!shown->listed[at].fits) snprintf(state, sizeof(state), "no room");
+            // installed, but a build the catalogue no longer has, or one for another firmware
+            else if (shown->listed[at].installed == INSTALLED_OUTDATED) snprintf(state, sizeof(state), "update");
+            else snprintf(state, sizeof(state), "%s", size_text(page->carts[at].size).text);
+            list_row(i, page->carts[at].name, state, at == pos, false);
         }
         launcher_frame();
         // the neighbour about to be scrolled into, fetched once this frame shows rather than when it's needed; the
@@ -309,228 +473,159 @@ static void launcher_store(void) {
         if (next[0] && page_find(&cache, next) == NULL) page_load(&cache, next);
         if (prev[0] && page_find(&cache, prev) == NULL) page_load(&cache, prev);
         shown->used = ++cache.clock;
+        nav = launcher_nav();
     }
     page_cache_free(&cache);
     store_index_free(&index);
+    return STORE_READY;
 }
 
-// ---- settings ----
-
-typedef enum { SETTING_WIFI, SETTING_DOWNLOAD, SETTING_STORAGE, SETTING_BACK } SettingEntry;
-
-typedef struct {
-    SettingEntry entries[4];
-    LauncherLine lines[4];
-    uint8_t count;
-} SettingsMenu;
-
-// read once per visit rather than per frame: the network name is in NVS and the space used in the cart directory
-static SettingsMenu settings_menu(void) {
-    SettingsMenu menu = {0};
-    if (store_supported()) {
-        const char* network = store_network_name();
-        menu.entries[menu.count] = SETTING_WIFI;
-        menu.lines[menu.count] = (LauncherLine){.color = 7};
-        // a 32-character network name is cut to what the line has room for
-        snprintf(menu.lines[menu.count++].text, LAUNCHER_LINE_MAX + 1, "wi-fi: %.*s", LAUNCHER_LINE_MAX - 7,
-                 network ? network : "set up");
-        menu.entries[menu.count] = SETTING_DOWNLOAD;
-        menu.lines[menu.count++] = (LauncherLine){"get carts", 7};
-        StoreSpace space = store_space();
-        menu.entries[menu.count] = SETTING_STORAGE;
-        menu.lines[menu.count] = (LauncherLine){.color = 6};
-        snprintf(menu.lines[menu.count++].text, LAUNCHER_LINE_MAX + 1, "storage %lu / %lu KB",
-                 (unsigned long)(space.used >> 10), (unsigned long)(space.total >> 10));
-    }
-    menu.entries[menu.count] = SETTING_BACK;
-    menu.lines[menu.count++] = (LauncherLine){"back", 7};
-    return menu;
-}
-
-static void launcher_settings(void) {
-    launcher_enter();
-    uint8_t selected = 0;
-    SettingsMenu menu = settings_menu();
-    while (!wants_to_quit && !pressed(BTN_IDX_B)) {
-        if (pressed(BTN_IDX_DOWN)) selected = (selected + 1) % menu.count;
-        if (pressed(BTN_IDX_UP)) selected = (selected + menu.count - 1) % menu.count;
-        if (pressed(BTN_IDX_A)) {
-            switch (menu.entries[selected]) {
-                case SETTING_WIFI: launcher_setup(); break;
-                case SETTING_DOWNLOAD: launcher_store(); break;
-                case SETTING_STORAGE: break;
-                case SETTING_BACK: return;
-            }
-            // what it opened may have saved a network or installed carts
-            menu = settings_menu();
-            // the press that left the screen it opened isn't this one's
-            input_ignore_held();
-        }
-        gfx_cls(0);
-        launcher_box(menu.lines, menu.count, selected);
-        launcher_frame();
-    }
-}
-
-// ---- a cart's options ----
-
-static bool launcher_confirm(const char* question, const char* name) {
-    launcher_enter();
-    LauncherLine lines[3] = {{.color = 7}, {.color = 9}, {"o: yes   x: no", 6}};
-    snprintf(lines[0].text, sizeof(lines[0].text), "%s", question);
-    snprintf(lines[1].text, sizeof(lines[1].text), "%s", name);
-    while (!wants_to_quit) {
-        if (pressed(BTN_IDX_A)) return true;
-        if (pressed(BTN_IDX_B)) return false;
-        gfx_cls(0);
-        launcher_box(lines, 3, -1);
-        launcher_frame();
-    }
-    return false;
-}
-
-// the catalogue's build of an installed cart, when it has a different one: carts are listed by name, so the search
-// starts on the page the name's letter does and stops once names are past it
-static void launcher_update(const char* id, const char* name) {
-    launcher_busy("connecting...");
-    StoreIndex index = store_index();
-    if (index.state != STORE_READY) {
-        launcher_message(store_state_text(index.state), NULL);
+// Get carts: joins the saved network, as the console was set up, and shows the catalogue. With no network set up,
+// or one that can't be joined (the console taken somewhere else), there's only setting one up, then joining again.
+static void launcher_get_carts(void) {
+    if (!store_supported()) {
+        launcher_message(NULL, store_state_text(STORE_UNSUPPORTED), NULL);
         return;
     }
-    char link[STORE_LINK_MAX + 1];
-    snprintf(link, sizeof(link), "%s", index.first);
-    for (uint8_t i = 0; i < index.letter_count; i++) {
-        if (lowered(index.letters[i].letter) == lowered(name[0])) snprintf(link, sizeof(link), "%s", index.letters[i].page);
-    }
-    bool found = false, past = false;
-    // a catalogue whose pages link in a loop would otherwise never end
-    for (uint16_t pages = 0; link[0] && !found && !past && pages <= index.count; pages++) {
-        StorePage page = store_page(link);
-        if (page.state != STORE_READY) break;
-        for (uint8_t i = 0; i < page.count && !found && !past; i++) {
-            const StoreCart* cart = &page.carts[i];
-            past = lowered(cart->name[0]) > lowered(name[0]);
-            if (strcmp(cart->id, id) != 0) continue;
-            found = true;
-            if (store_installed_current(cart)) {
-                launcher_message("already up to date", name);
-            } else {
-                const char* problem = store_install(cart, launcher_progress);
-                launcher_message(problem ? problem : "updated", name);
-            }
+    StoreState state = launcher_connect();
+    for (;;) {
+        if (state == STORE_CANCELLED) return;
+        if (state == STORE_READY) {
+            state = launcher_catalogue();
+            if (state == STORE_READY) return;
         }
-        snprintf(link, sizeof(link), "%s", page.next);
-        store_page_free(&page);
-    }
-    store_index_free(&index);
-    if (!found) launcher_message("not in the catalogue", name);
-}
-
-typedef enum { OPTION_UPDATE, OPTION_DELETE, OPTION_CANCEL } CartOption;
-
-// the cart's id and name are copied: installing or deleting reloads the carts, which GameCart doesn't outlive
-static void launcher_cart_options(const GameCart* cart) {
-    launcher_enter();
-    char id[CART_ID_MAX + 1], name[CART_NAME_MAX + 1];
-    snprintf(id, sizeof(id), "%s", cart->id);
-    snprintf(name, sizeof(name), "%s", cart->name);
-    CartOption options[3] = {OPTION_UPDATE, OPTION_DELETE, OPTION_CANCEL};
-    LauncherLine lines[3] = {{"update", 7}, {"delete", 7}, {"cancel", 7}};
-    uint8_t count = 3, first = store_supported() ? 0 : 2;
-    uint8_t selected = first;
-    while (!wants_to_quit && !pressed(BTN_IDX_B)) {
-        if (pressed(BTN_IDX_DOWN)) selected = selected + 1 < count ? selected + 1 : first;
-        if (pressed(BTN_IDX_UP)) selected = selected > first ? selected - 1 : count - 1;
-        if (pressed(BTN_IDX_A)) {
-            switch (options[selected]) {
-                case OPTION_UPDATE: launcher_update(id, name); break;
-                case OPTION_DELETE:
-                    if (launcher_confirm("delete this cart?", name)) {
-                        const char* problem = store_remove(id);
-                        if (problem) launcher_message(problem, name);
-                    }
-                    break;
-                case OPTION_CANCEL: break;
-            }
-            return;
-        }
-        gfx_cls(0);
-        launcher_box(lines + first, count - first, selected - first);
-        launcher_frame();
+        if (!launcher_offline(state)) return;
+        if (launcher_setup()) state = launcher_connect();
     }
 }
 
 // ---- the carts ----
 
-// entry 0 is settings, then the carts in their order; returns the cart to start, or -1 when quitting
+static int compare_cart_names(const void* a, const void* b) {
+    const char* x = cart_at(*(const uint16_t*)a)->name;
+    const char* y = cart_at(*(const uint16_t*)b)->name;
+    for (; *x && nav_lowered(*x) == nav_lowered(*y); x++, y++) {
+    }
+    return (unsigned char)nav_lowered(*x) - (unsigned char)nav_lowered(*y);
+}
+
+// the carts as listed, by name like the catalogue, so left and right jump by letter alike in both
+typedef struct {
+    uint16_t* order;
+    char* letters;
+    uint8_t letter_count;
+} CartList;
+
+static CartList cart_list(void) {
+    uint16_t count = cart_count();
+    CartList list = {.order = malloc(MAX(count, 1) * sizeof(uint16_t)), .letters = malloc(MAX(count, 1))};
+    assert(list.order != NULL && list.letters != NULL);
+    for (uint16_t i = 0; i < count; i++) list.order[i] = i;
+    qsort(list.order, count, sizeof(uint16_t), compare_cart_names);
+    for (uint16_t i = 0; i < count; i++) {
+        char letter = nav_lowered(cart_at(list.order[i])->name[0]);
+        if (list.letter_count == 0 || list.letters[list.letter_count - 1] != letter) list.letters[list.letter_count++] = letter;
+    }
+    return list;
+}
+
+static void cart_list_free(CartList* list) {
+    free(list->order);
+    free(list->letters);
+    *list = (CartList){0};
+}
+
+static const GameCart* listed_cart(const CartList* list, uint16_t entry) {
+    return cart_at(list->order[entry - 1]);
+}
+
+// where a letter jump lands in the carts: the first with it, after settings
+static uint16_t cart_letter_start(const CartList* list, char letter) {
+    for (uint16_t i = 0; i < cart_count(); i++) {
+        if (nav_lowered(cart_at(list->order[i])->name[0]) == letter) return i + 1;
+    }
+    assert(false);
+}
+
+static void launcher_carts_draw(const CartList* list, uint16_t highlighted) {
+    uint16_t entries = cart_count() + 1;
+    gfx_cls(0);
+    if (highlighted == 0) {
+        launcher_label(NULL);
+        launcher_text("get carts", 46, 46, 7);
+        // a new console has nothing to play until carts are downloaded
+        if (cart_count() == 0) launcher_text("no carts yet", 40, 60, 6);
+    } else {
+        const GameCart* shown = listed_cart(list, highlighted);
+        if (shown->section_len[CART_LABEL] > 0) {
+            uint8_t* packed = malloc(8192);
+            assert(packed != NULL);
+            cart_section_read(shown, CART_LABEL, 0, packed, 8192);
+            launcher_label(packed);
+            free(packed);
+        } else {
+            launcher_label(NULL);
+        }
+    }
+    uint16_t first = list_first(highlighted, entries);
+    for (uint16_t i = 0; i < LAUNCHER_VISIBLE && first + i < entries; i++) {
+        uint16_t entry = first + i;
+        if (entry == 0) {
+            list_row(i, "get carts", "", highlighted == 0, false);
+            continue;
+        }
+        const GameCart* cart = listed_cart(list, entry);
+        // carts built for another firmware's console API are listed greyed out, and don't start; get carts updates them
+        list_row(i, cart->name, cart->runnable ? "" : "outdated", highlighted == entry, !cart->runnable);
+    }
+}
+
+// entry 0 is get carts, then the carts by name; returns the cart to start, or -1 when quitting
 int16_t launcher_run(void) {
+    CartList list = cart_list();
     uint16_t highlighted = 0;
     bool changed = true;
+    Nav nav = NAV_NONE;
     while (!wants_to_quit) {
         if (cart_catalogue_changed()) {
             assert(cart_catalogue_init());
+            cart_list_free(&list);
+            list = cart_list();
             highlighted = 0;
             changed = true;
         }
         uint16_t entries = cart_count() + 1;
-        if (pressed(BTN_IDX_DOWN)) highlighted = (highlighted + 1) % entries;
-        if (pressed(BTN_IDX_UP)) highlighted = (highlighted + entries - 1) % entries;
-        changed |= pressed(BTN_IDX_DOWN) || pressed(BTN_IDX_UP);
-        if (highlighted == 0 && pressed(BTN_IDX_A)) {
-            launcher_settings();
+        uint16_t was = highlighted;
+        if (nav == NAV_DOWN && highlighted + 1 < entries) highlighted++;
+        if (nav == NAV_UP && highlighted > 0) highlighted--;
+        if (nav == NAV_LEFT || nav == NAV_RIGHT) {
+            char current = highlighted == 0 ? 0 : nav_lowered(listed_cart(&list, highlighted)->name[0]);
+            int16_t target = nav_letter(list.letters, list.letter_count, current, nav);
+            if (target >= 0) highlighted = cart_letter_start(&list, list.letters[target]);
+        }
+        changed |= highlighted != was;
+        if (highlighted == 0 && nav == NAV_PICK) {
+            launcher_get_carts();
             // the radio is only for the network screens; it's off before anything runs
             store_offline();
             input_ignore_held();
+            // round again before drawing: carts installed or deleted are read in first
             changed = true;
+            nav = NAV_NONE;
             continue;
         }
-        if (highlighted > 0) {
-            const GameCart* cart = cart_at(highlighted - 1);
-            if (pressed(BTN_IDX_PAUSE)) {
-                launcher_cart_options(cart);
-                store_offline();
-                input_ignore_held();
-                changed = true;
-                continue;
-            }
-            // carts built for another firmware's console API are listed greyed out, and don't start
-            if ((pressed(BTN_IDX_A) || pressed(BTN_IDX_B)) && cart->runnable) return highlighted - 1;
+        if (highlighted > 0 && nav == NAV_PICK && listed_cart(&list, highlighted)->runnable) {
+            int16_t start = list.order[highlighted - 1];
+            cart_list_free(&list);
+            return start;
         }
         if (changed) {
-            gfx_cls(0);
-            if (highlighted == 0) {
-                launcher_label(NULL);
-                launcher_text("settings", 48, 46, 7);
-                // a new console has nothing to play until carts are downloaded
-                if (cart_count() == 0) {
-                    launcher_text("no carts yet:", 38, 60, 6);
-                    launcher_text("get some in settings", 24, 68, 6);
-                }
-            } else {
-                const GameCart* shown = cart_at(highlighted - 1);
-                if (shown->section_len[CART_LABEL] > 0) {
-                    uint8_t* packed = malloc(8192);
-                    assert(packed != NULL);
-                    cart_section_read(shown, CART_LABEL, 0, packed, 8192);
-                    launcher_label(packed);
-                    free(packed);
-                } else {
-                    launcher_label(NULL);
-                }
-            }
-            drawHud();
-            uint16_t first = highlighted < LAUNCHER_VISIBLE / 2 ? 0 : highlighted - LAUNCHER_VISIBLE / 2;
-            for (uint16_t i = 0; i < LAUNCHER_VISIBLE && first + i < entries; i++) {
-                uint16_t index = first + i;
-                const char* name = index == 0 ? "settings" : cart_at(index - 1)->name;
-                bool runnable = index == 0 || cart_at(index - 1)->runnable;
-                uint8_t color = !runnable ? 5 : highlighted == index ? 9 : 7;
-                launcher_text(name, 10, 100 + i * 7, color);
-            }
+            launcher_carts_draw(&list, highlighted);
             changed = false;
         }
         launcher_frame();
+        nav = launcher_nav();
     }
+    cart_list_free(&list);
     return -1;
 }

@@ -1,0 +1,34 @@
+#ifndef CART_LOADED_H
+#define CART_LOADED_H
+#include <stdint.h>
+
+// A cart for a console that loads carts into RAM, as scripts/cart_file.py --loaded makes it: this header, the
+// image, then the words to relocate and the imports to fill in.
+
+#define CART_LOADED_MAGIC 0x314C4350  // "PCL1"
+
+typedef struct {
+    uint32_t magic;
+    // the console API it was built for (scripts/cart_vector.py), which also names the machine
+    uint32_t abi;
+    // always 0: an ESP cart's link_offset, kept so image_size is where an ESP cart has it
+    uint32_t unused;
+    uint32_t image_size;
+    // the image and its zeroed bss
+    uint32_t memory_size;
+    // image offsets of cart_exports and cart_assets
+    uint32_t entry;
+    uint32_t assets;
+    uint32_t word_count;
+    uint32_t import_count;
+} CartLoadedHeader;
+
+// the console functions a loaded cart's imports index, in scripts/cart_vector.py's order; generated per build
+extern const uint32_t cart_abi;
+extern const void* const cart_imports[];
+extern const uint32_t cart_import_count;
+
+// an installed cart's file, which the caller frees, or NULL if it can't be read; the store keeps the files
+uint8_t* cart_store_read(const char* id, uint32_t* size);
+
+#endif

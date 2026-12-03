@@ -6,29 +6,18 @@
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "freertos/event_groups.h"
+#include "network.h"
 
 #define NETWORK_NAMESPACE "network"
-#define CATALOGUE_URL_MAX 128
 #define CONNECT_ATTEMPTS 3
-
-typedef struct {
-    char ssid[33];
-    char password[65];
-} WifiCredentials;
-
-typedef enum { NETWORK_OFF, NETWORK_CONNECTED, NETWORK_NO_CREDENTIALS, NETWORK_FAILED, NETWORK_SETUP } NetworkState;
-
-typedef enum { FETCH_OK, FETCH_FAILED, FETCH_NOT_FOUND, FETCH_TOO_LARGE, FETCH_NO_MEMORY } FetchResult;
-
-// a downloaded body, in PSRAM; the caller frees data
-typedef struct {
-    uint8_t* data;
-    uint32_t size;
-} HttpBody;
 
 static NetworkState network_state = NETWORK_OFF;
 static EventGroupHandle_t network_events;
 static uint8_t connect_attempts;
+// why the access point last let the console go, and whether it had been let in at all, to say why joining failed
+static uint8_t disconnect_reason;
+static bool associated;
+static int64_t connect_deadline_us;
 static char network_address[16];
 #define CONNECTED_BIT BIT0
 #define FAILED_BIT BIT1
@@ -51,6 +40,10 @@ static void network_write(const char* key, const char* value) {
     ESP_ERROR_CHECK(nvs_set_str(nvs, key, value));
     ESP_ERROR_CHECK(nvs_commit(nvs));
     nvs_close(nvs);
+}
+
+NetworkState network_status(void) {
+    return network_state;
 }
 
 bool network_credentials(WifiCredentials* out) {
@@ -79,10 +72,18 @@ const char* network_ip(void) {
 static void network_event(void* arg, esp_event_base_t base, int32_t id, void* data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         // while setting up, the station side only scans
-        if (network_state != NETWORK_SETUP) esp_wifi_connect();
+        if (network_state == NETWORK_CONNECTING) esp_wifi_connect();
+        return;
+    }
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        associated = true;
         return;
     }
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        // leaving on purpose disconnects too
+        if (network_state != NETWORK_CONNECTING) return;
+        disconnect_reason = ((const wifi_event_sta_disconnected_t*)data)->reason;
+        associated = false;
         // the first attempt often fails while the access point is still waking up to the console
         if (++connect_attempts < CONNECT_ATTEMPTS) {
             esp_wifi_connect();
@@ -152,8 +153,10 @@ static void network_prepare(void) {
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, network_event, NULL));
 }
 
-NetworkState network_connect(uint32_t timeout_ms) {
-    if (network_state == NETWORK_CONNECTED) return NETWORK_CONNECTED;
+// Starts joining the saved network; network_connect_poll says how it goes. Already connected, or already joining,
+// stays as it is.
+NetworkState network_connect_begin(uint32_t timeout_ms) {
+    if (network_state == NETWORK_CONNECTED || network_state == NETWORK_CONNECTING) return network_state;
     // setup has the radio as an access point
     network_disconnect();
     WifiCredentials credentials;
@@ -169,25 +172,63 @@ NetworkState network_connect(uint32_t timeout_ms) {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &config));
     connect_attempts = 0;
+    disconnect_reason = 0;
+    associated = false;
     xEventGroupClearBits(network_events, CONNECTED_BIT | FAILED_BIT);
-    network_state = NETWORK_FAILED;
+    network_state = NETWORK_CONNECTING;
+    connect_deadline_us = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     clock_sync_prepare();
     ESP_ERROR_CHECK(esp_wifi_start());
-    EventBits_t bits = xEventGroupWaitBits(network_events, CONNECTED_BIT | FAILED_BIT, pdFALSE, pdFALSE,
-                                           pdMS_TO_TICKS(timeout_ms));
-    if (!(bits & CONNECTED_BIT)) {
-        network_disconnect();
-        return NETWORK_FAILED;
+    return NETWORK_CONNECTING;
+}
+
+static NetworkState network_failure(void) {
+    switch (disconnect_reason) {
+        case WIFI_REASON_NO_AP_FOUND:
+        case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+        case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+        case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD: return NETWORK_NOT_FOUND;
+        // a WPA2 access point doesn't say the password is wrong: the handshake that proves it just never completes
+        case WIFI_REASON_AUTH_FAIL:
+        case WIFI_REASON_AUTH_EXPIRE:
+        case WIFI_REASON_MIC_FAILURE:
+        case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+        case WIFI_REASON_HANDSHAKE_TIMEOUT: return NETWORK_WRONG_PASSWORD;
     }
-    network_state = NETWORK_CONNECTED;
-    ESP_ERROR_CHECK(esp_netif_sntp_start());
-    return NETWORK_CONNECTED;
+    // let in, but DHCP never gave an address
+    if (associated) return NETWORK_NO_ADDRESS;
+    return NETWORK_FAILED;
+}
+
+NetworkState network_connect_poll(void) {
+    if (network_state != NETWORK_CONNECTING) return network_state;
+    EventBits_t bits = xEventGroupGetBits(network_events);
+    if (bits & CONNECTED_BIT) {
+        network_state = NETWORK_CONNECTED;
+        ESP_ERROR_CHECK(esp_netif_sntp_start());
+        return NETWORK_CONNECTED;
+    }
+    if (!(bits & FAILED_BIT) && esp_timer_get_time() < connect_deadline_us) return NETWORK_CONNECTING;
+    NetworkState failure = network_failure();
+    network_disconnect();
+    return failure;
+}
+
+// joins and waits, for the serial console
+NetworkState network_connect(uint32_t timeout_ms) {
+    NetworkState state = network_connect_begin(timeout_ms);
+    while (state == NETWORK_CONNECTING) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        state = network_connect_poll();
+    }
+    return state;
 }
 
 // GETs url into PSRAM, refusing bodies over limit; progress, when given, hears of each chunk
 FetchResult network_fetch(const char* url, uint32_t limit, HttpBody* out, void (*progress)(uint32_t got, uint32_t total)) {
     *out = (HttpBody){0};
-    esp_http_client_config_t config = {.url = url, .timeout_ms = 10000};
+    // a catalogue on the local network answers at once or not at all, and the screen waits on it
+    esp_http_client_config_t config = {.url = url, .timeout_ms = 5000};
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (esp_http_client_open(client, 0) != ESP_OK) {
         esp_http_client_cleanup(client);
@@ -226,16 +267,6 @@ FetchResult network_fetch(const char* url, uint32_t limit, HttpBody* out, void (
     return FETCH_OK;
 }
 
-const char* network_fetch_text(FetchResult result) {
-    switch (result) {
-        case FETCH_OK: return "ok";
-        case FETCH_FAILED: return "the download failed";
-        case FETCH_NOT_FOUND: return "not in the catalogue";
-        case FETCH_TOO_LARGE: return "too large";
-        case FETCH_NO_MEMORY: return "no memory for it";
-    }
-    abort();
-}
 
 // Setup: the console becomes an open access point serving a page where a phone picks the network to join and
 // the catalogue to download from. It scans once before anyone joins, since scanning hops channels under them.

@@ -3,6 +3,7 @@
 #include <sys/time.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include "network.h"
 #include "backend.h"
 #ifndef ENGINE
 #include "engine.c"
@@ -333,8 +334,8 @@ uint8_t current_minute() {
 }
 uint8_t wifi_strength() {
     // arbitrary 0-3 scale
-    // 0 = low, 3 = high
-    return 0;
+    // 0 = low, 3 = high; the PC's joining is simulated, and full strength when it does
+    return network_status() == NETWORK_CONNECTED ? 3 : 0;
 }
 uint8_t battery_left() {
     // arbitrary 0-3 scale

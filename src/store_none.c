@@ -3,6 +3,14 @@ bool store_supported(void) {
     return false;
 }
 
+StoreState store_connect_begin(void) {
+    return STORE_UNSUPPORTED;
+}
+
+StoreState store_connect_poll(void) {
+    return STORE_UNSUPPORTED;
+}
+
 StoreIndex store_index(void) {
     return (StoreIndex){.state = STORE_UNSUPPORTED};
 }
@@ -19,8 +27,13 @@ void store_page_free(StorePage* page) {
     *page = (StorePage){.state = STORE_UNSUPPORTED};
 }
 
-bool store_installed_current(const StoreCart* cart) {
-    return false;
+InstalledState store_installed(const StoreCart* cart) {
+    abort();
+}
+
+// the store's screens only open where store_supported says there's a network
+bool store_fits(const StoreCart* cart) {
+    abort();
 }
 
 const char* store_install(const StoreCart* cart, void (*progress)(uint32_t done, uint32_t total)) {

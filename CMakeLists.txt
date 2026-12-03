@@ -56,9 +56,18 @@ if(BACKEND STREQUAL "PC")
 	static_game_data(game_data)
 	set(pc_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined
 		-DSDL_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12 -DW_SCREEN_WIDTH=512 -DW_SCREEN_HEIGHT=560)
-	add_executable(pc_pico src/entrypoint.c src/native_cart_static.c ${LBW_RUNTIME})
-	add_dependencies(pc_pico static_game_data)
-	link_static_carts(pc_pico pc "${PC_CARTS}" ${pc_compile_options})
+	# Like the console, the PC keeps its carts as cart files in a store (a directory, src/cart_store_host.c) rather
+	# than linked in, and can download more from a catalogue of this build's own (scripts/serve_carts.py --build).
+	# The build seeds the store with every cart, replacing what it held when they change, as flashing carts.bin
+	# does the console's.
+	loaded_carts(host_carts cart_imports "${PC_CARTS}")
+	set(store_dir ${CMAKE_CURRENT_BINARY_DIR}/store)
+	cart_store_seed(${store_dir} "${host_carts}")
+	add_custom_target(host_carts ALL DEPENDS ${store_dir}/carts.txt)
+
+	add_executable(pc_pico src/entrypoint.c src/native_cart_loaded.c ${cart_imports} ${LBW_RUNTIME})
+	add_dependencies(pc_pico static_game_data host_carts)
+	target_compile_definitions(pc_pico PRIVATE HOST_STORE PICOPICO_STORE_DIR="${store_dir}")
 	target_link_libraries(pc_pico PRIVATE z)
 	target_compile_options(pc_pico PRIVATE ${pc_compile_options})
 	target_link_options(pc_pico PRIVATE -fsanitize=address,undefined)
@@ -290,6 +299,46 @@ elseif(BACKEND STREQUAL "TEST")
 	target_link_libraries(test_console_calls PRIVATE z m)
 	add_test(NAME test_console_calls COMMAND test_console_calls)
 	set_tests_properties(test_console_calls PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
+	# a few carts again as cart files, loaded into RAM from a store as the PC console does
+	set(LOADED_TEST_CARTS carts/hello-world.p8 carts/celeste.p8 carts/terranova.p8)
+	loaded_carts(loaded_test_carts loaded_test_imports "${LOADED_TEST_CARTS}")
+	set(loaded_test_store ${CMAKE_CURRENT_BINARY_DIR}/loaded_store)
+	cart_store_seed(${loaded_test_store} "${loaded_test_carts}")
+	add_custom_target(loaded_test_store ALL DEPENDS ${loaded_test_store}/carts.txt)
+	# the same carts as a catalogue, read back and installed as the store screens would
+	set(catalogue_export ${CMAKE_CURRENT_BINARY_DIR}/catalogue_export)
+	add_custom_command(OUTPUT ${catalogue_export}/stamp
+		COMMAND ${CMAKE_COMMAND} -E rm -rf ${catalogue_export}
+		COMMAND ${PYTHON3} ${CMAKE_SOURCE_DIR}/scripts/serve_carts.py --build ${CMAKE_CURRENT_BINARY_DIR} --export ${catalogue_export}
+		COMMAND ${CMAKE_COMMAND} -E touch ${catalogue_export}/stamp
+		DEPENDS ${loaded_test_carts} ${CMAKE_SOURCE_DIR}/scripts/serve_carts.py
+		VERBATIM)
+	add_custom_target(catalogue_export DEPENDS ${catalogue_export}/stamp)
+	add_executable(test_catalogue tests/test_catalogue.c src/native_cart_loaded.c ${loaded_test_imports} ${LBW_RUNTIME})
+	add_dependencies(test_catalogue static_game_data catalogue_export)
+	target_compile_options(test_catalogue PRIVATE ${test_compile_options})
+	target_compile_definitions(test_catalogue PRIVATE HOST_STORE PICOPICO_STORE_DIR="${loaded_test_store}"
+		CATALOGUE_EXPORT="${catalogue_export}" CATALOGUE_BUILD="${CMAKE_CURRENT_BINARY_DIR}"
+		SERVE_CARTS="${CMAKE_SOURCE_DIR}/scripts/serve_carts.py")
+	target_link_options(test_catalogue PRIVATE -fsanitize=address,undefined)
+	target_include_directories(test_catalogue PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
+	target_link_libraries(test_catalogue PRIVATE z m)
+	add_test(NAME test_catalogue COMMAND test_catalogue)
+	set_tests_properties(test_catalogue PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
+	foreach(cart ${LOADED_TEST_CARTS})
+		native_cart_sources(cart_c ${cart})
+		get_filename_component(id ${cart_c} NAME_WE)
+		set(test_name test_loaded_${id})
+		add_executable(${test_name} tests/test_native_cart.c src/native_cart_loaded.c ${loaded_test_imports} ${LBW_RUNTIME})
+		add_dependencies(${test_name} static_game_data loaded_test_store)
+		target_compile_options(${test_name} PRIVATE ${test_compile_options})
+		target_compile_definitions(${test_name} PRIVATE CART_ID="${id}" HOST_STORE PICOPICO_STORE_DIR="${loaded_test_store}")
+		target_link_options(${test_name} PRIVATE -fsanitize=address,undefined)
+		target_include_directories(${test_name} PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
+		target_link_libraries(${test_name} PRIVATE z m)
+		add_test(NAME ${test_name} COMMAND ${test_name})
+		set_tests_properties(${test_name} PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
+	endforeach()
 	foreach(cart ${TEST_CARTS})
 		get_filename_component(cart_name ${cart} NAME_WE)
 		string(REPLACE "-" "_" cart_name ${cart_name})

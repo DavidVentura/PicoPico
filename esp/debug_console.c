@@ -154,8 +154,12 @@ static void console_install(char* args) {
 static const char* network_state_text(NetworkState state) {
     switch (state) {
         case NETWORK_OFF: return "off";
+        case NETWORK_CONNECTING: return "connecting";
         case NETWORK_CONNECTED: return "connected";
         case NETWORK_NO_CREDENTIALS: return "no network set";
+        case NETWORK_NOT_FOUND: return "network not found";
+        case NETWORK_WRONG_PASSWORD: return "wrong password";
+        case NETWORK_NO_ADDRESS: return "no address from DHCP";
         case NETWORK_FAILED: return "couldn't connect";
         case NETWORK_SETUP: return network_setup_saved() ? "setup saved" : "setting up";
     }

@@ -19,8 +19,12 @@ IMAGE_SIZE_WORD = 12
 
 
 def layout_constant(name: str) -> int:
-    header = (PICOPICO / "esp" / "cart_layout.h").read_text()
-    return int(re.search(rf"#define {name} (0x[0-9A-Fa-f]+|\d+)", header).group(1), 0)
+    # the partition's layout, and what any console's cart store shares with it
+    for header in (PICOPICO / "esp" / "cart_layout.h", PICOPICO / "src" / "cart_storage.h"):
+        found = re.search(rf"#define {name} (0x[0-9A-Fa-f]+|\d+)", header.read_text())
+        if found:
+            return int(found.group(1), 0)
+    raise SystemExit(f"{name} isn't defined")
 
 
 def partition_size(name: str) -> int:

@@ -107,6 +107,31 @@ cart_dir_entry* cart_store_entries(uint32_t* count) {
     return copy;
 }
 
+CartStoreEntry* cart_store_list(uint32_t* count) {
+    cart_dir_entry* dir = cart_store_entries(count);
+    CartStoreEntry* list = malloc((*count + 1) * sizeof(CartStoreEntry));
+    assert(list != NULL);
+    for (uint32_t i = 0; i < *count; i++) {
+        list[i] = (CartStoreEntry){.size = dir[i].size, .source_crc = dir[i].source_crc};
+        memcpy(list[i].id, dir[i].id, CART_ID_LEN);
+    }
+    free(dir);
+    return list;
+}
+
+uint32_t cart_store_capacity(void) {
+    return partition->size;
+}
+
+uint32_t cart_store_abi(void) {
+    return cart_vector[0];
+}
+
+CartInstallResult cart_store_add(const char* id, uint8_t* file, uint32_t size) {
+    uint32_t offset;
+    return cart_store_install(id, file, size, &offset);
+}
+
 uint32_t cart_store_crc32(const uint8_t* data, size_t len) {
     return crc32(0, data, len);
 }
@@ -249,6 +274,14 @@ static bool written_as(uint32_t offset, const uint8_t* file, uint32_t size) {
     return true;
 }
 
+bool cart_store_fits(uint32_t size, uint32_t image_size) {
+    xSemaphoreTake(store_lock, portMAX_DELAY);
+    uint32_t offset;
+    bool fits = find_gap(size, image_size, &offset);
+    xSemaphoreGive(store_lock);
+    return fits;
+}
+
 CartInstallResult cart_store_install(const char* id, uint8_t* file, uint32_t size, uint32_t* offset) {
     if (size < sizeof(cart_image_header) || (uintptr_t)file % 4 != 0) return INSTALL_NOT_A_CART;
     const cart_image_header* header = (const cart_image_header*)file;
@@ -277,11 +310,11 @@ CartInstallResult cart_store_install(const char* id, uint8_t* file, uint32_t siz
         result = INSTALL_NOT_A_CART;
     } else if (esp_partition_erase_range(partition, *offset, align_up(size, CART_IMAGE_ALIGN)) != ESP_OK ||
                esp_partition_write(partition, *offset, file, size) != ESP_OK || !written_as(*offset, file, size)) {
-        result = INSTALL_FLASH_FAILED;
+        result = INSTALL_WRITE_FAILED;
     } else {
         next[kept] = (cart_dir_entry){.offset = *offset, .size = size, .source_crc = source_crc};
         strncpy(next[kept].id, id, CART_ID_LEN);
-        if (!write_directory(next, kept + 1)) result = INSTALL_FLASH_FAILED;
+        if (!write_directory(next, kept + 1)) result = INSTALL_WRITE_FAILED;
     }
     if (result != INSTALL_OK) free(next);
     xSemaphoreGive(store_lock);
@@ -301,21 +334,10 @@ CartRemoveResult cart_store_remove(const char* id) {
     if (kept == entry_count) {
         result = REMOVE_NOT_FOUND;
     } else if (!write_directory(next, kept)) {
-        result = REMOVE_FLASH_FAILED;
+        result = REMOVE_WRITE_FAILED;
     }
     if (result != REMOVE_OK) free(next);
     xSemaphoreGive(store_lock);
     return result;
 }
 
-const char* cart_install_result_text(CartInstallResult result) {
-    switch (result) {
-        case INSTALL_OK: return "installed";
-        case INSTALL_NOT_A_CART: return "not a cart file, or a damaged one";
-        case INSTALL_OUTDATED: return "built for another firmware's console API";
-        case INSTALL_NO_SPACE: return "no free space it fits in";
-        case INSTALL_DIRECTORY_FULL: return "the directory is full";
-        case INSTALL_FLASH_FAILED: return "writing flash failed";
-    }
-    abort();
-}

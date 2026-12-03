@@ -2,10 +2,8 @@
 // console API, <url>/<abi>/index.bin says how many carts there are and links to the first page and to the page each
 // starting letter is on, and each page lists carts with their covers and links to its neighbours. A cart file is
 // <url>/<abi>/<id>.cart.
-#include "cart_store.h"
-#include "miniz.h"
-
-extern const uint32_t cart_vector[];
+#include "cart_storage.h"
+#include "network.h"
 
 // a page is a few covers' worth, the index a few hundred bytes, a cart file a few hundred KB at most
 #define CATALOGUE_INDEX_LIMIT (4 * 1024)
@@ -81,7 +79,7 @@ static bool read_magic(Reader* r, const char magic[4]) {
 static bool catalogue_url(char* out, size_t size, const char* file) {
     char base[CATALOGUE_URL_MAX];
     if (!network_catalogue_url(base, sizeof(base))) return false;
-    snprintf(out, size, "%s/%08lx/%s", base, (unsigned long)cart_vector[0], file);
+    snprintf(out, size, "%s/%08lx/%s", base, (unsigned long)cart_store_abi(), file);
     return true;
 }
 
@@ -103,11 +101,10 @@ static bool catalogue_file(const char* file, uint32_t limit, HttpBody* body, Sto
     abort();
 }
 
-StoreIndex catalogue_index(void) {
+// an index.bin as downloaded; STORE_FAILED for one that doesn't read as one
+StoreIndex catalogue_index_read(const uint8_t* data, uint32_t size) {
     StoreIndex index = {0};
-    HttpBody body;
-    if (!catalogue_file("index.bin", CATALOGUE_INDEX_LIMIT, &body, &index.state)) return index;
-    Reader r = {.data = body.data, .size = body.size};
+    Reader r = {.data = data, .size = size};
     if (read_magic(&r, "PCI1")) {
         index.count = read_uint(&r, 2);
         read_link(&r, index.first);
@@ -124,12 +121,20 @@ StoreIndex catalogue_index(void) {
             if (index.letters[i].page[0] == 0) r.bad = true;
         }
     }
-    free(body.data);
     if (r.bad) {
         free(index.letters);
         return (StoreIndex){.state = STORE_FAILED};
     }
     index.state = STORE_READY;
+    return index;
+}
+
+StoreIndex catalogue_index(void) {
+    StoreIndex failed = {0};
+    HttpBody body;
+    if (!catalogue_file("index.bin", CATALOGUE_INDEX_LIMIT, &body, &failed.state)) return failed;
+    StoreIndex index = catalogue_index_read(body.data, body.size);
+    free(body.data);
     return index;
 }
 
@@ -149,15 +154,9 @@ static uint8_t* read_cover(Reader* r) {
     uint16_t len = read_uint(r, 2);
     const uint8_t* packed = read_bytes(r, len);
     if (packed == NULL || len == 0) return NULL;
-    uint8_t* pixels = heap_caps_malloc(STORE_COVER_BYTES, MALLOC_CAP_SPIRAM);
-    tinfl_decompressor* inflater = heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_SPIRAM);
-    assert(pixels != NULL && inflater != NULL);
-    tinfl_init(inflater);
-    size_t in = len, out = STORE_COVER_BYTES;
-    tinfl_status status = tinfl_decompress(inflater, packed, &in, pixels, pixels, &out,
-                                           TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
-    free(inflater);
-    if (status != TINFL_STATUS_DONE || out != STORE_COVER_BYTES) {
+    uint8_t* pixels = bulk_alloc(STORE_COVER_BYTES);
+    assert(pixels != NULL);
+    if (!inflate_exact(packed, len, pixels, STORE_COVER_BYTES)) {
         free(pixels);
         r->bad = true;
         return NULL;
@@ -165,13 +164,12 @@ static uint8_t* read_cover(Reader* r) {
     return pixels;
 }
 
-StorePage catalogue_page(const char* link) {
+// a page as downloaded; STORE_FAILED for one that doesn't read as one
+StorePage catalogue_page_read(const uint8_t* data, uint32_t size) {
     StorePage page = {0};
-    HttpBody body;
-    if (!catalogue_file(link, CATALOGUE_PAGE_LIMIT, &body, &page.state)) return page;
-    Reader r = {.data = body.data, .size = body.size};
+    Reader r = {.data = data, .size = size};
     uint8_t count = 0;
-    if (read_magic(&r, "PCP1")) {
+    if (read_magic(&r, "PCP2")) {
         read_link(&r, page.prev);
         read_link(&r, page.next);
         count = read_uint(&r, 1);
@@ -183,16 +181,26 @@ StorePage catalogue_page(const char* link) {
         read_field(&r, cart->id);
         read_field(&r, cart->name);
         cart->size = read_uint(&r, 4);
+        cart->image_size = read_uint(&r, 4);
         cart->crc32 = read_uint(&r, 4);
+        if (cart->image_size > cart->size) r.bad = true;
         cart->cover = read_cover(&r);
         if (cart->id[0] == 0) r.bad = true;
     }
-    free(body.data);
     if (r.bad) {
         catalogue_page_free(&page);
         return (StorePage){.state = STORE_FAILED};
     }
     page.state = STORE_READY;
+    return page;
+}
+
+StorePage catalogue_page(const char* link) {
+    StorePage failed = {0};
+    HttpBody body;
+    if (!catalogue_file(link, CATALOGUE_PAGE_LIMIT, &body, &failed.state)) return failed;
+    StorePage page = catalogue_page_read(body.data, body.size);
+    free(body.data);
     return page;
 }
 
@@ -204,6 +212,8 @@ typedef struct {
     CartInstallResult install;
 } DownloadStatus;
 
+DownloadStatus catalogue_install_file(const StoreCart* cart, uint8_t* file, uint32_t size);
+
 // downloads a cart the catalogue lists, checks it is the file the page describes, and installs it
 DownloadStatus catalogue_install(const StoreCart* cart, void (*progress)(uint32_t got, uint32_t total)) {
     char file[CART_ID_LEN + 8];
@@ -213,14 +223,41 @@ DownloadStatus catalogue_install(const StoreCart* cart, void (*progress)(uint32_
     HttpBody body;
     FetchResult fetched = network_fetch(url, CATALOGUE_CART_LIMIT, &body, progress);
     if (fetched != FETCH_OK) return (DownloadStatus){DOWNLOAD_FETCH, fetched, INSTALL_OK};
-    if (body.size != cart->size || cart_store_crc32(body.data, body.size) != cart->crc32) {
-        free(body.data);
+    DownloadStatus status = catalogue_install_file(cart, body.data, body.size);
+    free(body.data);
+    return status;
+}
+
+// a downloaded cart file, once it's checked to be the one its page lists; the store may change `file`
+DownloadStatus catalogue_install_file(const StoreCart* cart, uint8_t* file, uint32_t size) {
+    if (size != cart->size || cart_store_crc32(file, size) != cart->crc32) {
         return (DownloadStatus){DOWNLOAD_DAMAGED, FETCH_OK, INSTALL_OK};
     }
-    uint32_t offset;
-    CartInstallResult installed = cart_store_install(cart->id, body.data, body.size, &offset);
-    free(body.data);
+    CartInstallResult installed = cart_store_add(cart->id, file, size);
     return (DownloadStatus){installed == INSTALL_OK ? DOWNLOAD_OK : DOWNLOAD_INSTALL, FETCH_OK, installed};
+}
+
+const char* cart_install_result_text(CartInstallResult result) {
+    switch (result) {
+        case INSTALL_OK: return "installed";
+        case INSTALL_NOT_A_CART: return "not a cart, or a damaged one";
+        case INSTALL_OUTDATED: return "built for another firmware";
+        case INSTALL_NO_SPACE: return "not enough free space";
+        case INSTALL_DIRECTORY_FULL: return "the directory is full";
+        case INSTALL_WRITE_FAILED: return "saving it failed";
+    }
+    abort();
+}
+
+const char* network_fetch_text(FetchResult result) {
+    switch (result) {
+        case FETCH_OK: return "ok";
+        case FETCH_FAILED: return "the download failed";
+        case FETCH_NOT_FOUND: return "not in the catalogue";
+        case FETCH_TOO_LARGE: return "too large";
+        case FETCH_NO_MEMORY: return "no memory for it";
+    }
+    abort();
 }
 
 const char* catalogue_download_text(DownloadStatus status) {

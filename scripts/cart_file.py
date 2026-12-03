@@ -13,6 +13,21 @@ Layout, little-endian: the image (header first, cart_layout.h), padded to 4 byte
 of address words and the number of call8s, then their image offsets in increasing order, each as the gap from
 the one before in ULEB128 (the first from 0): the words' gaps counted in words, the calls' in bytes. The lists
 are long and dense, so most gaps take a byte.
+
+With --loaded, the cart is for a console that loads carts into RAM (any machine without the ESP's flash windows),
+built as a position-independent shared object. Its loadable segments become the image, laid out from address 0,
+and its dynamic relocations the two things a loader does to it wherever it lands: add the load address to the
+cart's own pointers, and write the addresses of the console functions it imports, numbered as
+scripts/cart_vector.py lists them. Each relocated word already holds its addend (the pointer's value for a load
+address of 0), so the loader only adds. Layout, little-endian:
+
+    LOADED_MAGIC  u32 abi  u32 0  u32 image_size  u32 memory_size  u32 entry  u32 assets  u32 words  u32 imports
+    the image, padded to 4 bytes
+    the relocated words' image offsets, as gaps counted in words like above
+    the imports: for each, the gap to its word likewise, then the index of the function it takes
+
+image_size sits where an ESP cart's does, so a catalogue reads both alike; memory_size adds what the image
+doesn't carry (bss), zeroed at load. entry and assets are image offsets of cart_exports and cart_assets.
 """
 import argparse
 import re
@@ -115,12 +130,80 @@ def gaps(offsets: list[int], unit: int) -> bytes:
     return bytes(out)
 
 
+LOADED_MAGIC = 0x314C4350  # "PCL1"
+# per machine: the word size, whether relocations carry their addend (RELA) or find it in place (REL), and
+# which types are the cart's own pointers and which take a symbol's address
+LOADED_MACHINES = {
+    "EM_X86_64": (8, True, {8}, {1, 6, 7}),
+    "EM_AARCH64": (8, True, {1027}, {257, 1025, 1026}),
+    "EM_ARM": (4, False, {23}, {2, 21, 22}),
+}
+
+
+def loaded_cart(elf: ELFFile) -> bytes:
+    from cart_vector import abi_hash, symbols
+    machine = elf["e_machine"]
+    # the hash the console built for this machine has (cart_vector.py --machine)
+    abi = abi_hash(symbols(), machine)
+    if machine not in LOADED_MACHINES:
+        raise SystemExit(f"carts can't be loaded on {machine} yet")
+    word, rela, relative_types, symbol_types = LOADED_MACHINES[machine]
+    word_format = "<Q" if word == 8 else "<I"
+    loads = [seg for seg in elf.iter_segments() if seg["p_type"] == "PT_LOAD"]
+    image = bytearray(max(seg["p_vaddr"] + seg["p_filesz"] for seg in loads))
+    memory_size = max(seg["p_vaddr"] + seg["p_memsz"] for seg in loads)
+    for seg in loads:
+        image[seg["p_vaddr"]:seg["p_vaddr"] + seg["p_filesz"]] = seg.data()
+    imports = {name: i for i, name in enumerate(symbols())}
+    words, imported = [], []
+    for section in elf.iter_sections():
+        if not isinstance(section, RelocationSection) or section["sh_flags"] & 2 == 0:
+            continue  # only the dynamic relocations, which are in the loaded image's segments
+        table = elf.get_section(section["sh_link"])
+        for reloc in section.iter_relocations():
+            offset, kind = reloc["r_offset"], reloc["r_info_type"]
+            if offset + word > len(image):
+                raise SystemExit(f"a relocation at 0x{offset:x} is outside the image")
+            addend = reloc["r_addend"] if rela else struct.unpack_from(word_format, image, offset)[0]
+            if kind in relative_types:
+                struct.pack_into(word_format, image, offset, addend)
+                words.append(offset)
+                continue
+            if kind not in symbol_types:
+                raise SystemExit(f"relocation type {kind} at 0x{offset:x} can't be loaded")
+            symbol = table.get_symbol(reloc["r_info_sym"])
+            if symbol["st_shndx"] != "SHN_UNDEF":
+                struct.pack_into(word_format, image, offset, symbol["st_value"] + addend)
+                words.append(offset)
+                continue
+            if symbol.name not in imports:
+                raise SystemExit(f"the cart calls {symbol.name}, which the console doesn't give carts")
+            struct.pack_into(word_format, image, offset, addend)
+            imported.append((offset, imports[symbol.name]))
+    own = {sym.name: sym["st_value"] for sym in elf.get_section_by_name(".symtab").iter_symbols()}
+    words.sort()
+    imported.sort()
+    header = struct.pack("<9I", LOADED_MAGIC, abi, 0, len(image), memory_size, own["cart_exports"], own["cart_assets"],
+                         len(words), len(imported))
+    out = bytearray(header + image + b"\0" * (-len(image) % 4) + gaps(words, word))
+    previous = 0
+    for offset, index in imported:
+        out += uleb128((offset - previous) // word) + uleb128(index)
+        previous = offset
+    return bytes(out)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--elf", type=Path, required=True, help="the cart linked with --emit-relocs")
-    p.add_argument("--image", type=Path, required=True, help="its raw image, from objcopy -O binary")
+    p.add_argument("--elf", type=Path, required=True, help="the cart linked with --emit-relocs, or the shared object")
+    p.add_argument("--image", type=Path, help="its raw image, from objcopy -O binary (not for --loaded)")
+    p.add_argument("--loaded", action="store_true", help="a cart for a console that loads carts into RAM")
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
+    if args.loaded:
+        with args.elf.open("rb") as f:
+            args.out.write_bytes(loaded_cart(ELFFile(f)))
+        return
     image = args.image.read_bytes()
     with args.elf.open("rb") as f:
         offsets, calls = relocations(ELFFile(f), image)

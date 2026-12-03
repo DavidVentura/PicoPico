@@ -17,6 +17,7 @@ static uint32_t frame_end_time;
 #include "pico8api.c"
 #include "settings.c"
 #include "handoff.c"
+#include "console_menu.c"
 #include "pause_menu.c"
 #include "cart_api.c"
 #include <string.h>

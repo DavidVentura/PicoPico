@@ -96,102 +96,71 @@ static uint8_t menu_entry_index(const MenuEntries* e, EntryKind kind) {
     assert(false);
 }
 
-static MenuStep menu_step(const MenuEntries* e, uint8_t selected, const uint8_t pressed[BUTTON_COUNT]) {
-    if (pressed[BTN_IDX_PAUSE]) return (MenuStep){.outcome = MENU_CONTINUE, .selected = selected};
-    if (pressed[BTN_IDX_UP]) return (MenuStep){.outcome = MENU_STAY, .selected = (selected + e->count - 1) % e->count};
-    if (pressed[BTN_IDX_DOWN]) return (MenuStep){.outcome = MENU_STAY, .selected = (selected + 1) % e->count};
-    MenuEntry entry = e->entries[selected];
-    uint8_t buttons = 0;
-    for (uint8_t b = BTN_IDX_LEFT; b <= BTN_IDX_B; b++) {
-        if (b != BTN_IDX_UP && b != BTN_IDX_DOWN && pressed[b]) buttons |= 1 << b;
-    }
-    if (buttons == 0) return (MenuStep){.outcome = MENU_STAY, .selected = selected};
-    bool confirm = buttons & ((1 << BTN_IDX_A) | (1 << BTN_IDX_B));
-    int8_t delta = pressed[BTN_IDX_LEFT] ? -1 : pressed[BTN_IDX_RIGHT] ? 1 : 0;
+static MenuStep menu_step(const MenuEntries* e, MenuPage page, uint8_t selected, Nav nav) {
+    const MenuStep stay = {.outcome = MENU_STAY, .selected = nav_menu_move(selected, e->count, nav)};
+    if (nav == NAV_PAUSE) return (MenuStep){.outcome = MENU_CONTINUE, .selected = selected};
+    if (nav == NAV_BACK) return (MenuStep){.outcome = page == PAGE_OPTIONS ? MENU_MAIN : MENU_CONTINUE, .selected = selected};
+    if (nav != NAV_PICK && nav != NAV_LEFT && nav != NAV_RIGHT) return stay;
+    const MenuEntry entry = e->entries[selected];
+    const bool pick = nav == NAV_PICK;
     switch (entry.kind) {
         case ENTRY_VOLUME:
         case ENTRY_BRIGHTNESS:
-            if (delta == 0) return (MenuStep){.outcome = MENU_STAY, .selected = selected};
-            return (MenuStep){.outcome = MENU_ADJUST, .selected = selected, .delta = delta,
+            if (pick) return stay;
+            return (MenuStep){.outcome = MENU_ADJUST, .selected = selected, .delta = nav == NAV_LEFT ? -1 : 1,
                               .setting = entry.kind == ENTRY_VOLUME ? SETTING_VOLUME : SETTING_BRIGHTNESS};
-        case ENTRY_ITEM:
-            return (MenuStep){.outcome = MENU_CALLBACK, .selected = selected, .slot = entry.slot, .buttons = buttons};
-        case ENTRY_CONTINUE:
-            return (MenuStep){.outcome = confirm ? MENU_CONTINUE : MENU_STAY, .selected = selected};
-        case ENTRY_RESET:
-            return (MenuStep){.outcome = confirm ? MENU_RESET : MENU_STAY, .selected = selected};
-        case ENTRY_EXIT:
-            return (MenuStep){.outcome = confirm ? MENU_EXIT : MENU_STAY, .selected = selected};
-        case ENTRY_BREADCRUMB:
-            return (MenuStep){.outcome = confirm ? MENU_BACK : MENU_STAY, .selected = selected};
-        case ENTRY_OPTIONS:
-            return (MenuStep){.outcome = confirm ? MENU_OPTIONS : MENU_STAY, .selected = selected};
-        case ENTRY_BACK:
-            return (MenuStep){.outcome = confirm ? MENU_MAIN : MENU_STAY, .selected = selected};
+        case ENTRY_ITEM: {
+            // a cart's entry hears left, right and O as btn() numbers them; X leaves the menu, as it does everywhere
+            uint8_t button = nav == NAV_LEFT ? BTN_IDX_LEFT : nav == NAV_RIGHT ? BTN_IDX_RIGHT : BTN_IDX_A;
+            return (MenuStep){.outcome = MENU_CALLBACK, .selected = selected, .slot = entry.slot, .buttons = 1 << button};
+        }
+        case ENTRY_CONTINUE: return pick ? (MenuStep){.outcome = MENU_CONTINUE, .selected = selected} : stay;
+        case ENTRY_RESET: return pick ? (MenuStep){.outcome = MENU_RESET, .selected = selected} : stay;
+        case ENTRY_EXIT: return pick ? (MenuStep){.outcome = MENU_EXIT, .selected = selected} : stay;
+        case ENTRY_BREADCRUMB: return pick ? (MenuStep){.outcome = MENU_BACK, .selected = selected} : stay;
+        case ENTRY_OPTIONS: return pick ? (MenuStep){.outcome = MENU_OPTIONS, .selected = selected} : stay;
+        case ENTRY_BACK: return pick ? (MenuStep){.outcome = MENU_MAIN, .selected = selected} : stay;
     }
     assert(false);
 }
 
 // "brightness " and a bar of SETTING_LEVEL_MAX cells is the longest built-in label
-#define MENU_TEXT_MAX (11 + SETTING_LEVEL_MAX)
-_Static_assert(MENU_LABEL_MAX <= MENU_TEXT_MAX, "menuitem labels are copied into MenuLabel");
-_Static_assert(BREADCRUMB_MAX <= MENU_TEXT_MAX, "breadcrumbs are copied into MenuLabel");
-
-typedef struct {
-    char text[MENU_TEXT_MAX + 1];
-    uint8_t len;
-} MenuLabel;
-
-static MenuLabel menu_label_text(const char* text) {
-    MenuLabel label;
-    label.len = snprintf(label.text, sizeof(label.text), "%s", text);
-    return label;
-}
+_Static_assert(11 + SETTING_LEVEL_MAX <= CONSOLE_LINE_MAX, "settings' bars fit a ConsoleLine");
+_Static_assert(MENU_LABEL_MAX <= CONSOLE_LINE_MAX, "menuitem labels are copied into a ConsoleLine");
+_Static_assert(BREADCRUMB_MAX <= CONSOLE_LINE_MAX, "breadcrumbs are copied into a ConsoleLine");
 
 // a setting's name, padded so the bars line up, then a cell for each level: P8SCII 0x10 is a filled block
-static MenuLabel menu_setting_label(const char* name, uint8_t level) {
-    MenuLabel label;
-    label.len = snprintf(label.text, sizeof(label.text), "%-11s", name);
-    for (uint8_t i = 0; i < SETTING_LEVEL_MAX; i++) label.text[label.len++] = i < level ? 0x10 : '-';
-    label.text[label.len] = 0;
-    return label;
+static ConsoleLine menu_setting_line(const char* name, uint8_t level) {
+    ConsoleLine line = {.color = 7};
+    line.len = snprintf(line.text, sizeof(line.text), "%-11s", name);
+    for (uint8_t i = 0; i < SETTING_LEVEL_MAX; i++) line.text[line.len++] = i < level ? 0x10 : '-';
+    line.text[line.len] = 0;
+    return line;
 }
 
-static MenuLabel menu_entry_label(const MenuEntry* entry) {
-    MenuLabel label;
+static ConsoleLine menu_entry_line(const MenuEntry* entry) {
+    ConsoleLine line = {.color = 7};
     switch (entry->kind) {
-        case ENTRY_CONTINUE: return menu_label_text("continue");
-        case ENTRY_RESET: return menu_label_text("reset cart");
-        case ENTRY_EXIT: return menu_label_text("exit");
-        case ENTRY_BREADCRUMB: return menu_label_text(handoff.breadcrumb);
-        case ENTRY_OPTIONS: return menu_label_text("options");
-        case ENTRY_BACK: return menu_label_text("back");
-        case ENTRY_VOLUME: return menu_setting_label("volume", setting_level(SETTING_VOLUME));
-        case ENTRY_BRIGHTNESS: return menu_setting_label("brightness", setting_level(SETTING_BRIGHTNESS));
+        case ENTRY_CONTINUE: return console_line("continue", 7);
+        case ENTRY_RESET: return console_line("reset cart", 7);
+        case ENTRY_EXIT: return console_line("exit", 7);
+        case ENTRY_BREADCRUMB: return console_line(handoff.breadcrumb, 7);
+        case ENTRY_OPTIONS: return console_line("options", 7);
+        case ENTRY_BACK: return console_line("back", 7);
+        case ENTRY_VOLUME: return menu_setting_line("volume", setting_level(SETTING_VOLUME));
+        case ENTRY_BRIGHTNESS: return menu_setting_line("brightness", setting_level(SETTING_BRIGHTNESS));
         case ENTRY_ITEM:
-            label.len = menu_items[entry->slot].label_len;
-            memcpy(label.text, menu_items[entry->slot].label, label.len);
-            return label;
+            line.len = menu_items[entry->slot].label_len;
+            memcpy(line.text, menu_items[entry->slot].label, line.len);
+            return line;
     }
     assert(false);
 }
 
 static void menu_draw(const MenuEntries* e, uint8_t selected) {
-    // as wide as the page's longest label, so the short main page doesn't take the options page's width
-    uint8_t longest = 0;
-    for (uint8_t i = 0; i < e->count; i++) longest = MAX(longest, menu_entry_label(&e->entries[i]).len);
-    const int16_t width = 4 * longest + 16;
-    const int16_t height = 8 * e->count + 6;
-    const int16_t x0 = (SCREEN_WIDTH - width) / 2, y0 = (SCREEN_HEIGHT - height) / 2;
-    gfx_rectfill(x0, y0, x0 + width - 1, y0 + height - 1, 0);
-    gfx_rect(x0 + 1, y0 + 1, x0 + width - 2, y0 + height - 2, 7);
-    for (uint8_t i = 0; i < e->count; i++) {
-        MenuLabel label = menu_entry_label(&e->entries[i]);
-        int16_t y = y0 + 4 + 8 * i;
-        // P8SCII 0x17 is the right-pointing triangle
-        if (i == selected) _print("\x17", 1, x0 + 4, y, 7);
-        _print(label.text, label.len, x0 + 12, y, 7);
-    }
+    ConsoleLine lines[MENU_ITEM_SLOTS + 6];
+    for (uint8_t i = 0; i < e->count; i++) lines[i] = menu_entry_line(&e->entries[i]);
+    console_box(lines, e->count, selected);
 }
 
 // the cart's drawing state, which the menu sets aside to draw as the console does at boot
@@ -249,7 +218,7 @@ static void pause_menu_run(void) {
         engine_boot_look();
         menu_draw(&entries, selected);
         frame_present();
-        MenuStep step = menu_step(&entries, selected, buttons_frame);
+        MenuStep step = menu_step(&entries, page, selected, nav_read(buttons_frame));
         selected = step.selected;
         outcome = step.outcome;
         if (outcome == MENU_CALLBACK) outcome = menu_callback(step.slot, step.buttons, &look) ? MENU_STAY : MENU_CONTINUE;

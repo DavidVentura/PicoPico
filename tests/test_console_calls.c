@@ -336,8 +336,46 @@ static void compare_clip_registers(void) {
     engine_reset_cart();
 }
 
+// the console's screens all read the buttons one way: X backs out of every one, pause and O open and pick
+static void check_console_nav(void) {
+    uint8_t pressed[BUTTON_COUNT] = {0};
+    assert(nav_read(pressed) == NAV_NONE);
+    pressed[BTN_IDX_A] = 1;
+    assert(nav_read(pressed) == NAV_PICK);
+    // going back wins over anything pressed with it
+    pressed[BTN_IDX_B] = 1;
+    assert(nav_read(pressed) == NAV_BACK);
+    assert(nav_menu_move(0, 3, NAV_UP) == 2 && nav_menu_move(2, 3, NAV_DOWN) == 0 && nav_menu_move(1, 3, NAV_PICK) == 1);
+    const char letters[] = {'0', 'a', 'c', 'm'};
+    assert(nav_letter(letters, 4, 'c', NAV_RIGHT) == 3 && nav_letter(letters, 4, 'c', NAV_LEFT) == 1);
+    // from a letter between those listed, and past either end
+    assert(nav_letter(letters, 4, 'b', NAV_RIGHT) == 2 && nav_letter(letters, 4, 'b', NAV_LEFT) == 1);
+    assert(nav_letter(letters, 4, 'm', NAV_RIGHT) == -1 && nav_letter(letters, 4, '0', NAV_LEFT) == -1);
+    // above every letter, as settings is above the carts
+    assert(nav_letter(letters, 4, 0, NAV_RIGHT) == 0 && nav_letter(letters, 4, 0, NAV_LEFT) == -1);
+
+    MenuItem items[MENU_ITEM_SLOTS] = {[1] = {.used = true}};
+    MenuEntries main = menu_entries(items, false, PAGE_MAIN);
+    uint8_t exit = menu_entry_index(&main, ENTRY_EXIT), item = 1;
+    assert(main.entries[item].kind == ENTRY_ITEM);
+    // X closes the menu from any entry, rather than picking it
+    assert(menu_step(&main, PAGE_MAIN, exit, NAV_BACK).outcome == MENU_CONTINUE);
+    assert(menu_step(&main, PAGE_MAIN, exit, NAV_PICK).outcome == MENU_EXIT);
+    MenuStep step = menu_step(&main, PAGE_MAIN, item, NAV_PICK);
+    assert(step.outcome == MENU_CALLBACK && step.slot == 1 && step.buttons == 1 << BTN_IDX_A);
+    assert(menu_step(&main, PAGE_MAIN, item, NAV_LEFT).buttons == 1 << BTN_IDX_LEFT);
+    assert(menu_step(&main, PAGE_MAIN, 0, NAV_UP).selected == main.count - 1);
+    MenuEntries options = menu_entries(items, false, PAGE_OPTIONS);
+    // on the options page X goes back to the main page, from a setting too
+    assert(menu_step(&options, PAGE_OPTIONS, 0, NAV_BACK).outcome == MENU_MAIN);
+    step = menu_step(&options, PAGE_OPTIONS, 0, NAV_RIGHT);
+    assert(step.outcome == MENU_ADJUST && step.setting == SETTING_VOLUME && step.delta == 1);
+    assert(menu_step(&options, PAGE_OPTIONS, 0, NAV_PICK).outcome == MENU_STAY);
+}
+
 int main(void) {
     engine_init();
+    check_console_nav();
     compare_clip_registers();
     compare_screen_modes();
     compare_btnp_repeat();

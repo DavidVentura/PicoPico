@@ -6,3 +6,5 @@ entries:
     rt (noflash)
     builtins (noflash)
     fix32 (noflash)
+    # internal RAM is what carts' tables run short of; atan2 reads one entry a call, so a cache miss there is cheap
+    fix32:atan_octant (default)

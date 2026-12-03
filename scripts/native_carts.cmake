@@ -12,6 +12,14 @@ set(LBW_COMPILER_DEPS ${LBW_COMPILER_MODULES} ${PICOPICO_DIR}/lua-but-worse/rt/b
 set(GENERATED_DIR ${CMAKE_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${GENERATED_DIR}/generated ${GENERATED_DIR}/native)
 find_program(PYTHON3 python3 REQUIRED)
+# tests build their carts with every kind the compiler proves checked at runtime, so an unsound proof fails there
+if(BACKEND STREQUAL "TEST")
+	set(checked_kinds_default ON)
+else()
+	set(checked_kinds_default OFF)
+endif()
+option(PICOPICO_CHECKED_KINDS "Check at runtime every kind lbw relies on" ${checked_kinds_default})
+set(CHECKED_KINDS_FLAG $<$<BOOL:${PICOPICO_CHECKED_KINDS}>:--checked-kinds>)
 
 # cart paths are relative to the repository, or absolute for carts kept elsewhere
 function(native_cart_sources out_var cart)
@@ -21,7 +29,7 @@ function(native_cart_sources out_var cart)
 	set(cart_c ${GENERATED_DIR}/native/${cart_id}.c)
 	add_custom_command(
 		OUTPUT ${cart_c}
-		COMMAND ${PYTHON3} scripts/compile_native_carts.py --out-dir ${GENERATED_DIR}/native ${cart}
+		COMMAND ${PYTHON3} scripts/compile_native_carts.py --out-dir ${GENERATED_DIR}/native ${CHECKED_KINDS_FLAG} ${cart}
 		WORKING_DIRECTORY ${PICOPICO_DIR}
 		DEPENDS ${cart_path} ${PICOPICO_DIR}/scripts/compile_native_carts.py ${PICOPICO_DIR}/scripts/to_c.py ${LBW_COMPILER_DEPS}
 		)

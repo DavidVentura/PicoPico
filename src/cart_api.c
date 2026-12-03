@@ -73,7 +73,7 @@ void p8_poke2(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
 void p8_poke4(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0, "poke4");
     for (uint16_t i = 1; i < nargs; i++) {
-        uint32_t v = (uint32_t)rt_arg_num(args, nargs, i, "poke4").bits;
+        uint32_t v = (uint32_t)rt_arg_num(args, nargs, i, __ZERO).bits;
         for (uint8_t b = 0; b < 4; b++) mem_write(a + (i - 1) * 4 + b, (v >> (8 * b)) & 0xff);
     }
     ret_none(out, nout);
@@ -180,8 +180,8 @@ void p8_spr_args(const rt_value* args, uint16_t nargs) {
     int16_t n = rt_arg_int(args, nargs, 0, "spr");
     int16_t x = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t y = rt_arg_opt_int(args, nargs, 2, 0);
-    fix32_t w = rt_arg_opt_num(args, nargs, 3, __ONE);
-    fix32_t h = rt_arg_opt_num(args, nargs, 4, __ONE);
+    fix32_t w = rt_arg_num(args, nargs, 3, __ONE);
+    fix32_t h = rt_arg_num(args, nargs, 4, __ONE);
     bool flip_x = rt_arg_opt_bool(args, nargs, 5, false);
     bool flip_y = rt_arg_opt_bool(args, nargs, 6, false);
     render_many(&graphics.game, n, x, y, -1, flip_x, flip_y, w, h);
@@ -225,11 +225,11 @@ void p8_tline(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
     int16_t y0 = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0);
     int16_t y1 = rt_arg_opt_int(args, nargs, 3, 0);
-    fix32_t mx = rt_arg_opt_num(args, nargs, 4, __ZERO);
-    fix32_t my = rt_arg_opt_num(args, nargs, 5, __ZERO);
+    fix32_t mx = rt_arg_num(args, nargs, 4, __ZERO);
+    fix32_t my = rt_arg_num(args, nargs, 5, __ZERO);
     // one map pixel per screen pixel, along x
-    fix32_t mdx = rt_arg_opt_num(args, nargs, 6, (fix32_t){.bits = 0x2000});
-    fix32_t mdy = rt_arg_opt_num(args, nargs, 7, __ZERO);
+    fix32_t mdx = rt_arg_num(args, nargs, 6, (fix32_t){.bits = 0x2000});
+    fix32_t mdy = rt_arg_num(args, nargs, 7, __ZERO);
     uint8_t layer_flags = rt_arg_opt_int(args, nargs, 8, 0);
     tline(x0, y0, x1, y1, mx, my, mdx, mdy, layer_flags);
     ret_none(out, nout);
@@ -307,7 +307,7 @@ static Pen pen_arg(const rt_value* args, uint16_t nargs, uint8_t i) {
         drawstate.pen_color = raw & 0x0f;
         return (Pen){drawstate.pen_color, false};
     }
-    uint32_t bits = (uint32_t)rt_arg_opt_num(args, nargs, i, (fix32_t){.bits = drawstate.pen_color << 16}).bits;
+    uint32_t bits = (uint32_t)rt_arg_num(args, nargs, i, (fix32_t){.bits = drawstate.pen_color << 16}).bits;
     if ((flags & 0x1) && (bits & 0x10000000)) {
         uint16_t pattern = bits & 0xffff;
         uint16_t fraction = (bits >> 24 & 1) << 15 | (bits >> 25 & 1) << 14 | (bits >> 26 & 1) << 13;
@@ -817,7 +817,7 @@ void p8_dget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 void p8_dset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     uint8_t idx = rt_arg_int(args, nargs, 0, "dset");
     if (idx >= 64) rt_error("dset: index %d out of range", idx);
-    cartdata_set(idx, rt_arg_opt_num(args, nargs, 1, __ZERO).bits);
+    cartdata_set(idx, rt_arg_num(args, nargs, 1, __ZERO).bits);
     ret_none(out, nout);
 }
 
@@ -859,7 +859,7 @@ void p8_menuitem(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nar
 }
 
 void p8_fillp(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    fix32_t p = rt_arg_opt_num(args, nargs, 0, __ZERO);
+    fix32_t p = rt_arg_num(args, nargs, 0, __ZERO);
     int32_t previous = drawstate.fill_value;
     drawstate.fill_value = p.bits;
     // the integer bits are the 4x4 pattern, the top row in the highest nibble; 0b0.1 makes its set bits

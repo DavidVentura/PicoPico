@@ -1,4 +1,3 @@
-#include <math.h>
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 //#include "st7789.c"
@@ -133,11 +132,13 @@ static IRAM_ATTR bool speaker_underrun(i2s_chan_handle_t handle, i2s_event_data_
 }
 
 static void speaker_tone(int16_t* out, size_t samples, uint16_t hz) {
-    static float phase;
+    // in turns, the whole 32 bits a turn, so it wraps by itself
+    static uint32_t phase;
+    uint32_t step = (uint32_t)(((uint64_t)hz << 32) / SAMPLE_RATE);
     for (size_t i = 0; i < samples; i++) {
-        out[i] = (int16_t)(sinf(phase) * INT16_MAX);
-        phase += 2 * (float)M_PI * hz / SAMPLE_RATE;
-        if (phase > 2 * (float)M_PI) phase -= 2 * (float)M_PI;
+        // pico-8's sin points down, which a sound can't tell
+        out[i] = (int16_t)(((int64_t)fix32_sin(fix32_from_bits((int32_t)(phase >> 16))).bits * INT16_MAX) >> 16);
+        phase += step;
     }
 }
 

@@ -54,7 +54,8 @@ if(BACKEND STREQUAL "PC")
 	find_package(SDL2 REQUIRED)
 	file(GLOB PC_CARTS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/carts/*.p8)
 	static_game_data(game_data)
-	set(pc_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined
+	# no float anywhere the console runs, so none can reach the ESP, whose compiler has no such switch
+	set(pc_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -mgeneral-regs-only
 		-DSDL_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12 -DW_SCREEN_WIDTH=512 -DW_SCREEN_HEIGHT=560)
 	# Like the console, the PC keeps its carts as cart files in a store (a directory, src/cart_store_host.c) rather
 	# than linked in, and can download more from a catalogue of this build's own (scripts/serve_carts.py --build).
@@ -286,7 +287,7 @@ elseif(BACKEND STREQUAL "TEST")
 	set(EXTRA_CARTS "" CACHE STRING "more .p8 carts to build test and play executables for")
 	list(APPEND TEST_CARTS ${EXTRA_CARTS})
 	static_game_data(game_data)
-	set(test_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined
+	set(test_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -mgeneral-regs-only
 		-DTEST_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
 
 	enable_testing()

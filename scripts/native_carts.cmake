@@ -112,7 +112,7 @@ function(loaded_carts files_var imports_var carts)
 		set(file ${dir}/${id}.cart)
 		if(NOT TARGET loaded_cart_${id})
 			add_custom_command(OUTPUT ${file}
-				COMMAND ${CMAKE_C_COMPILER} -std=gnu11 -O2 -fPIC -fvisibility=hidden -fno-stack-protector -fno-plt
+				COMMAND ${CMAKE_C_COMPILER} -std=gnu11 -O2 -fPIC -fvisibility=hidden -fno-stack-protector -fno-plt -mgeneral-regs-only
 					-ffunction-sections -fdata-sections ${includes} -c ${cart_c} -o ${so}.o
 				COMMAND ${CMAKE_C_COMPILER} -shared -nostdlib -Wl,-z,now -Wl,--gc-sections -Wl,-Bsymbolic
 					-Wl,-z,noseparate-code -Wl,-z,max-page-size=16 -Wl,-e,cart_exports -Wl,--undefined=cart_assets

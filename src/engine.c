@@ -108,8 +108,7 @@ void cartParser(const GameCart* parsingCart) {
 	_Static_assert(sizeof(graphics.game.sprite_data) == 2 * 0x2000, "the sheet holds the cart's 8KB of sprites unpacked");
 	cart_section_read(parsingCart, CART_GFX, 0, graphics.game.sprite_data, 0x2000);
 	// the map's bottom half is the sprite sheet's: the same bytes, from 0x1000
-	cart_section_read(parsingCart, CART_MAP, 0, map_data, 0x1000);
-	memcpy(map_data + 0x1000, graphics.game.sprite_data + 0x1000, 0x1000);
+	cart_section_read(parsingCart, CART_MAP, 0, map_data, sizeof(map_data));
 	unpack_pixels_in_place(graphics.game.sprite_data, 0x2000);
 	cart_section_read(parsingCart, CART_GFF, 0, graphics.game.flags, sizeof(graphics.game.flags));
 	sound_load(parsingCart);

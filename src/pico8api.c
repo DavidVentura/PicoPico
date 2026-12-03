@@ -704,7 +704,7 @@ void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t c
             int16_t tx = screenX + cx * 8;
             if (x < 0 || x >= 128) continue;
             if (tx - drawstate.camera_x <= -8 || tx - drawstate.camera_x >= SCREEN_WIDTH) continue;
-            uint8_t sprite = map_data[x + y * 128];
+            uint8_t sprite = map_cell(x, y);
             if (sprite == 0) continue;
             if ((graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
             _fast_render(&graphics.game, (sprite % 16) * 8, (sprite / 16) * 8, tx, ty);
@@ -730,7 +730,7 @@ void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t m
         int32_t px = mx.bits >> 13, py = my.bits >> 13;
         int32_t cx = px >> 3, cy = py >> 3;
         if (!clipped(x0, y0) && cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
-            uint8_t sprite = map_data[cx + cy * 128];
+            uint8_t sprite = map_cell(cx, cy);
             if (sprite != 0 && (graphics.game.flags[sprite] & layerFlags) == layerFlags) {
                 uint8_t c = lut[graphics.game.sprite_data[((sprite / 16) * 8 + (py & 7)) * 128 + (sprite % 16) * 8 + (px & 7)]];
                 if (c != SPRITE_TRANSPARENT) plot(x0, y0, c);

@@ -385,6 +385,42 @@ static void check_size_text(void) {
     assert(strcmp(size_text(UINT32_MAX).text, "4.0 GB") != 0 && strlen(size_text(UINT32_MAX).text) == 6);
 }
 
+// the map's bottom half is the sprite sheet's lower half, so mset, sset and poke there all see each other's writes
+static void check_shared_map(void) {
+    memset(graphics.game.sprite_data, 0, sizeof(graphics.game.sprite_data));
+    rt_value out = RT_NIL_V;
+    rt_value mset_args[] = {RT_INT(5), RT_INT(40), RT_INT(0xa7)};
+    p8_mset(&out, 1, mset_args, 3);
+    // cell (5, 40) is byte 0x1000 + 8 * 128 + 5, and a map row is two sheet rows: pixels 10 and 11 of row 80, the
+    // left one in the low nibble
+    rt_value sget_args[] = {RT_INT(10), RT_INT(80)};
+    p8_sget(&out, 1, sget_args, 2);
+    assert(out.num.bits == 0x7 << 16);
+    sget_args[0] = RT_INT(11);
+    p8_sget(&out, 1, sget_args, 2);
+    assert(out.num.bits == 0xa << 16);
+    rt_value sset_args[] = {RT_INT(10), RT_INT(80), RT_INT(3)};
+    p8_sset(&out, 1, sset_args, 3);
+    rt_value mget_args[] = {RT_INT(5), RT_INT(40)};
+    p8_mget(&out, 1, mget_args, 2);
+    assert(out.num.bits == 0xa3 << 16);
+    rt_value peek_args[] = {RT_INT(0x1000 + 8 * 128 + 5)};
+    p8_peek(&out, 1, peek_args, 1);
+    assert(out.num.bits == 0xa3 << 16);
+    rt_value poke_args[] = {RT_INT(0x1000 + 8 * 128 + 5), RT_INT(0x41)};
+    p8_poke(&out, 1, poke_args, 2);
+    p8_mget(&out, 1, mget_args, 2);
+    assert(out.num.bits == 0x41 << 16);
+    // the top half is the map's own
+    rt_value top_args[] = {RT_INT(5), RT_INT(3), RT_INT(9)};
+    p8_mset(&out, 1, top_args, 3);
+    p8_mget(&out, 1, top_args, 2);
+    assert(out.num.bits == 9 << 16);
+    rt_value top_peek[] = {RT_INT(0x2000 + 3 * 128 + 5)};
+    p8_peek(&out, 1, top_peek, 1);
+    assert(out.num.bits == 9 << 16);
+}
+
 int main(void) {
     engine_init();
     check_console_nav();
@@ -394,6 +430,7 @@ int main(void) {
     compare_btnp_repeat();
     compare_dpad_mouse();
     check_graphics_storage();
+    check_shared_map();
     compare_buttons();
     compare_sprites();
     compare_palettes();

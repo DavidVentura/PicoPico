@@ -5,7 +5,26 @@
 #include "pico8_compiled_api.h" // temporary split as data.h has a bunch of crap
 #endif
 GraphicsMemory graphics;
-uint8_t map_data[64 * 128];
+// the map's top half; its bottom half is the lower half of the sprite sheet (0x1000-0x1fff), kept there alone so
+// that sset, poke and mset all see each other's writes
+uint8_t map_data[32 * 128];
+
+// x in 0..127 and y in 0..63
+static inline uint8_t map_cell(uint8_t x, uint8_t y) {
+    if (y < 32) return map_data[y * 128 + x];
+    const uint8_t* pixels = &graphics.game.sprite_data[(0x1000 + (y - 32) * 128 + x) * 2];
+    return pixels[0] | pixels[1] << 4;
+}
+
+static inline void map_cell_set(uint8_t x, uint8_t y, uint8_t sprite) {
+    if (y < 32) {
+        map_data[y * 128 + x] = sprite;
+        return;
+    }
+    uint8_t* pixels = &graphics.game.sprite_data[(0x1000 + (y - 32) * 128 + x) * 2];
+    pixels[0] = sprite & 0x0f;
+    pixels[1] = sprite >> 4;
+}
 uint32_t bootup_time;
 palidx_t frontbuffer[SCREEN_WIDTH/2*SCREEN_HEIGHT];
 // where drawing goes: the screen, or upper memory when a cart moves it there with poke(0x5f55)

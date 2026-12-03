@@ -242,7 +242,7 @@ void p8_mget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
         ret_int(out, nout, 0);
         return;
     }
-    ret_int(out, nout, map_data[y*128+x]);
+    ret_int(out, nout, map_cell(x, y));
 }
 
 void p8_mset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -250,7 +250,7 @@ void p8_mset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
     uint8_t n = rt_arg_opt_int(args, nargs, 2, 0);
     if (x >= 0 && y >= 0 && x <= 127 && y <= 63) {
-        map_data[y*128+x] = n;
+        map_cell_set(x, y, n);
     }
     ret_none(out, nout);
 }

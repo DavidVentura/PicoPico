@@ -129,9 +129,6 @@ static void mem_write(uint16_t addr, uint8_t value) {
         graphics.game.sprite_data[pixel] = value & 0x0f;
         graphics.game.sprite_data[pixel + 1] = value >> 4;
         // the lower half of the sprite sheet is shared with the bottom half of the map
-        if (addr >= 0x1000) {
-            map_data[0x1000 + (addr - 0x1000)] = value;
-        }
         return;
     }
     if (addr < 0x3000) {

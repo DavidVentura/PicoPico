@@ -54,7 +54,7 @@ SECTIONS
     } > cart_ram
     _cart_image_end = LOADADDR(.data) + SIZEOF(.data);
 
-    ASSERT(_cart_image_end - CART_TEXT_VADDR <= CART_IMAGE_MAX, "cart image too large for its windows")
+    ASSERT(_cart_image_end - CART_TEXT_VADDR <= CART_IMAGE_MAX, "cart image over CART_TEXT_MAX (448KB), the rest of IRAM0 behind the vector (esp/cart_layout.h)")
 
     /DISCARD/ : { *(.comment) *(.xtensa.info) *(.xt.lit .xt.lit.*) *(.xt.prop .xt.prop.*) *(.note.GNU-stack) }
 }

@@ -11,6 +11,8 @@
 #define CART_VECTOR_VADDR 0x40380000
 // Right behind the vector, so each call to a stub is a PC-relative call8 (+-512KB); IRAM0 ends at 0x40400000.
 #define CART_TEXT_VADDR 0x40390000
+// 448KB: all that's left of IRAM0 behind the vector, which is also as far as a call8 from a cart's last instruction
+// can reach back to the stubs; a cart's code and read-only data can't grow past it without moving both windows.
 #define CART_TEXT_MAX 0x70000
 // The instruction bus only allows 32-bit loads, so the same image pages are also mapped on the data bus for
 // strings and other byte data. This sits at the top of DROM, far above the firmware's own rodata.

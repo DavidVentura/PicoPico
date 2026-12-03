@@ -12,6 +12,8 @@
 //   hold BUTTONS            keep pressed until release
 //   release
 //   perf on|off             every second, print the average update, draw and idle time per frame
+//   heap                    print the used heap blocks by size class, internal and PSRAM, with the largest of each,
+//                           then the runtime's pool and table placement (rt_debug_pool), then "heap end"
 //   prof on|off             sample where the game's core spends its time; off prints "prof ADDR COUNT" per
 //                           16-byte block of code, then "prof end" (scripts/esp_console.py names the functions)
 //   shot                    print the screen: "shot:" and the palette's 16 rgb565 colors, then one line of hex
@@ -36,6 +38,45 @@ static uint8_t console_held;
 static uint8_t console_pulse;
 static uint16_t console_pulse_polls;
 static bool console_perf;
+
+// size classes 16, 32 .. 64KB, the last also taking anything larger
+#define HEAP_CLASSES 13
+#define HEAP_LARGEST 8
+typedef struct {
+    uint32_t count[HEAP_CLASSES];
+    uint32_t bytes[HEAP_CLASSES];
+    void* largest[HEAP_LARGEST];
+    size_t largest_size[HEAP_LARGEST];
+} HeapHistogram;
+
+static bool heap_histogram_block(walker_heap_into_t heap, walker_block_info_t block, void* data) {
+    HeapHistogram* h = data;
+    if (!block.used) return true;
+    uint8_t k = 0;
+    while (k < HEAP_CLASSES - 1 && (16u << k) < block.size) k++;
+    h->count[k]++;
+    h->bytes[k] += block.size;
+    for (int i = 0; i < HEAP_LARGEST; i++) {
+        if (block.size <= h->largest_size[i]) continue;
+        memmove(&h->largest[i + 1], &h->largest[i], (HEAP_LARGEST - 1 - i) * sizeof(void*));
+        memmove(&h->largest_size[i + 1], &h->largest_size[i], (HEAP_LARGEST - 1 - i) * sizeof(size_t));
+        h->largest[i] = block.ptr;
+        h->largest_size[i] = block.size;
+        break;
+    }
+    return true;
+}
+
+static void heap_histogram(uint32_t caps, const char* name) {
+    // static: the console task's stack is small
+    static HeapHistogram h;
+    memset(&h, 0, sizeof(h));
+    heap_caps_walk(caps, heap_histogram_block, &h);
+    for (int k = 0; k < HEAP_CLASSES; k++) {
+        if (h.count[k]) printf("heap %s <=%u: %lu blocks, %lu bytes\n", name, 16u << k, (unsigned long)h.count[k], (unsigned long)h.bytes[k]);
+    }
+    for (int i = 0; i < HEAP_LARGEST && h.largest_size[i]; i++) printf("heap %s largest %p %u\n", name, h.largest[i], (unsigned)h.largest_size[i]);
+}
 
 static bool parse_buttons(const char* s, uint8_t* mask) {
     *mask = 0;
@@ -333,6 +374,13 @@ static void console_command(char* line) {
         console_held = 0;
         console_pulse_polls = 0;
         portEXIT_CRITICAL(&console_mux);
+        return;
+    }
+    if (strcmp(line, "heap") == 0) {
+        heap_histogram(MALLOC_CAP_INTERNAL, "internal");
+        heap_histogram(MALLOC_CAP_SPIRAM, "psram");
+        rt_debug_pool();
+        printf("heap end\n");
         return;
     }
     if (strcmp(line, "perf on") == 0 || strcmp(line, "perf off") == 0) {

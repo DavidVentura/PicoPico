@@ -8,6 +8,7 @@ addresses, which a cart's imports index; their hash also names the machine, so a
 another's.
 """
 import argparse
+import re
 import sys
 import zlib
 from pathlib import Path
@@ -76,8 +77,16 @@ def vector_ld(syms: list[str], abi: int) -> str:
     return "\n".join(lines) + "\n"
 
 
+def rt_abi() -> int:
+    found = re.search(r"^#define RT_ABI (\d+)$", (RT_DIR / "rt.h").read_text(), re.M)
+    if found is None:
+        raise ValueError("rt.h defines no RT_ABI")
+    return int(found.group(1))
+
+
 def abi_hash(syms: list[str], machine: str | None) -> int:
-    text = "\n".join(syms) if machine is None else "\n".join(syms) + "\n" + machine
+    text = "\n".join(syms + [f"RT_ABI {rt_abi()}"])
+    text = text if machine is None else text + "\n" + machine
     return zlib.crc32(text.encode())
 
 

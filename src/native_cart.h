@@ -47,4 +47,14 @@ void native_cart_unload(void);
 bool native_cart_has(CartEntry entry);
 void native_cart_call(CartEntry entry);
 
+#if defined(ESP_BACKEND)
+// the loaded cart, and how far into its flash page it's mapped: its ELF's addresses are lower by that much. The id
+// is empty when no cart is loaded.
+typedef struct {
+    char id[CART_ID_MAX + 1];
+    uint32_t page_offset;
+} CartMapping;
+CartMapping native_cart_mapping(void);
+#endif
+
 #endif

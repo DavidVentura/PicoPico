@@ -60,6 +60,8 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
     port.write(b"prof off\n")
     samples: dict[int, int] = {}
     total = 0
+    cart_id: str | None = None
+    page_offset = 0
     # a line per sampled instruction at 115200 baud outlasts any fixed wait, so only a silent console gives up
     deadline = time.time() + 5
     while time.time() < deadline:
@@ -73,15 +75,17 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
             continue
         if line.startswith("prof samples"):
             total = int(line.split()[2])
+        m = re.match(r"prof cart (\w+) ([0-9a-f]+)$", line)
+        if m:
+            cart_id, page_offset = m.group(1), int(m.group(2), 16)
         if line == "prof end":
             break
     # the cart's ELF is linked at the start of its window, and the cart runs this far into it
-    carts = re.findall(r"native_cart: cart (\w+): \d+ bytes mapped at (0x[0-9a-f]+)", "".join(log))
     firmware = Symbols.read(build / "my_project.elf")
-    cart = MappedCart(Symbols.read(build / "esp-idf" / "esp" / f"{carts[-1][0]}.elf"), int(carts[-1][1], 16)) if carts else None
+    cart = MappedCart(Symbols.read(build / "esp-idf" / "esp" / f"{cart_id}.elf"), page_offset) if cart_id else None
     functions = by_function(samples, firmware, cart)
     counted = sum(functions.values())
-    print(f"\nprofile: {counted} samples of {total}" + (f", cart {carts[-1][0]}" if carts else ""))
+    print(f"\nprofile: {counted} samples of {total}" + (f", cart {cart_id}" if cart_id else ""))
     for name, count in sorted(functions.items(), key=lambda kv: -kv[1])[:30]:
         print(f"{100 * count / counted:6.2f}%  {name}")
     for function in details:

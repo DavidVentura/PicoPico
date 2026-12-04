@@ -174,6 +174,9 @@ static void prof_stop() {
     vTaskDelay(pdMS_TO_TICKS(50));
     DPORT_REG_CLR_BIT(DPORT_APP_CPU_RECORD_CTRL_REG, DPORT_APP_CPU_RECORD_ENABLE);
     printf("prof samples %lu lost %lu\n", (unsigned long)prof_samples, (unsigned long)prof_lost);
+    // the cart's symbols are in its own ELF, which scripts/esp_console.py needs named and placed
+    CartMapping cart = native_cart_mapping();
+    if (cart.id[0]) printf("prof cart %s %lx\n", cart.id, (unsigned long)cart.page_offset);
     for (uint32_t i = 0; i < PROF_SLOTS; i++) {
         if (prof_buckets[i].count) printf("prof %08lx %lu\n", (unsigned long)prof_buckets[i].pc, (unsigned long)prof_buckets[i].count);
     }

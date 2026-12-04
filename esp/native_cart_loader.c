@@ -213,6 +213,8 @@ void cart_section_read(const GameCart* cart, CartSectionKind kind, uint16_t offs
     memset(dst + n, 0, len - n);
 }
 
+static CartMapping mapping;
+
 bool native_cart_load(const GameCart* c) {
     assert(cart == NULL);
     assert(c->runnable);
@@ -234,8 +236,9 @@ bool native_cart_load(const GameCart* c) {
 
     memcpy((void*)CART_RAM_ADDR, (const uint8_t*)CART_RODATA_VADDR + in_page + header.data_offset, header.data_size);
     memset((void*)header.bss_start, 0, header.bss_size);
-    // scripts/esp_console.py reads this line to find the cart's symbols, which its ELF has lower by the offset
-    // into its page, so it's printed whatever the log level
+    mapping = (CartMapping){.page_offset = in_page};
+    strcpy(mapping.id, c->id);
+    // printed whatever the log level, as it says which cart's symbols a crash's addresses are in
     printf("native_cart: cart %s: %lu bytes mapped at 0x%lx into its page, %lu bytes of RAM\n", c->id,
            header.image_size, in_page, header.data_size + header.bss_size);
 
@@ -245,7 +248,12 @@ bool native_cart_load(const GameCart* c) {
     return true;
 }
 
+CartMapping native_cart_mapping(void) {
+    return mapping;
+}
+
 void native_cart_unload(void) {
+    mapping = (CartMapping){0};
     rt_reset();
     unmap_flash(CART_VECTOR_VADDR, CART_PAGE_SIZE);
     unmap_flash(CART_TEXT_VADDR, mapped_image_len);

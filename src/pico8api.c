@@ -153,6 +153,34 @@ void shape_pixel(int16_t x, int16_t y, palidx_t color) {
     put_pixel(x, y, color);
 }
 
+// A row under a fill pattern, which repeats every 4 pixels: it is two bytes, one for pixels 0-1 of each 4 and one
+// for 2-3, each with the nibbles it draws, so a byte goes in whole unless a transparent gap shares it.
+static void pattern_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
+    ClipBounds clip = clip_bounds();
+    if (y < clip.y0 || y >= clip.y1) return;
+    x0 = MAX(x0, clip.x0);
+    x1 = MIN(x1, clip.x1 - 1);
+    if (x0 > x1) return;
+    uint8_t value[2] = {0}, drawn[2] = {0};
+    for (uint8_t i = 0; i < 4; i++) {
+        bool set = pattern_set_at(i, y);
+        if (set && drawstate.fill_transparent) continue;
+        uint8_t shift = (i & 1) * 4;
+        value[i / 2] |= pal_map[set ? drawstate.fill_secondary : color] << shift;
+        drawn[i / 2] |= 0x0f << shift;
+    }
+    uint8_t* row = &draw_target[y * SCREEN_WIDTH / 2];
+    for (int16_t x = x0 & ~1; x <= x1; x += 2) {
+        uint8_t pair = (x >> 1) & 1;
+        uint8_t mask = drawn[pair];
+        // the ends of the row may cover only one pixel of their byte
+        if (x < x0) mask &= 0xf0;
+        if (x + 1 > x1) mask &= 0x0f;
+        uint8_t* b = &row[x / 2];
+        *b = (*b & ~mask) | (value[pair] & mask);
+    }
+}
+
 void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
     if (inverting) {
         inverted_note(x0, x1, y);
@@ -160,6 +188,11 @@ void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
     }
     if (drawstate.fill_pattern == 0 && !(drawstate.fill_value & FILL_SECONDARY_GLOBALLY)) {
         fill_span(x0, x1, y, color);
+        return;
+    }
+    // working out a whole repeat of the pattern only pays off over one; carts draw dithered columns a pixel wide
+    if (!(drawstate.fill_value & FILL_SECONDARY_GLOBALLY) && x1 - x0 >= 4) {
+        pattern_span(x0, x1, y, color);
         return;
     }
     ClipBounds clip = clip_bounds();
@@ -790,14 +823,48 @@ void tline_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_t mx, uin
     }
 }
 
-static inline __attribute__((always_inline)) void tline_row_pixels(int16_t x, int16_t step, int16_t y, int16_t count,
-        uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy, const TlineMap* map, bool patterned) {
-    for (int16_t k = 0; k < count; k++, x += step, mx += mdx, my += mdy) {
-        uint8_t c;
-        if (!tline_sample(map, mx, my, &c)) continue;
-        if (patterned) plot_secondary(x, y, c);
-        else plot(x, y, c);
+// a row's samples, left to right on screen: the colors through the draw palette, SPRITE_TRANSPARENT for nothing
+static void tline_row_samples(int16_t count, int16_t step, uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy,
+                              const TlineMap* map, uint8_t* colors) {
+    // a row steps through a cell over several pixels, so a cell's sprite is looked up when the row reaches it
+    int32_t cell_x = -1, cell_y = -1;
+    const uint8_t* texels = NULL;
+    for (int16_t k = 0; k < count; k++, mx += mdx, my += mdy) {
+        int32_t px = (int32_t)((mx & map->wrap_x) + map->offset_x) >> 13;
+        int32_t py = (int32_t)((my & map->wrap_y) + map->offset_y) >> 13;
+        int32_t cx = px >> 3, cy = py >> 3;
+        if (cx != cell_x || cy != cell_y) {
+            cell_x = cx;
+            cell_y = cy;
+            texels = NULL;
+            if (cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
+                uint8_t sprite = map_cell(cx, cy);
+                if (sprite != 0 && (graphics.game.flags[sprite] & map->layer_flags) == map->layer_flags) {
+                    texels = &graphics.game.sprite_data[(sprite / 16) * 8 * 128 + (sprite % 16) * 8];
+                }
+            }
+        }
+        // samples go in screen order, so a row drawn right to left fills them from the end
+        colors[step > 0 ? k : count - 1 - k] = texels ? map->lut[texels[(py & 7) * 128 + (px & 7)]] : SPRITE_TRANSPARENT;
     }
+}
+
+// the samples onto the screen from x: two pixels share a byte, so a pair both drawn is one store
+static void tline_row_write(int16_t x, int16_t y, int16_t count, const uint8_t* colors) {
+    uint8_t* row = &draw_target[y * SCREEN_WIDTH / 2];
+    int16_t k = 0;
+    if (x & 1) {
+        if (colors[0] != SPRITE_TRANSPARENT) plot(x, y, colors[0]);
+        k = 1;
+    }
+    for (; k + 1 < count; k += 2) {
+        uint8_t left = colors[k], right = colors[k + 1];
+        uint8_t* b = &row[(x + k) / 2];
+        if (left != SPRITE_TRANSPARENT && right != SPRITE_TRANSPARENT) *b = left | right << 4;
+        else if (left != SPRITE_TRANSPARENT) *b = (*b & 0xf0) | left;
+        else if (right != SPRITE_TRANSPARENT) *b = (*b & 0x0f) | right << 4;
+    }
+    if (k < count && colors[k] != SPRITE_TRANSPARENT) plot(x + k, y, colors[k]);
 }
 
 // a row, which floors and textured walls drawn a line at a time are: clipped once instead of per pixel, and without
@@ -815,8 +882,18 @@ static void tline_row(int16_t x0, int16_t x1, int16_t y, uint32_t mx, uint32_t m
     uint32_t skip = (uint32_t)((first - x0) * step);
     mx += skip * mdx;
     my += skip * mdy;
-    if (drawstate.fill_value & FILL_SPRITES) tline_row_pixels(first, step, y, count, mx, my, mdx, mdy, map, true);
-    else tline_row_pixels(first, step, y, count, mx, my, mdx, mdy, map, false);
+    uint8_t colors[SCREEN_WIDTH];
+    tline_row_samples(count, step, mx, my, mdx, mdy, map, colors);
+    // the leftmost pixel drawn, whichever way the row goes
+    int16_t left = step > 0 ? first : first - (count - 1);
+    if (!(drawstate.fill_value & FILL_SPRITES)) {
+        tline_row_write(left, y, count, colors);
+        return;
+    }
+    // under a pattern each pixel's color depends on where it is
+    for (int16_t k = 0; k < count; k++) {
+        if (colors[k] != SPRITE_TRANSPARENT) plot_secondary(left + k, y, colors[k]);
+    }
 }
 
 // A line textured from the map: each pixel shows the map at (mx, my), in cells, which then moves by

@@ -524,8 +524,36 @@ static void check_tline_rows(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// a patterned row written two pixels a byte draws what the pattern, pixel by pixel, does: any pattern, colors,
+// transparency, palette and clip
+static void check_pattern_spans(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    srand(11);
+    palidx_t by_span[sizeof(frontbuffer)];
+    for (uint16_t trial = 0; trial < 3000; trial++) {
+        for (uint8_t c = 0; c < 16; c++) pal_map[c] = rand() % 16;
+        drawstate.fill_pattern = rand() | 1;
+        drawstate.fill_value = (int32_t)((uint32_t)drawstate.fill_pattern << 16);
+        drawstate.fill_transparent = rand() % 2;
+        drawstate.fill_secondary = rand() % 16;
+        drawstate.clip = (ClipBounds){rand() % 64, rand() % 64, 64 + rand() % 65, 64 + rand() % 65};
+        int16_t x0 = rand() % 160 - 16, x1 = x0 + rand() % 140, y = rand() % 140 - 6;
+        palidx_t color = rand() % 16;
+        for (uint16_t i = 0; i < sizeof(frontbuffer); i++) frontbuffer[i] = rand();
+        memcpy(by_span, frontbuffer, sizeof(frontbuffer));
+        palidx_t* screen = draw_target;
+        draw_target = by_span;
+        shape_span(x0, x1, y, color);
+        draw_target = screen;
+        for (int16_t x = x0; x <= x1; x++) shape_pixel(x, y, color);
+        assert(memcmp(by_span, frontbuffer, sizeof(frontbuffer)) == 0);
+    }
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
 int main(void) {
     engine_init();
+    check_pattern_spans();
     check_tline_rows();
     check_sprite_tricks();
     check_memory_across_load();

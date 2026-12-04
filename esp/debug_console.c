@@ -32,6 +32,7 @@
 //                           and the runtime's memory placement
 //   heap                    print the used heap blocks by size class, internal and PSRAM, with the largest of each,
 //                           then the runtime's pool and table placement (rt_debug_pool), then "heap end"
+//   tasks                   print each task: "task NAME core C prio P stack-free B", then "tasks end"
 //   prof on|off             sample where the game's core spends its time; off prints "prof ADDR COUNT" per
 //                           sampled instruction, then "prof end" (scripts/esp_console.py names the functions)
 //   shot                    print the screen: "shot:" and the palette's 16 rgb565 colors, then one line of hex
@@ -415,6 +416,18 @@ static void console_command(char* line) {
         console_held = 0;
         console_pulse_polls = 0;
         portEXIT_CRITICAL(&console_mux);
+        return;
+    }
+    if (strcmp(line, "tasks") == 0) {
+        // static: the console task's stack is small
+        static TaskStatus_t status[32];
+        UBaseType_t count = uxTaskGetSystemState(status, 32, NULL);
+        for (UBaseType_t i = 0; i < count; i++) {
+            BaseType_t core = xTaskGetCoreID(status[i].xHandle);
+            printf("task %s core %d prio %u stack-free %lu\n", status[i].pcTaskName, core == tskNO_AFFINITY ? -1 : (int)core,
+                   (unsigned)status[i].uxCurrentPriority, (unsigned long)status[i].usStackHighWaterMark);
+        }
+        printf("tasks end\n");
         return;
     }
     if (strcmp(line, "heap") == 0) {

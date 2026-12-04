@@ -36,8 +36,6 @@
 // identifies the image format, header and CartAssets included; bumped when either changes
 #define CART_MAGIC 0x33434350  // "PCC3"
 #define CART_DIR_MAGIC 0x34524944  // "DIR4"
-// the directory before entries named their game; a console still holding one converts it when it opens the store
-#define CART_DIR3_MAGIC 0x33524944  // "DIR3"
 #ifndef CART_LAYOUT_LD
 // CART_ID_LEN
 #include "cart_storage.h"
@@ -85,13 +83,6 @@ typedef struct {
     uint32_t source_crc;
 } cart_dir_entry;
 
-// an entry of a DIR3 directory: the same but for the game, which was every cart's own
-typedef struct {
-    char id[CART_ID_LEN];
-    uint32_t offset;
-    uint32_t size;
-    uint32_t source_crc;
-} cart_dir3_entry;
 #endif
 
 #endif

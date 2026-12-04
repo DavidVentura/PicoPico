@@ -12,7 +12,6 @@ static const char* TAG = "cart_store";
 extern const uint32_t cart_vector[];
 
 #define DIR_CAPACITY ((CART_DIR_SIZE - sizeof(cart_dir_header)) / sizeof(cart_dir_entry))
-#define DIR3_CAPACITY ((CART_DIR_SIZE - sizeof(cart_dir_header)) / sizeof(cart_dir3_entry))
 #define FILES_START (CART_DIR_SIZE * CART_DIR_COPIES)
 // what cart_file.py writes after the image
 #define RELOC_MAGIC 0x324C4552
@@ -41,36 +40,26 @@ static uint32_t align_up(uint32_t value, uint32_t to) {
     return (value + to - 1) & ~(to - 1);
 }
 
-// What a directory copy's entries are like in one of the formats it can be in.
-typedef struct {
-    uint32_t magic;
-    size_t entry_size;
-    uint32_t capacity;
-} DirFormat;
-
-static const DirFormat DIR4 = {CART_DIR_MAGIC, sizeof(cart_dir_entry), DIR_CAPACITY};
-static const DirFormat DIR3 = {CART_DIR3_MAGIC, sizeof(cart_dir3_entry), DIR3_CAPACITY};
-
-// a directory copy's entries, if it's whole and in this format
-static void* read_copy(uint8_t copy, const DirFormat* format, cart_dir_header* header) {
+// a directory copy's entries, if it's whole
+static cart_dir_entry* read_copy(uint8_t copy, cart_dir_header* header) {
     ESP_ERROR_CHECK(esp_partition_read(partition, copy * CART_DIR_SIZE, header, sizeof(*header)));
-    if (header->magic != format->magic || header->count > format->capacity) return NULL;
-    uint8_t* read = calloc(header->count + 1, format->entry_size);
+    if (header->magic != CART_DIR_MAGIC || header->count > DIR_CAPACITY) return NULL;
+    cart_dir_entry* read = calloc(header->count + 1, sizeof(cart_dir_entry));
     assert(read != NULL);
     ESP_ERROR_CHECK(esp_partition_read(partition, copy * CART_DIR_SIZE + sizeof(*header), read,
-                                       header->count * format->entry_size));
-    if (crc32(0, read, header->count * format->entry_size) != header->crc) {
+                                       header->count * sizeof(cart_dir_entry)));
+    if (crc32(0, (const uint8_t*)read, header->count * sizeof(cart_dir_entry)) != header->crc) {
         free(read);
         return NULL;
     }
     return read;
 }
 
-// The current copy in this format, its entries and which copy it is; NULL when neither copy is whole in it.
-static void* read_current(const DirFormat* format, cart_dir_header* header, uint8_t* copy) {
+// The current copy, its entries and which copy it is; NULL when neither copy is whole.
+static cart_dir_entry* read_current(cart_dir_header* header, uint8_t* copy) {
     cart_dir_header headers[CART_DIR_COPIES];
-    void* copies[CART_DIR_COPIES];
-    for (uint8_t c = 0; c < CART_DIR_COPIES; c++) copies[c] = read_copy(c, format, &headers[c]);
+    cart_dir_entry* copies[CART_DIR_COPIES];
+    for (uint8_t c = 0; c < CART_DIR_COPIES; c++) copies[c] = read_copy(c, &headers[c]);
     int8_t current = -1;
     for (uint8_t c = 0; c < CART_DIR_COPIES; c++) {
         if (copies[c] != NULL && (current < 0 || headers[c].seq > headers[current].seq)) current = c;
@@ -82,36 +71,6 @@ static void* read_current(const DirFormat* format, cart_dir_header* header, uint
     *header = headers[current];
     *copy = current;
     return copies[current];
-}
-
-static bool write_directory(cart_dir_entry* next, uint32_t count);
-
-// A console whose store was filled before carts named their game: each cart becomes a game of its own, which is
-// what every cart was, and the directory is written again in DIR4. The DIR3 copy stays as it is until a later
-// change overwrites it, so a write that fails here loses nothing: the next start converts it again.
-static void migrate_dir3(cart_dir3_entry* old, const cart_dir_header* header, uint8_t copy) {
-    if (header->count > DIR_CAPACITY) {
-        ESP_LOGE(TAG, "the DIR3 directory holds %lu carts, more than a DIR4 one can (%u); erase the carts partition",
-                 (unsigned long)header->count, (unsigned)DIR_CAPACITY);
-        abort();
-    }
-    cart_dir_entry* converted = calloc(header->count + 1, sizeof(cart_dir_entry));
-    assert(converted != NULL);
-    for (uint32_t i = 0; i < header->count; i++) {
-        converted[i] = (cart_dir_entry){.offset = old[i].offset, .size = old[i].size, .source_crc = old[i].source_crc};
-        memcpy(converted[i].id, old[i].id, CART_ID_LEN);
-        memcpy(converted[i].game, old[i].id, CART_ID_LEN);
-    }
-    free(old);
-    dir_seq = header->seq;
-    dir_copy = copy;
-    if (write_directory(converted, header->count)) {
-        ESP_LOGI(TAG, "converted the DIR3 directory's %lu carts to DIR4", (unsigned long)header->count);
-        return;
-    }
-    ESP_LOGE(TAG, "writing the converted directory failed; the carts stay listed from the DIR3 one");
-    entries = converted;
-    entry_count = header->count;
 }
 
 bool cart_store_open(void) {
@@ -128,19 +87,14 @@ bool cart_store_open(void) {
     uint8_t copy;
     // opened again, as a test starting the console over does, the directory read before is replaced
     free(entries);
-    entries = read_current(&DIR4, &header, &copy);
+    entries = read_current(&header, &copy);
     if (entries != NULL) {
         entry_count = header.count;
         dir_seq = header.seq;
         dir_copy = copy;
         return true;
     }
-    cart_dir3_entry* old = read_current(&DIR3, &header, &copy);
-    if (old != NULL) {
-        migrate_dir3(old, &header, copy);
-        return true;
-    }
-    // a new console, or one whose directory is from a format older than DIR3: no carts yet, and the first install
+    // a new console, or one whose directory is in another format: no carts yet, and the first install
     // writes copy 0, as if copy 1 were current
     ESP_LOGW(TAG, "the carts partition holds no directory; starting with no carts");
     entries = calloc(1, sizeof(cart_dir_entry));

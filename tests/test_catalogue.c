@@ -29,14 +29,6 @@ static uint8_t* read_file(const char* dir, const char* name, uint32_t* size) {
     return data;
 }
 
-static void write_text(const char* dir, const char* name, const char* text) {
-    char path[512];
-    snprintf(path, sizeof(path), "%s/%s", dir, name);
-    FILE* out = fopen(path, "w");
-    assert(out != NULL && fputs(text, out) >= 0);
-    fclose(out);
-}
-
 static StorePage read_page(const char* dir, const char* link) {
     uint32_t size;
     uint8_t* data = read_file(dir, link, &size);
@@ -194,42 +186,6 @@ static void pages_that_dont_read(void) {
     assert(page_state("PCP3", "game", 50, too_big, 1) == STORE_FAILED);
 }
 
-// A store from before carts named their game: its "id size crc" lines are carts that are their own game, and the
-// next change writes them as "id game size crc".
-static void old_store_index(const StoreGame* single, const StoreGame* other) {
-    char store[] = "/tmp/picopico-old-store-XXXXXX";
-    assert(mkdtemp(store) != NULL);
-    setenv("PICOPICO_STORE", store, 1);
-    const StoreCart* cart = &single->carts[0];
-    char name[CART_ID_LEN + 8];
-    snprintf(name, sizeof(name), "%s.cart", cart->id);
-    uint32_t size;
-    uint8_t* file = read_file(export_dir, name, &size);
-    char path[600];
-    snprintf(path, sizeof(path), "%s/%s", store, name);
-    FILE* out = fopen(path, "wb");
-    assert(out != NULL && fwrite(file, 1, size, out) == size);
-    fclose(out);
-    free(file);
-    char line[128];
-    snprintf(line, sizeof(line), "%s %u %08x\n", cart->id, size, cart->crc32);
-    write_text(store, "carts.txt", line);
-
-    uint32_t count;
-    CartStoreEntry* entries = cart_store_list(&count);
-    assert(count == 1 && strcmp(entries[0].id, cart->id) == 0 && strcmp(entries[0].game, cart->id) == 0);
-    free(entries);
-    assert(store_installed(single) == INSTALLED_CURRENT && menu_lists(single->id));
-
-    assert(catalogue_install_game(other, fetch_exported, NULL).result == DOWNLOAD_OK);
-    uint8_t* index = read_file(store, "carts.txt", &size);
-    char expected[128];
-    snprintf(expected, sizeof(expected), "%s %s %u %08x\n", cart->id, cart->id, cart->size, cart->crc32);
-    assert(size > strlen(expected) && memcmp(index, expected, strlen(expected)) == 0);
-    free(index);
-    assert(store_installed(single) == INSTALLED_CURRENT && store_installed(other) == INSTALLED_CURRENT);
-}
-
 int main(void) {
     char store[] = "/tmp/picopico-store-XXXXXX";
     assert(mkdtemp(store) != NULL);
@@ -367,7 +323,6 @@ int main(void) {
     free(file);
     unsetenv("PICOPICO_STORE_KB");
 
-    old_store_index(single, game);
     store_page_free(&first);
     store_index_free(&index);
     printf("ok: %u games, %u of several carts\n", seen, several);

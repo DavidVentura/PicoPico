@@ -1,8 +1,6 @@
 // The cart store on a PC: a directory holding each installed cart's file as <id>.cart, and carts.txt listing
-// them, a line of "id game size crc" each. Stores from before carts named their game have lines of "id size crc",
-// read as carts that are their own game, and written in the new form with the next change. The directory is
-// PICOPICO_STORE, or the build's own, which starts empty like a new console; its size is PICOPICO_STORE_KB, so
-// running out of room can be tried.
+// them, a line of "id game size crc" each. The directory is PICOPICO_STORE, or the build's own, which starts empty
+// like a new console; its size is PICOPICO_STORE_KB, so running out of room can be tried.
 #include <errno.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -48,18 +46,14 @@ CartStoreEntry* cart_store_list(uint32_t* count) {
     _Static_assert(CART_ID_LEN == 32, "the scan reads an id of up to 31 characters");
     while (fgets(line, sizeof(line), index) != NULL) {
         CartStoreEntry entry = {0};
-        // the number of fields says the line's form: a size or a CRC can read as the game of a newer line
-        char fields[4][CART_ID_LEN], extra;
-        int read = sscanf(line, "%31s %31s %31s %31s %c", fields[0], fields[1], fields[2], fields[3], &extra);
+        char size[CART_ID_LEN], crc[CART_ID_LEN], extra;
+        int read = sscanf(line, "%31s %31s %31s %31s %c", entry.id, entry.game, size, crc, &extra);
         // the index is the store's own; one it didn't write is a bug or tampering
-        assert(read == 3 || read == 4);
-        const char* game = read == 4 ? fields[1] : fields[0];
-        snprintf(entry.id, sizeof(entry.id), "%s", fields[0]);
-        snprintf(entry.game, sizeof(entry.game), "%s", game);
+        assert(read == 4);
         char* end;
-        entry.size = strtoul(fields[read - 2], &end, 10);
+        entry.size = strtoul(size, &end, 10);
         assert(*end == 0);
-        entry.source_crc = strtoul(fields[read - 1], &end, 16);
+        entry.source_crc = strtoul(crc, &end, 16);
         assert(*end == 0 && host_store_id_ok(entry.id) && host_store_id_ok(entry.game));
         if (*count == capacity) {
             capacity *= 2;

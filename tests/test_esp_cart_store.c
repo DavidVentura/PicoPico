@@ -6,8 +6,8 @@
 
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 
-// The ESP's cart store (esp/cart_store.c) over a carts partition in memory: a console's DIR3 directory becoming a
-// DIR4 one without losing a cart, games going in and out whole, and whether a game fits judged by where its carts
+// The ESP's cart store (esp/cart_store.c) over a carts partition in memory: a directory in another format being
+// no directory, games going in and out whole, and whether a game fits judged by where its carts
 // would go rather than by how much room there is in all.
 
 #define PARTITION_SIZE 0x40000
@@ -18,8 +18,6 @@ const uint32_t cart_vector[] = {0x5eed1234};
 
 static uint8_t flash[PARTITION_SIZE];
 static const esp_partition_t partition = {.address = 0x150000, .size = PARTITION_SIZE};
-// a write the test makes fail, as flash wearing out would
-static bool writes_fail;
 
 const esp_partition_t* esp_partition_find_first(esp_partition_type_t type, int subtype, const char* label) {
     assert(type == ESP_PARTITION_TYPE_DATA && strcmp(label, "carts") == 0);
@@ -35,14 +33,12 @@ esp_err_t esp_partition_read(const esp_partition_t* p, size_t offset, void* dst,
 // as flash does it: a write only clears bits, so writing where nothing was erased shows
 esp_err_t esp_partition_write(const esp_partition_t* p, size_t offset, const void* src, size_t size) {
     assert(p == &partition && offset + size <= PARTITION_SIZE);
-    if (writes_fail) return ESP_FAIL;
     for (size_t i = 0; i < size; i++) flash[offset + i] &= ((const uint8_t*)src)[i];
     return ESP_OK;
 }
 
 esp_err_t esp_partition_erase_range(const esp_partition_t* p, size_t offset, size_t size) {
     assert(p == &partition && offset % 0x1000 == 0 && size % 0x1000 == 0 && offset + size <= PARTITION_SIZE);
-    if (writes_fail) return ESP_FAIL;
     memset(flash + offset, 0xff, size);
     return ESP_OK;
 }
@@ -87,49 +83,15 @@ static void a_new_console(void) {
     assert(count == 0);
 }
 
-static void dir3_becomes_dir4(void) {
+// a directory in a format before the current one is no directory: the store starts with no carts
+static void another_format_is_no_directory(void) {
     memset(flash, 0xff, sizeof(flash));
-    cart_dir3_entry old[2] = {
-        {.id = "celeste_p8", .offset = FILES_START, .size = 0x2a10, .source_crc = 0x11111111},
-        {.id = "terranova_p8", .offset = FILES_START + 0x3000, .size = 0x1ff0, .source_crc = 0x22222222},
-    };
-    cart_dir_header header = {CART_DIR3_MAGIC, 7, 2, cart_store_crc32((const uint8_t*)old, sizeof(old))};
+    cart_dir_header header = {CART_DIR_MAGIC - 1, 7, 0, cart_store_crc32(NULL, 0)};
     memcpy(flash, &header, sizeof(header));
-    memcpy(flash + sizeof(header), old, sizeof(old));
-
     assert(cart_store_open());
     uint32_t count;
-    cart_dir_entry* entries = cart_store_entries(&count);
-    assert(count == 2);
-    for (uint8_t i = 0; i < 2; i++) {
-        const cart_dir_entry* entry = find(entries, count, old[i].id);
-        assert(entry != NULL && strcmp(entry->game, old[i].id) == 0);
-        assert(entry->offset == old[i].offset && entry->size == old[i].size && entry->source_crc == old[i].source_crc);
-    }
-    free(entries);
-    // written to the other copy, the next in sequence; the DIR3 one is as it was
-    assert(header_of(1).magic == CART_DIR_MAGIC && header_of(1).seq == 8 && header_of(1).count == 2);
-    assert(header_of(0).magic == CART_DIR3_MAGIC && header_of(0).seq == 7);
-
-    // the next start reads the DIR4 copy and writes nothing
-    uint8_t before[FILES_START];
-    memcpy(before, flash, sizeof(before));
-    assert(cart_store_open());
-    entries = cart_store_entries(&count);
-    assert(count == 2 && find(entries, count, "terranova_p8") != NULL);
-    free(entries);
-    assert(memcmp(before, flash, sizeof(before)) == 0);
-
-    // a conversion that can't be written still lists the carts, and the next start converts again
-    memcpy(flash + CART_DIR_SIZE, &(cart_dir_header){0}, sizeof(cart_dir_header));
-    writes_fail = true;
-    assert(cart_store_open());
-    writes_fail = false;
-    CartStoreEntry* listed = cart_store_list(&count);
-    assert(count == 2 && strcmp(listed[0].game, listed[0].id) == 0);
-    free(listed);
-    assert(cart_store_open());
-    assert(header_of(1).magic == CART_DIR_MAGIC && header_of(1).count == 2);
+    free(cart_store_entries(&count));
+    assert(count == 0);
 }
 
 static void games_go_in_and_out_whole(void) {
@@ -197,7 +159,7 @@ static void games_fit_where_their_carts_go(void) {
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     a_new_console();
-    dir3_becomes_dir4();
+    another_format_is_no_directory();
     games_go_in_and_out_whole();
     games_fit_where_their_carts_go();
     printf("ok\n");

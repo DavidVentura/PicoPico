@@ -23,16 +23,16 @@ class StoredCart:
 
 
 def read_index(store: Path) -> list[StoredCart]:
-    """carts.txt as the console reads it: "id game size crc", or "id size crc" from before carts named their game,
-    a cart that is its own."""
+    """carts.txt as the console reads it: "id game size crc"."""
     index = store / INDEX
     if not index.exists():
         return []
     carts = []
     for line in index.read_text().splitlines():
         fields = line.split()
-        if len(fields) == 3:
-            fields.insert(1, fields[0])
+        # the index is the store's own; one it didn't write is a bug or tampering
+        if len(fields) != 4:
+            raise ValueError(f"{index}: not an \"id game size crc\" line: {line!r}")
         cart_id, game, size, crc = fields
         carts.append(StoredCart(cart_id, game, int(size), int(crc, 16)))
     return carts

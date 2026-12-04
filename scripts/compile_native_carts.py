@@ -17,6 +17,13 @@ CONSOLE_API = (PICOPICO / "src" / "console_api.h", "CONSOLE_API", "p8_", "CONSOL
 COMPILE_MEMORY_LIMIT = 1 << 30
 
 
+def write_if_changed(path: Path, data: bytes):
+    # a file left as it was keeps its time, so builds don't compile again a cart whose C came out the same
+    if path.exists() and path.read_bytes() == data:
+        return
+    path.write_bytes(data)
+
+
 def cart_lua(cart: Path) -> str:
     sections = cart_sections(cart.read_bytes())
     return b'\n'.join(sections[LUA_HEADER]).decode("utf-8")
@@ -73,10 +80,10 @@ def main():
                                        kind_checks=KindChecks.CHECKED if args.checked_kinds else KindChecks.TRUSTED)
         except MemoryError:
             sys.exit(f'{cart}: compiling it needed more than {COMPILE_MEMORY_LIMIT >> 30}GB')
-        out.write_text(generated + cart_assets(cart))
+        write_if_changed(out, (generated + cart_assets(cart)).encode())
         # the label alone, as the cart packs it, for catalogues to show before a cart is downloaded
         label = process_cart(cart_identifier(cart), cart.read_bytes()).label
-        out.with_suffix('.label').write_bytes(zlib.compress(label, 9) if label else b'')
+        write_if_changed(out.with_suffix('.label'), zlib.compress(label, 9) if label else b'')
         print(f'{cart} -> {out}', file=sys.stderr)
 
 

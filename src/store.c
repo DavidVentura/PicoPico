@@ -48,31 +48,47 @@ void store_page_free(StorePage* page) {
     catalogue_page_free(page);
 }
 
-InstalledState store_installed(const StoreCart* cart) {
+// the game's installed cart with this id, if there is one
+static const CartStoreEntry* installed_cart(const CartStoreEntry* entries, uint32_t count, const char* game, const char* id) {
+    for (uint32_t i = 0; i < count; i++) {
+        if (strncmp(entries[i].game, game, CART_ID_LEN) == 0 && strncmp(entries[i].id, id, CART_ID_LEN) == 0) return &entries[i];
+    }
+    return NULL;
+}
+
+InstalledState store_installed(const StoreGame* game) {
     uint32_t count;
     CartStoreEntry* entries = cart_store_list(&count);
-    InstalledState state = INSTALLED_NONE;
-    for (uint32_t i = 0; i < count; i++) {
-        if (strncmp(entries[i].id, cart->id, CART_ID_LEN) != 0) continue;
-        state = entries[i].source_crc == cart->crc32 ? INSTALLED_CURRENT : INSTALLED_OUTDATED;
+    // the entry goes in last, so without it the game isn't there, whatever parts of it are
+    InstalledState state = installed_cart(entries, count, game->id, game->id) != NULL ? INSTALLED_CURRENT : INSTALLED_NONE;
+    for (uint8_t i = 0; state == INSTALLED_CURRENT && i < game->cart_count; i++) {
+        const CartStoreEntry* cart = installed_cart(entries, count, game->id, game->carts[i].id);
+        if (cart == NULL || cart->source_crc != game->carts[i].crc32) state = INSTALLED_OUTDATED;
     }
     free(entries);
     return state;
 }
 
-bool store_fits(const StoreCart* cart) {
-    return cart_store_fits(cart->size, cart->image_size);
+bool store_fits(const StoreGame* game) {
+    CartPlacement* placements = malloc(MAX(game->cart_count, 1) * sizeof(CartPlacement));
+    assert(placements != NULL);
+    for (uint8_t i = 0; i < game->cart_count; i++) {
+        placements[i] = (CartPlacement){game->carts[i].id, game->carts[i].size, game->carts[i].image_size};
+    }
+    bool fits = cart_store_fits(placements, game->cart_count);
+    free(placements);
+    return fits;
 }
 
-const char* store_install(const StoreCart* cart, void (*progress)(uint32_t done, uint32_t total)) {
-    DownloadStatus status = catalogue_install(cart, progress);
+const char* store_install(const StoreGame* game, void (*progress)(uint32_t done, uint32_t total)) {
+    DownloadStatus status = catalogue_install(game, progress);
     return status.result == DOWNLOAD_OK ? NULL : catalogue_download_text(status);
 }
 
-const char* store_remove(const char* id) {
-    switch (cart_store_remove(id)) {
+const char* store_remove(const char* game) {
+    switch (cart_store_remove_game(game)) {
         case REMOVE_OK: return NULL;
-        case REMOVE_NOT_FOUND: return "no such cart";
+        case REMOVE_NOT_FOUND: return "no such game";
         case REMOVE_WRITE_FAILED: return "removing it failed";
     }
     abort();

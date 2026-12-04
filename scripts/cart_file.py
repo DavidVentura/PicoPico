@@ -1,8 +1,8 @@
 """Makes a cart file: the cart's image, linked at the start of its windows, followed by its relocations.
 
 A cart runs from wherever it lands in flash, mapped by whole 64KB pages, so it starts somewhere into its window.
-Two kinds of code care where that is, and the relocations list both, so whoever places the image (the packer,
-or the console installing a downloaded cart) can adjust them for the image's offset into its page:
+Two kinds of code care where that is, and the relocations list both, so whoever places the image (the console
+installing a cart) can adjust them for the image's offset into its page:
 - 32-bit words holding addresses of the cart's own code and data (function pointers, pointers into rodata),
   which move with it: the offset is added.
 - call8s into the firmware's vector, which stays put while the cart moves: being PC-relative, their

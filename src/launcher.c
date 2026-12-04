@@ -1,5 +1,5 @@
-// The console's own menu: the carts to play, under get carts, which joins the network to browse the catalogue and
-// sets it up when there's none to join. O picks and X goes back; in the catalogue, the pause button opens a cart's
+// The console's own menu: the games to play, under get carts, which joins the network to browse the catalogue and
+// sets it up when there's none to join. O picks and X goes back; in the catalogue, the pause button opens a game's
 // options (its size, delete).
 
 #define LAUNCHER_VISIBLE 3
@@ -239,18 +239,18 @@ static void list_row(uint8_t slot, const char* name, const char* state, bool sel
     launcher_text(state, 118 - 4 * strlen(state), y, selected && !dim ? 9 : 5);
 }
 
-// ---- downloading carts ----
+// ---- downloading games ----
 
-// a catalogue cart as the console stands with it
+// a catalogue game as the console stands with it
 typedef struct {
     InstalledState installed;
-    // checked before downloading, so a cart without room says so rather than failing after the wait
+    // checked before downloading, so a game without room says so rather than failing after the wait
     bool fits;
-} ListedCart;
+} ListedGame;
 
-static ListedCart listed_state(const StoreCart* cart) {
-    InstalledState installed = store_installed(cart);
-    return (ListedCart){installed, installed == INSTALLED_CURRENT || store_fits(cart)};
+static ListedGame listed_state(const StoreGame* game) {
+    InstalledState installed = store_installed(game);
+    return (ListedGame){installed, installed == INSTALLED_CURRENT || store_fits(game)};
 }
 
 // a catalogue cover in the menu's picture area, as packed at its size; NULL for a cart without a label, shown dark blue
@@ -274,7 +274,7 @@ static void launcher_cover(const uint8_t* packed) {
 typedef struct {
     char link[STORE_LINK_MAX + 1];
     StorePage page;
-    ListedCart* listed;
+    ListedGame* listed;
     uint32_t used;
 } CachedPage;
 
@@ -321,27 +321,27 @@ static CachedPage* page_load(PageCache* cache, const char* link) {
     }
     *oldest = (CachedPage){.page = page, .used = ++cache->clock};
     snprintf(oldest->link, sizeof(oldest->link), "%s", link);
-    oldest->listed = malloc(page.count * sizeof(ListedCart));
+    oldest->listed = malloc(page.count * sizeof(ListedGame));
     assert(oldest->listed != NULL);
-    for (uint8_t i = 0; i < page.count; i++) oldest->listed[i] = listed_state(&page.carts[i]);
+    for (uint8_t i = 0; i < page.count; i++) oldest->listed[i] = listed_state(&page.games[i]);
     return oldest;
 }
 
-// installing or deleting changes the space left, and so what fits, for every cart listed
+// installing or deleting changes the space left, and so what fits, for every game listed
 static void page_cache_refresh(PageCache* cache) {
     for (uint8_t s = 0; s < STORE_CACHED_PAGES; s++) {
         CachedPage* slot = &cache->slots[s];
-        for (uint8_t i = 0; slot->link[0] && i < slot->page.count; i++) slot->listed[i] = listed_state(&slot->page.carts[i]);
+        for (uint8_t i = 0; slot->link[0] && i < slot->page.count; i++) slot->listed[i] = listed_state(&slot->page.games[i]);
     }
 }
 
-// A catalogue cart's options, from the pause button, over the cart's cover: its size and the room left, and delete
+// A catalogue game's options, from the pause button, over the game's cover: its size and the room left, and delete
 // when it's installed. Whether it deleted it.
-static bool launcher_store_options(const Backdrop* backdrop, const StoreCart* cart, ListedCart listed) {
+static bool launcher_store_options(const Backdrop* backdrop, const StoreGame* game, ListedGame listed) {
     launcher_enter();
     StoreSpace space = store_space();
     char size[CONSOLE_LINE_MAX + 1], free_space[CONSOLE_LINE_MAX + 1];
-    snprintf(size, sizeof(size), "size %s", size_text(cart->size).text);
+    snprintf(size, sizeof(size), "size %s", size_text(game->size).text);
     snprintf(free_space, sizeof(free_space), "free %s of %s", size_text(space.total - space.used).text,
              size_text(space.total).text);
     // the sizes, then what can be picked
@@ -356,8 +356,8 @@ static bool launcher_store_options(const Backdrop* backdrop, const StoreCart* ca
     while (!wants_to_quit && nav != NAV_BACK) {
         selected = nav_menu_move(selected, options, nav);
         if (nav == NAV_PICK) {
-            if (!installed || selected != 0 || !launcher_confirm(backdrop, "delete this cart?")) return false;
-            const char* problem = store_remove(cart->id);
+            if (!installed || selected != 0 || !launcher_confirm(backdrop, "delete this game?")) return false;
+            const char* problem = store_remove(game->id);
             if (problem) launcher_message(backdrop, problem, NULL);
             return problem == NULL;
         }
@@ -369,10 +369,10 @@ static bool launcher_store_options(const Backdrop* backdrop, const StoreCart* ca
     return false;
 }
 
-// where a letter jump lands on the page the index gives: the first cart there with the letter
+// where a letter jump lands on the page the index gives: the first game there with the letter
 static uint8_t letter_start(const StorePage* page, char letter) {
     for (uint8_t i = 0; i < page->count; i++) {
-        if (nav_lowered(page->carts[i].name[0]) == letter) return i;
+        if (nav_lowered(page->games[i].name[0]) == letter) return i;
     }
     return 0;
 }
@@ -412,7 +412,7 @@ static StoreState launcher_catalogue(void) {
             else if (shown->page.prev[0] && (moved = page_load(&cache, shown->page.prev)) != NULL) moved_pos = moved->page.count - 1;
         }
         if (nav == NAV_LEFT || nav == NAV_RIGHT) {
-            int16_t target = nav_letter(letters, index.letter_count, nav_lowered(shown->page.carts[pos].name[0]), nav);
+            int16_t target = nav_letter(letters, index.letter_count, nav_lowered(shown->page.games[pos].name[0]), nav);
             if (target >= 0 && (moved = page_load(&cache, index.letters[target].page)) != NULL) {
                 moved_pos = letter_start(&moved->page, letters[target]);
             }
@@ -422,10 +422,10 @@ static StoreState launcher_catalogue(void) {
             pos = moved_pos;
         }
         const StorePage* page = &shown->page;
-        const StoreCart* cart = &page->carts[pos];
-        // an installed cart that's the catalogue's own build has nothing to pick
+        const StoreGame* game = &page->games[pos];
+        // an installed game that's the catalogue's own build has nothing to pick
         bool wanted = shown->listed[pos].installed != INSTALLED_CURRENT;
-        // popups go over the screen as last drawn, which is still in the frame buffer: this cart's cover and its row
+        // popups go over the screen as last drawn, which is still in the frame buffer: this game's cover and its row
         if (nav == NAV_PICK && wanted && !shown->listed[pos].fits) {
             Backdrop backdrop = backdrop_take();
             launcher_message(&backdrop, "not enough free space", "delete carts to make room");
@@ -434,7 +434,7 @@ static StoreState launcher_catalogue(void) {
         } else if (nav == NAV_PICK && wanted) {
             Backdrop backdrop = backdrop_take();
             progress_backdrop = &backdrop;
-            const char* problem = store_install(cart, launcher_progress);
+            const char* problem = store_install(game, launcher_progress);
             progress_backdrop = NULL;
             page_cache_refresh(&cache);
             // the progress box going away, and the row's state, say it worked
@@ -445,12 +445,12 @@ static StoreState launcher_catalogue(void) {
         }
         if (nav == NAV_PAUSE) {
             Backdrop backdrop = backdrop_take();
-            if (launcher_store_options(&backdrop, cart, shown->listed[pos])) page_cache_refresh(&cache);
+            if (launcher_store_options(&backdrop, game, shown->listed[pos])) page_cache_refresh(&cache);
             backdrop_free(&backdrop);
             input_ignore_held();
         }
         gfx_cls(0);
-        launcher_cover(cart->cover);
+        launcher_cover(game->cover);
         uint16_t first = list_first(pos, page->count);
         for (uint8_t i = 0; i < LAUNCHER_VISIBLE && first + i < page->count; i++) {
             uint8_t at = first + i;
@@ -460,8 +460,8 @@ static StoreState launcher_catalogue(void) {
             else if (!shown->listed[at].fits) snprintf(state, sizeof(state), "no room");
             // installed, but a build the catalogue no longer has, or one for another firmware
             else if (shown->listed[at].installed == INSTALLED_OUTDATED) snprintf(state, sizeof(state), "update");
-            else snprintf(state, sizeof(state), "%s", size_text(page->carts[at].size).text);
-            list_row(i, page->carts[at].name, state, at == pos, false);
+            else snprintf(state, sizeof(state), "%s", size_text(page->games[at].size).text);
+            list_row(i, page->games[at].name, state, at == pos, false);
         }
         launcher_frame();
         // the neighbour about to be scrolled into, fetched once this frame shows rather than when it's needed; the
@@ -509,20 +509,24 @@ static int compare_cart_names(const void* a, const void* b) {
     return (unsigned char)nav_lowered(*x) - (unsigned char)nav_lowered(*y);
 }
 
-// the carts as listed, by name like the catalogue, so left and right jump by letter alike in both
+// the games as listed, each by the cart it starts from, by name like the catalogue, so left and right jump by letter
+// alike in both
 typedef struct {
+    // indices of cart_at
     uint16_t* order;
+    uint16_t count;
     char* letters;
     uint8_t letter_count;
 } CartList;
 
 static CartList cart_list(void) {
-    uint16_t count = cart_count();
-    CartList list = {.order = malloc(MAX(count, 1) * sizeof(uint16_t)), .letters = malloc(MAX(count, 1))};
+    CartList list = {.order = malloc(MAX(cart_count(), 1) * sizeof(uint16_t)), .letters = malloc(MAX(cart_count(), 1))};
     assert(list.order != NULL && list.letters != NULL);
-    for (uint16_t i = 0; i < count; i++) list.order[i] = i;
-    qsort(list.order, count, sizeof(uint16_t), compare_cart_names);
-    for (uint16_t i = 0; i < count; i++) {
+    for (uint16_t i = 0; i < cart_count(); i++) {
+        if (strcmp(cart_at(i)->id, cart_at(i)->game) == 0) list.order[list.count++] = i;
+    }
+    qsort(list.order, list.count, sizeof(uint16_t), compare_cart_names);
+    for (uint16_t i = 0; i < list.count; i++) {
         char letter = nav_lowered(cart_at(list.order[i])->name[0]);
         if (list.letter_count == 0 || list.letters[list.letter_count - 1] != letter) list.letters[list.letter_count++] = letter;
     }
@@ -541,20 +545,20 @@ static const GameCart* listed_cart(const CartList* list, uint16_t entry) {
 
 // where a letter jump lands in the carts: the first with it, after settings
 static uint16_t cart_letter_start(const CartList* list, char letter) {
-    for (uint16_t i = 0; i < cart_count(); i++) {
+    for (uint16_t i = 0; i < list->count; i++) {
         if (nav_lowered(cart_at(list->order[i])->name[0]) == letter) return i + 1;
     }
     assert(false);
 }
 
 static void launcher_carts_draw(const CartList* list, uint16_t highlighted) {
-    uint16_t entries = cart_count() + 1;
+    uint16_t entries = list->count + 1;
     gfx_cls(0);
     if (highlighted == 0) {
         launcher_label(NULL);
         launcher_text("get carts", 46, 46, 7);
         // a new console has nothing to play until carts are downloaded
-        if (cart_count() == 0) launcher_text("no carts yet", 40, 60, 6);
+        if (list->count == 0) launcher_text("no carts yet", 40, 60, 6);
     } else {
         const GameCart* shown = listed_cart(list, highlighted);
         if (shown->section_len[CART_LABEL] > 0) {
@@ -580,7 +584,7 @@ static void launcher_carts_draw(const CartList* list, uint16_t highlighted) {
     }
 }
 
-// entry 0 is get carts, then the carts by name; returns the cart to start, or -1 when quitting
+// entry 0 is get carts, then the games by name; returns the cart to start, or -1 when quitting
 int16_t launcher_run(void) {
     CartList list = cart_list();
     uint16_t highlighted = 0;
@@ -594,7 +598,7 @@ int16_t launcher_run(void) {
             highlighted = 0;
             changed = true;
         }
-        uint16_t entries = cart_count() + 1;
+        uint16_t entries = list.count + 1;
         uint16_t was = highlighted;
         if (nav == NAV_DOWN && highlighted + 1 < entries) highlighted++;
         if (nav == NAV_UP && highlighted > 0) highlighted--;

@@ -1,7 +1,7 @@
-// The catalogue of carts the console can download, in scripts/serve_carts.py's binary format: for this firmware's
-// console API, <url>/<abi>/index.bin says how many carts there are and links to the first page and to the page each
-// starting letter is on, and each page lists carts with their covers and links to its neighbours. A cart file is
-// <url>/<abi>/<id>.cart.
+// The catalogue of games the console can download, in scripts/serve_carts.py's binary format: for this firmware's
+// console API, <url>/<abi>/index.bin says how many games there are and links to the first page and to the page each
+// starting letter is on, and each page lists games with their covers, their carts and links to its neighbours. A
+// cart file is <url>/<abi>/<id>.cart.
 #include "cart_storage.h"
 #include "network.h"
 
@@ -144,8 +144,11 @@ void catalogue_index_free(StoreIndex* index) {
 }
 
 void catalogue_page_free(StorePage* page) {
-    for (uint8_t i = 0; i < page->count; i++) free(page->carts[i].cover);
-    free(page->carts);
+    for (uint8_t i = 0; i < page->count; i++) {
+        free(page->games[i].cover);
+        free(page->games[i].carts);
+    }
+    free(page->games);
     *page = (StorePage){.state = STORE_FAILED};
 }
 
@@ -164,28 +167,49 @@ static uint8_t* read_cover(Reader* r) {
     return pixels;
 }
 
+// A game's carts, parts first and its entry last; a game whose last cart isn't its entry, whose sizes don't add up
+// to its own or that lists a cart twice isn't one.
+static void read_game_carts(Reader* r, StoreGame* game) {
+    game->cart_count = read_uint(r, 1);
+    game->carts = calloc(MAX(game->cart_count, 1), sizeof(StoreCart));
+    assert(game->carts != NULL);
+    uint64_t total = 0;
+    for (uint8_t i = 0; !r->bad && i < game->cart_count; i++) {
+        StoreCart* cart = &game->carts[i];
+        read_field(r, cart->id);
+        cart->size = read_uint(r, 4);
+        cart->image_size = read_uint(r, 4);
+        cart->crc32 = read_uint(r, 4);
+        total += cart->size;
+        if (cart->id[0] == 0 || cart->image_size > cart->size) r->bad = true;
+        for (uint8_t k = 0; k < i; k++) {
+            if (strcmp(game->carts[k].id, cart->id) == 0) r->bad = true;
+        }
+    }
+    if (game->cart_count == 0 || total != game->size) r->bad = true;
+    if (!r->bad && strcmp(game->carts[game->cart_count - 1].id, game->id) != 0) r->bad = true;
+}
+
 // a page as downloaded; STORE_FAILED for one that doesn't read as one
 StorePage catalogue_page_read(const uint8_t* data, uint32_t size) {
     StorePage page = {0};
     Reader r = {.data = data, .size = size};
     uint8_t count = 0;
-    if (read_magic(&r, "PCP2")) {
+    if (read_magic(&r, "PCP3")) {
         read_link(&r, page.prev);
         read_link(&r, page.next);
         count = read_uint(&r, 1);
     }
-    page.carts = calloc(MAX(count, 1), sizeof(StoreCart));
-    assert(page.carts != NULL);
+    page.games = calloc(MAX(count, 1), sizeof(StoreGame));
+    assert(page.games != NULL);
     for (uint8_t i = 0; !r.bad && i < count; i++) {
-        StoreCart* cart = &page.carts[page.count++];
-        read_field(&r, cart->id);
-        read_field(&r, cart->name);
-        cart->size = read_uint(&r, 4);
-        cart->image_size = read_uint(&r, 4);
-        cart->crc32 = read_uint(&r, 4);
-        if (cart->image_size > cart->size) r.bad = true;
-        cart->cover = read_cover(&r);
-        if (cart->id[0] == 0) r.bad = true;
+        StoreGame* game = &page.games[page.count++];
+        read_field(&r, game->id);
+        read_field(&r, game->name);
+        game->size = read_uint(&r, 4);
+        game->cover = read_cover(&r);
+        if (game->id[0] == 0) r.bad = true;
+        if (!r.bad) read_game_carts(&r, game);
     }
     if (r.bad) {
         catalogue_page_free(&page);
@@ -204,7 +228,14 @@ StorePage catalogue_page(const char* link) {
     return page;
 }
 
-typedef enum { DOWNLOAD_OK, DOWNLOAD_FETCH, DOWNLOAD_DAMAGED, DOWNLOAD_INSTALL } DownloadResult;
+typedef enum {
+    DOWNLOAD_OK,
+    DOWNLOAD_FETCH,
+    DOWNLOAD_DAMAGED,
+    DOWNLOAD_INSTALL,
+    // a cart failed after others of the game went in, and taking those out again failed too
+    DOWNLOAD_LEFT_PARTIAL,
+} DownloadResult;
 
 typedef struct {
     DownloadResult result;
@@ -212,29 +243,71 @@ typedef struct {
     CartInstallResult install;
 } DownloadStatus;
 
-DownloadStatus catalogue_install_file(const StoreCart* cart, uint8_t* file, uint32_t size);
+// a downloaded cart file of `game`, once it's checked to be the one its page lists; the store may change `file`
+DownloadStatus catalogue_install_file(const StoreCart* cart, const char* game, uint8_t* file, uint32_t size) {
+    if (size != cart->size || cart_store_crc32(file, size) != cart->crc32) {
+        return (DownloadStatus){DOWNLOAD_DAMAGED, FETCH_OK, INSTALL_OK};
+    }
+    CartInstallResult installed = cart_store_add(cart->id, game, file, size);
+    return (DownloadStatus){installed == INSTALL_OK ? DOWNLOAD_OK : DOWNLOAD_INSTALL, FETCH_OK, installed};
+}
 
-// downloads a cart the catalogue lists, checks it is the file the page describes, and installs it
-DownloadStatus catalogue_install(const StoreCart* cart, void (*progress)(uint32_t got, uint32_t total)) {
+// where a game's cart files come from: the catalogue's server, or a test's files
+typedef FetchResult (*CartFetch)(const StoreCart* cart, HttpBody* body, void (*progress)(uint32_t got, uint32_t total));
+
+static FetchResult catalogue_fetch_cart(const StoreCart* cart, HttpBody* body, void (*progress)(uint32_t got, uint32_t total)) {
     char file[CART_ID_LEN + 8];
     snprintf(file, sizeof(file), "%s.cart", cart->id);
     char url[CATALOGUE_URL_MAX + STORE_LINK_MAX + 16];
     assert(catalogue_url(url, sizeof(url), file));
-    HttpBody body;
-    FetchResult fetched = network_fetch(url, CATALOGUE_CART_LIMIT, &body, progress);
-    if (fetched != FETCH_OK) return (DownloadStatus){DOWNLOAD_FETCH, fetched, INSTALL_OK};
-    DownloadStatus status = catalogue_install_file(cart, body.data, body.size);
-    free(body.data);
+    return network_fetch(url, CATALOGUE_CART_LIMIT, body, progress);
+}
+
+// A download's progress through the whole game, which network_fetch reports one file of; its callback has no
+// room to be told where in the game that file is.
+static struct {
+    void (*progress)(uint32_t done, uint32_t total);
+    uint32_t done_before;
+    uint32_t total;
+} game_progress;
+
+static void game_progress_report(uint32_t got, uint32_t total) {
+    game_progress.progress(game_progress.done_before + got, game_progress.total);
+}
+
+// Downloads and installs every cart of a game, in the catalogue's order: the parts, then the entry, so the game is
+// listed only once all of it is in. A cart that fails takes the carts of the game installed before it out again,
+// where replacing them already left neither the old game whole nor the new one.
+DownloadStatus catalogue_install_game(const StoreGame* game, CartFetch fetch, void (*progress)(uint32_t done, uint32_t total)) {
+    game_progress.progress = progress;
+    game_progress.done_before = 0;
+    game_progress.total = game->size;
+    DownloadStatus status = {DOWNLOAD_OK, FETCH_OK, INSTALL_OK};
+    uint8_t installed = 0;
+    for (uint8_t i = 0; i < game->cart_count && status.result == DOWNLOAD_OK; i++) {
+        const StoreCart* cart = &game->carts[i];
+        HttpBody body;
+        FetchResult fetched = fetch(cart, &body, progress != NULL ? game_progress_report : NULL);
+        if (fetched != FETCH_OK) {
+            status = (DownloadStatus){DOWNLOAD_FETCH, fetched, INSTALL_OK};
+            break;
+        }
+        status = catalogue_install_file(cart, game->id, body.data, body.size);
+        free(body.data);
+        if (status.result == DOWNLOAD_OK) installed++;
+        game_progress.done_before += cart->size;
+    }
+    if (status.result == DOWNLOAD_OK || installed == 0) return status;
+    CartRemoveResult removed = cart_store_remove_game(game->id);
+    // the carts just installed are the game's
+    assert(removed != REMOVE_NOT_FOUND);
+    if (removed == REMOVE_WRITE_FAILED) status.result = DOWNLOAD_LEFT_PARTIAL;
     return status;
 }
 
-// a downloaded cart file, once it's checked to be the one its page lists; the store may change `file`
-DownloadStatus catalogue_install_file(const StoreCart* cart, uint8_t* file, uint32_t size) {
-    if (size != cart->size || cart_store_crc32(file, size) != cart->crc32) {
-        return (DownloadStatus){DOWNLOAD_DAMAGED, FETCH_OK, INSTALL_OK};
-    }
-    CartInstallResult installed = cart_store_add(cart->id, file, size);
-    return (DownloadStatus){installed == INSTALL_OK ? DOWNLOAD_OK : DOWNLOAD_INSTALL, FETCH_OK, installed};
+// downloads a game the catalogue lists, checks each cart is the file the page describes, and installs it
+DownloadStatus catalogue_install(const StoreGame* game, void (*progress)(uint32_t got, uint32_t total)) {
+    return catalogue_install_game(game, catalogue_fetch_cart, progress);
 }
 
 const char* cart_install_result_text(CartInstallResult result) {
@@ -266,6 +339,7 @@ const char* catalogue_download_text(DownloadStatus status) {
         case DOWNLOAD_FETCH: return network_fetch_text(status.fetch);
         case DOWNLOAD_DAMAGED: return "the download arrived damaged";
         case DOWNLOAD_INSTALL: return cart_install_result_text(status.install);
+        case DOWNLOAD_LEFT_PARTIAL: return "saving failed; part of the game is left";
     }
     abort();
 }

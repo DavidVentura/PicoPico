@@ -12,6 +12,8 @@
 
 typedef struct {
     char id[CART_ID_LEN];
+    // the game it's part of, named by the id of the cart the game starts from; a game of one cart is that cart's
+    char game[CART_ID_LEN];
     uint32_t size;
     // zlib's CRC-32 of the file as the catalogue had it, before installing changed anything in it
     uint32_t source_crc;
@@ -20,9 +22,15 @@ typedef struct {
 // the installed carts, which the caller frees; their count in *count
 CartStoreEntry* cart_store_list(uint32_t* count);
 uint32_t cart_store_capacity(void);
-// whether a file of this size, mapping image_size of it to run, has a place to go; the cart it replaces still
-// takes its own until the new one is in
-bool cart_store_fits(uint32_t size, uint32_t image_size);
+// a cart file about to be installed: the part of it mapped to run (image_size) bounds where it can go
+typedef struct {
+    const char* id;
+    uint32_t size;
+    uint32_t image_size;
+} CartPlacement;
+// whether the files, installed one after another in this order, each have a place to go; a cart one of them
+// replaces still takes its own until the new one is in
+bool cart_store_fits(const CartPlacement* carts, uint32_t count);
 
 typedef enum {
     INSTALL_OK,
@@ -34,11 +42,13 @@ typedef enum {
 } CartInstallResult;
 
 const char* cart_install_result_text(CartInstallResult result);
-// makes the file the cart with this id, replacing any before it; the store may change `file` while placing it
-CartInstallResult cart_store_add(const char* id, uint8_t* file, uint32_t size);
+// makes the file the cart with this id, part of `game`, replacing any before it; the store may change `file` while
+// placing it
+CartInstallResult cart_store_add(const char* id, const char* game, uint8_t* file, uint32_t size);
 
 typedef enum { REMOVE_OK, REMOVE_NOT_FOUND, REMOVE_WRITE_FAILED } CartRemoveResult;
-CartRemoveResult cart_store_remove(const char* id);
+// takes out every cart of the game at once, so no part of it is left behind without the rest
+CartRemoveResult cart_store_remove_game(const char* game);
 
 uint32_t cart_store_crc32(const uint8_t* data, size_t len);
 // whether the store changed since the last call, so the cart list can be read again

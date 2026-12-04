@@ -12,6 +12,7 @@ static const char* TAG = "cart_store";
 extern const uint32_t cart_vector[];
 
 #define DIR_CAPACITY ((CART_DIR_SIZE - sizeof(cart_dir_header)) / sizeof(cart_dir_entry))
+#define DIR3_CAPACITY ((CART_DIR_SIZE - sizeof(cart_dir_header)) / sizeof(cart_dir3_entry))
 #define FILES_START (CART_DIR_SIZE * CART_DIR_COPIES)
 // what cart_file.py writes after the image
 #define RELOC_MAGIC 0x324C4552
@@ -26,7 +27,7 @@ static uint32_t dir_seq;
 static uint8_t dir_copy;
 static volatile bool changed;
 
-// zlib's CRC-32, as pack_carts.py computes it
+// zlib's CRC-32, as the catalogue and scripts/esp_console.py compute it
 static uint32_t crc32(uint32_t crc, const uint8_t* data, size_t len) {
     crc = ~crc;
     for (size_t i = 0; i < len; i++) {
@@ -40,19 +41,77 @@ static uint32_t align_up(uint32_t value, uint32_t to) {
     return (value + to - 1) & ~(to - 1);
 }
 
-// a directory copy's entries, if it's whole
-static cart_dir_entry* read_copy(uint8_t copy, cart_dir_header* header) {
+// What a directory copy's entries are like in one of the formats it can be in.
+typedef struct {
+    uint32_t magic;
+    size_t entry_size;
+    uint32_t capacity;
+} DirFormat;
+
+static const DirFormat DIR4 = {CART_DIR_MAGIC, sizeof(cart_dir_entry), DIR_CAPACITY};
+static const DirFormat DIR3 = {CART_DIR3_MAGIC, sizeof(cart_dir3_entry), DIR3_CAPACITY};
+
+// a directory copy's entries, if it's whole and in this format
+static void* read_copy(uint8_t copy, const DirFormat* format, cart_dir_header* header) {
     ESP_ERROR_CHECK(esp_partition_read(partition, copy * CART_DIR_SIZE, header, sizeof(*header)));
-    if (header->magic != CART_DIR_MAGIC || header->count > DIR_CAPACITY) return NULL;
-    cart_dir_entry* read = calloc(header->count + 1, sizeof(cart_dir_entry));
+    if (header->magic != format->magic || header->count > format->capacity) return NULL;
+    uint8_t* read = calloc(header->count + 1, format->entry_size);
     assert(read != NULL);
     ESP_ERROR_CHECK(esp_partition_read(partition, copy * CART_DIR_SIZE + sizeof(*header), read,
-                                       header->count * sizeof(cart_dir_entry)));
-    if (crc32(0, (const uint8_t*)read, header->count * sizeof(cart_dir_entry)) != header->crc) {
+                                       header->count * format->entry_size));
+    if (crc32(0, read, header->count * format->entry_size) != header->crc) {
         free(read);
         return NULL;
     }
     return read;
+}
+
+// The current copy in this format, its entries and which copy it is; NULL when neither copy is whole in it.
+static void* read_current(const DirFormat* format, cart_dir_header* header, uint8_t* copy) {
+    cart_dir_header headers[CART_DIR_COPIES];
+    void* copies[CART_DIR_COPIES];
+    for (uint8_t c = 0; c < CART_DIR_COPIES; c++) copies[c] = read_copy(c, format, &headers[c]);
+    int8_t current = -1;
+    for (uint8_t c = 0; c < CART_DIR_COPIES; c++) {
+        if (copies[c] != NULL && (current < 0 || headers[c].seq > headers[current].seq)) current = c;
+    }
+    for (uint8_t c = 0; c < CART_DIR_COPIES; c++) {
+        if (c != current) free(copies[c]);
+    }
+    if (current < 0) return NULL;
+    *header = headers[current];
+    *copy = current;
+    return copies[current];
+}
+
+static bool write_directory(cart_dir_entry* next, uint32_t count);
+
+// A console whose store was filled before carts named their game: each cart becomes a game of its own, which is
+// what every cart was, and the directory is written again in DIR4. The DIR3 copy stays as it is until a later
+// change overwrites it, so a write that fails here loses nothing: the next start converts it again.
+static void migrate_dir3(cart_dir3_entry* old, const cart_dir_header* header, uint8_t copy) {
+    if (header->count > DIR_CAPACITY) {
+        ESP_LOGE(TAG, "the DIR3 directory holds %lu carts, more than a DIR4 one can (%u); erase the carts partition",
+                 (unsigned long)header->count, (unsigned)DIR_CAPACITY);
+        abort();
+    }
+    cart_dir_entry* converted = calloc(header->count + 1, sizeof(cart_dir_entry));
+    assert(converted != NULL);
+    for (uint32_t i = 0; i < header->count; i++) {
+        converted[i] = (cart_dir_entry){.offset = old[i].offset, .size = old[i].size, .source_crc = old[i].source_crc};
+        memcpy(converted[i].id, old[i].id, CART_ID_LEN);
+        memcpy(converted[i].game, old[i].id, CART_ID_LEN);
+    }
+    free(old);
+    dir_seq = header->seq;
+    dir_copy = copy;
+    if (write_directory(converted, header->count)) {
+        ESP_LOGI(TAG, "converted the DIR3 directory's %lu carts to DIR4", (unsigned long)header->count);
+        return;
+    }
+    ESP_LOGE(TAG, "writing the converted directory failed; the carts stay listed from the DIR3 one");
+    entries = converted;
+    entry_count = header->count;
 }
 
 bool cart_store_open(void) {
@@ -65,31 +124,30 @@ bool cart_store_open(void) {
     assert(partition->address % CART_PAGE_SIZE == 0);
     store_lock = xSemaphoreCreateMutex();
     assert(store_lock != NULL);
-    cart_dir_header headers[CART_DIR_COPIES];
-    cart_dir_entry* copies[CART_DIR_COPIES];
-    for (uint8_t c = 0; c < CART_DIR_COPIES; c++) copies[c] = read_copy(c, &headers[c]);
-    int8_t current = -1;
-    for (uint8_t c = 0; c < CART_DIR_COPIES; c++) {
-        if (copies[c] != NULL && (current < 0 || headers[c].seq > headers[current].seq)) current = c;
-    }
-    // a new console, or one whose directory is from an older format: no carts yet, and the first install writes
-    // copy 0, as if copy 1 were current
-    if (current < 0) {
-        ESP_LOGW(TAG, "the carts partition holds no directory; starting with no carts");
-        entries = calloc(1, sizeof(cart_dir_entry));
-        assert(entries != NULL);
-        entry_count = 0;
-        dir_seq = 0;
-        dir_copy = CART_DIR_COPIES - 1;
+    cart_dir_header header;
+    uint8_t copy;
+    // opened again, as a test starting the console over does, the directory read before is replaced
+    free(entries);
+    entries = read_current(&DIR4, &header, &copy);
+    if (entries != NULL) {
+        entry_count = header.count;
+        dir_seq = header.seq;
+        dir_copy = copy;
         return true;
     }
-    for (uint8_t c = 0; c < CART_DIR_COPIES; c++) {
-        if (c != current) free(copies[c]);
+    cart_dir3_entry* old = read_current(&DIR3, &header, &copy);
+    if (old != NULL) {
+        migrate_dir3(old, &header, copy);
+        return true;
     }
-    entries = copies[current];
-    entry_count = headers[current].count;
-    dir_seq = headers[current].seq;
-    dir_copy = current;
+    // a new console, or one whose directory is from a format older than DIR3: no carts yet, and the first install
+    // writes copy 0, as if copy 1 were current
+    ESP_LOGW(TAG, "the carts partition holds no directory; starting with no carts");
+    entries = calloc(1, sizeof(cart_dir_entry));
+    assert(entries != NULL);
+    entry_count = 0;
+    dir_seq = 0;
+    dir_copy = CART_DIR_COPIES - 1;
     return true;
 }
 
@@ -114,6 +172,7 @@ CartStoreEntry* cart_store_list(uint32_t* count) {
     for (uint32_t i = 0; i < *count; i++) {
         list[i] = (CartStoreEntry){.size = dir[i].size, .source_crc = dir[i].source_crc};
         memcpy(list[i].id, dir[i].id, CART_ID_LEN);
+        memcpy(list[i].game, dir[i].game, CART_ID_LEN);
     }
     free(dir);
     return list;
@@ -127,9 +186,9 @@ uint32_t cart_store_abi(void) {
     return cart_vector[0];
 }
 
-CartInstallResult cart_store_add(const char* id, uint8_t* file, uint32_t size) {
+CartInstallResult cart_store_add(const char* id, const char* game, uint8_t* file, uint32_t size) {
     uint32_t offset;
-    return cart_store_install(id, file, size, &offset);
+    return cart_store_install(id, game, file, size, &offset);
 }
 
 uint32_t cart_store_crc32(const uint8_t* data, size_t len) {
@@ -169,17 +228,17 @@ static int compare_offsets(const void* a, const void* b) {
     return x < y ? -1 : x > y;
 }
 
-// The first gap the file fits in, where its image also fits its windows from where it lands in its page;
-// store_lock held. Every cart owns whole sectors, so erasing one's never touches another.
-static bool find_gap(uint32_t size, uint32_t image_size, uint32_t* found) {
-    cart_dir_entry* sorted = malloc((entry_count + 1) * sizeof(cart_dir_entry));
+// The first gap among these carts the file fits in, where its image also fits its windows from where it lands in
+// its page. Every cart owns whole sectors, so erasing one's never touches another.
+static bool find_gap(const cart_dir_entry* placed, uint32_t count, uint32_t size, uint32_t image_size, uint32_t* found) {
+    cart_dir_entry* sorted = malloc((count + 1) * sizeof(cart_dir_entry));
     assert(sorted != NULL);
-    memcpy(sorted, entries, entry_count * sizeof(cart_dir_entry));
-    qsort(sorted, entry_count, sizeof(cart_dir_entry), compare_offsets);
+    memcpy(sorted, placed, count * sizeof(cart_dir_entry));
+    qsort(sorted, count, sizeof(cart_dir_entry), compare_offsets);
     uint32_t cursor = FILES_START;
     bool ok = false;
-    for (uint32_t i = 0; i <= entry_count && !ok; i++) {
-        uint32_t gap_end = i < entry_count ? sorted[i].offset : partition->size;
+    for (uint32_t i = 0; i <= count && !ok; i++) {
+        uint32_t gap_end = i < count ? sorted[i].offset : partition->size;
         for (uint32_t at = cursor; at + size <= gap_end; at += CART_IMAGE_ALIGN) {
             if (at % CART_PAGE_SIZE + image_size <= CART_IMAGE_MAX) {
                 *found = at;
@@ -187,7 +246,7 @@ static bool find_gap(uint32_t size, uint32_t image_size, uint32_t* found) {
                 break;
             }
         }
-        if (i < entry_count) cursor = align_up(sorted[i].offset + sorted[i].size, CART_IMAGE_ALIGN);
+        if (i < count) cursor = align_up(sorted[i].offset + sorted[i].size, CART_IMAGE_ALIGN);
     }
     free(sorted);
     return ok;
@@ -236,8 +295,8 @@ static bool read_fixups(const uint8_t* file, uint32_t size, uint32_t image_size,
     return p == out->end;
 }
 
-// The same adjustment as scripts/pack_carts.py's place(): the cart's own addresses move with it, its calls
-// into the vector, which stays put, reach back that much further.
+// What scripts/cart_file.py's relocations are for: the cart's own addresses move with it, its calls into the
+// vector, which stays put, reach back that much further.
 static bool apply_fixups(uint8_t* file, const Fixups* fixups, uint32_t in_page) {
     const uint8_t* p = fixups->stream;
     uint32_t offset = 0;
@@ -274,22 +333,40 @@ static bool written_as(uint32_t offset, const uint8_t* file, uint32_t size) {
     return true;
 }
 
-bool cart_store_fits(uint32_t size, uint32_t image_size) {
+// Places the carts as installing them one after another would, each in the first gap left by the ones before it
+// and replacing its own id's only once it's in: carts go where gaps are, so their sizes adding up isn't enough.
+bool cart_store_fits(const CartPlacement* carts, uint32_t count) {
     xSemaphoreTake(store_lock, portMAX_DELAY);
-    uint32_t offset;
-    bool fits = find_gap(size, image_size, &offset);
+    cart_dir_entry* placed = malloc((entry_count + count + 1) * sizeof(cart_dir_entry));
+    assert(placed != NULL);
+    memcpy(placed, entries, entry_count * sizeof(cart_dir_entry));
+    uint32_t placed_count = entry_count;
+    bool fits = true;
+    for (uint32_t c = 0; c < count && fits; c++) {
+        uint32_t offset = 0;
+        fits = find_gap(placed, placed_count, carts[c].size, carts[c].image_size, &offset);
+        uint32_t kept = 0;
+        for (uint32_t i = 0; i < placed_count; i++) {
+            if (strncmp(placed[i].id, carts[c].id, CART_ID_LEN) != 0) placed[kept++] = placed[i];
+        }
+        fits &= kept < DIR_CAPACITY;
+        placed[kept] = (cart_dir_entry){.offset = offset, .size = carts[c].size};
+        strncpy(placed[kept].id, carts[c].id, CART_ID_LEN);
+        placed_count = kept + 1;
+    }
+    free(placed);
     xSemaphoreGive(store_lock);
     return fits;
 }
 
-CartInstallResult cart_store_install(const char* id, uint8_t* file, uint32_t size, uint32_t* offset) {
+CartInstallResult cart_store_install(const char* id, const char* game, uint8_t* file, uint32_t size, uint32_t* offset) {
     if (size < sizeof(cart_image_header) || (uintptr_t)file % 4 != 0) return INSTALL_NOT_A_CART;
     const cart_image_header* header = (const cart_image_header*)file;
     if (header->magic != CART_MAGIC || header->link_offset != 0 || header->image_size > size) return INSTALL_NOT_A_CART;
     if (header->abi != cart_vector[0]) return INSTALL_OUTDATED;
     Fixups fixups;
     if (!read_fixups(file, size, header->image_size, &fixups)) return INSTALL_NOT_A_CART;
-    if (strlen(id) >= CART_ID_LEN) return INSTALL_NOT_A_CART;
+    if (strlen(id) >= CART_ID_LEN || strlen(game) >= CART_ID_LEN) return INSTALL_NOT_A_CART;
     // before placing it changes the file
     uint32_t source_crc = crc32(0, file, size);
 
@@ -304,7 +381,7 @@ CartInstallResult cart_store_install(const char* id, uint8_t* file, uint32_t siz
     }
     if (kept >= DIR_CAPACITY) {
         result = INSTALL_DIRECTORY_FULL;
-    } else if (!find_gap(size, header->image_size, offset)) {
+    } else if (!find_gap(entries, entry_count, size, header->image_size, offset)) {
         result = INSTALL_NO_SPACE;
     } else if (!apply_fixups(file, &fixups, *offset % CART_PAGE_SIZE)) {
         result = INSTALL_NOT_A_CART;
@@ -314,6 +391,7 @@ CartInstallResult cart_store_install(const char* id, uint8_t* file, uint32_t siz
     } else {
         next[kept] = (cart_dir_entry){.offset = *offset, .size = size, .source_crc = source_crc};
         strncpy(next[kept].id, id, CART_ID_LEN);
+        strncpy(next[kept].game, game, CART_ID_LEN);
         if (!write_directory(next, kept + 1)) result = INSTALL_WRITE_FAILED;
     }
     if (result != INSTALL_OK) free(next);
@@ -321,13 +399,13 @@ CartInstallResult cart_store_install(const char* id, uint8_t* file, uint32_t siz
     return result;
 }
 
-CartRemoveResult cart_store_remove(const char* id) {
+CartRemoveResult cart_store_remove_game(const char* game) {
     xSemaphoreTake(store_lock, portMAX_DELAY);
     cart_dir_entry* next = malloc((entry_count + 1) * sizeof(cart_dir_entry));
     assert(next != NULL);
     uint32_t kept = 0;
     for (uint32_t i = 0; i < entry_count; i++) {
-        if (strncmp(entries[i].id, id, CART_ID_LEN) != 0) next[kept++] = entries[i];
+        if (strncmp(entries[i].game, game, CART_ID_LEN) != 0) next[kept++] = entries[i];
     }
     CartRemoveResult result = REMOVE_OK;
     // the freed space is simply not in the directory any more, and is erased when something is installed there

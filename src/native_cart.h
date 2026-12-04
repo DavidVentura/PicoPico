@@ -19,6 +19,9 @@ typedef enum {
 typedef struct {
     // the backend's name for its code and image
     char id[CART_ID_MAX + 1];
+    // the id of the cart its game starts from; the menu lists a game by that cart, and its other carts are only
+    // there for load()
+    char game[CART_ID_MAX + 1];
     char name[CART_NAME_MAX + 1];
     char filename[CART_FILENAME_MAX + 1];
     uint16_t section_len[CART_SECTION_COUNT];

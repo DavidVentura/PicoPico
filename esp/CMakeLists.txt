@@ -6,11 +6,15 @@ if(CMAKE_BUILD_EARLY_EXPANSION)
 endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/../scripts/native_carts.cmake)
-# carts that run cleanly in the host harness (tests/test_native_cart.c)
+# Games to install from this build's catalogue (scripts/serve_carts.py) or with scripts/install_game.py: carts that
+# run cleanly in the host harness (tests/test_native_cart.c), and the EXTRA_CARTS. None come with the firmware, so
+# flashing it leaves the games installed as they were.
 set(ESP_CARTS carts/aalpaca.p8 carts/awake.p8 carts/btnp.p8 carts/cartdata.p8 carts/celeste.p8 carts/hello-world.p8 carts/map.p8
     carts/nano_villager.p8 carts/pigments.p8 carts/pumpkin.p8 carts/rockets.p8 carts/shootingstar-2.p8
     carts/square_jump.p8 carts/tennis.p8 carts/terranova.p8 carts/valdi.p8)
 static_game_data(game_data)
+set(games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
+cart_games(esp_carts ${games_plan} ${ESP_CARTS} ${EXTRA_CARTS})
 
 file(GLOB cart_headers ${PICOPICO_DIR}/lua-but-worse/rt/*.h ${PICOPICO_DIR}/src/console_api.h)
 set(cart_vector_asm ${CMAKE_CURRENT_BINARY_DIR}/cart_vector.S)
@@ -37,7 +41,7 @@ add_custom_command(OUTPUT ${cart_ld}
 string(REPLACE "-elf-gcc" "-elf-objcopy" cart_objcopy ${CMAKE_C_COMPILER})
 list(TRANSFORM LBW_INCLUDE_DIRS PREPEND -I OUTPUT_VARIABLE cart_includes)
 set(cart_files)
-foreach(cart ${ESP_CARTS})
+foreach(cart ${esp_carts})
     native_cart_sources(cart_source ${cart})
     get_filename_component(cart_name ${cart_source} NAME_WE)
     set(cart_obj ${CMAKE_CURRENT_BINARY_DIR}/carts/${cart_name}.o)
@@ -62,10 +66,5 @@ foreach(cart ${ESP_CARTS})
     list(APPEND cart_files ${cart_file})
 endforeach()
 
-set(carts_bin ${CMAKE_BINARY_DIR}/carts.bin)
-add_custom_command(OUTPUT ${carts_bin}
-    COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/pack_carts.py --out ${carts_bin} ${cart_files}
-    DEPENDS ${PICOPICO_DIR}/scripts/pack_carts.py ${CMAKE_CURRENT_LIST_DIR}/cart_layout.h ${cart_files}
-    VERBATIM)
-add_custom_target(carts_image ALL DEPENDS ${carts_bin})
-esptool_py_flash_to_partition(flash carts ${carts_bin})
+games_manifest(games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${games_plan} ${esp_carts})
+add_custom_target(cart_files ALL DEPENDS ${cart_files} ${games_txt})

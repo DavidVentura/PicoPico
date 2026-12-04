@@ -29,6 +29,11 @@ else()
 message( SEND_ERROR "Invalid backend" )
 endif()
 
+# carts that can't live in the repository, such as ones from the BBS, as absolute paths: more games for the ESP and
+# PC builds to list, and for tests when PICOPICO_TEST_EXTRA_CARTS asks. Each is a game's entry; its parts are found
+# next to it (scripts/games.py).
+set(EXTRA_CARTS "" CACHE STRING "more .p8 carts, each a game's entry")
+
 set(CMAKE_C_STANDARD 11)
 project(my_project C ASM)
 
@@ -58,16 +63,17 @@ if(BACKEND STREQUAL "PC")
 	set(pc_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -mgeneral-regs-only
 		-DSDL_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12 -DW_SCREEN_WIDTH=512 -DW_SCREEN_HEIGHT=560)
 	# Like the console, the PC keeps its carts as cart files in a store (a directory, src/cart_store_host.c) rather
-	# than linked in, and can download more from a catalogue of this build's own (scripts/serve_carts.py --build).
-	# The build seeds the store with every cart, replacing what it held when they change, as flashing carts.bin
-	# does the console's.
-	loaded_carts(host_carts cart_imports "${PC_CARTS}")
+	# than linked in, and downloads games from a catalogue of this build's own (scripts/serve_carts.py --build), or
+	# has them put there by scripts/install_game.py --store. The store starts empty, like a new console's.
+	set(pc_games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
+	cart_games(pc_carts ${pc_games_plan} ${PC_CARTS} ${EXTRA_CARTS})
+	loaded_carts(host_carts cart_imports "${pc_carts}")
+	games_manifest(pc_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${pc_games_plan} ${pc_carts})
+	add_custom_target(host_carts ALL DEPENDS ${host_carts} ${pc_games_txt})
 	set(store_dir ${CMAKE_CURRENT_BINARY_DIR}/store)
-	cart_store_seed(${store_dir} "${host_carts}")
-	add_custom_target(host_carts ALL DEPENDS ${store_dir}/carts.txt)
 
 	add_executable(pc_pico src/entrypoint.c src/native_cart_loaded.c ${cart_imports} ${LBW_RUNTIME})
-	add_dependencies(pc_pico static_game_data host_carts)
+	add_dependencies(pc_pico static_game_data)
 	target_compile_definitions(pc_pico PRIVATE HOST_STORE PICOPICO_STORE_DIR="${store_dir}")
 	target_link_libraries(pc_pico PRIVATE z)
 	target_compile_options(pc_pico PRIVATE ${pc_compile_options})
@@ -283,13 +289,13 @@ elseif(BACKEND STREQUAL "TEST")
 	file(GLOB TEST_CARTS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/carts/*.p8)
 	# dice stops on a bug of its own (it indexes a nil value), which says nothing about the engine
 	list(REMOVE_ITEM TEST_CARTS carts/dice.p8)
-	# carts that can't live in the repository, such as ones from the BBS, as absolute paths
-	set(EXTRA_CARTS "" CACHE STRING "more .p8 carts to build test and play executables for")
 	# some take minutes to compile, and every executable links every cart, so they're built only when asked for
 	option(PICOPICO_TEST_EXTRA_CARTS "Also build and test the EXTRA_CARTS" OFF)
 	if(PICOPICO_TEST_EXTRA_CARTS)
 		list(APPEND TEST_CARTS ${EXTRA_CARTS})
 	endif()
+	# the parts the carts' load() calls find, linked in beside them
+	cart_games(test_linked_carts "" ${TEST_CARTS})
 	static_game_data(game_data)
 	# sanitizers make the carts' generated C slow to compile, so they're for a thorough run, not every one
 	option(PICOPICO_SANITIZE "Build the tests with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -299,7 +305,7 @@ elseif(BACKEND STREQUAL "TEST")
 
 	enable_testing()
 	add_executable(test_console_calls tests/test_console_calls.c src/native_cart_static.c ${LBW_RUNTIME})
-	link_static_carts(test_console_calls test "${TEST_CARTS}" ${test_compile_options})
+	link_static_carts(test_console_calls test "${test_linked_carts}" ${test_compile_options})
 	add_dependencies(test_console_calls static_game_data)
 	target_compile_options(test_console_calls PRIVATE ${test_compile_options})
 	target_link_options(test_console_calls PRIVATE ${test_sanitizers})
@@ -307,19 +313,23 @@ elseif(BACKEND STREQUAL "TEST")
 	target_link_libraries(test_console_calls PRIVATE z m)
 	add_test(NAME test_console_calls COMMAND test_console_calls)
 	set_tests_properties(test_console_calls PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
-	# a few carts again as cart files, loaded into RAM from a store as the PC console does
-	set(LOADED_TEST_CARTS carts/hello-world.p8 carts/celeste.p8 carts/terranova.p8)
-	loaded_carts(loaded_test_carts loaded_test_imports "${LOADED_TEST_CARTS}")
+	# a few games again as cart files, loaded into RAM from a store as the PC console does; tests/carts/mc_title.p8
+	# is a game of several carts
+	set(LOADED_TEST_CARTS carts/hello-world.p8 carts/celeste.p8 carts/terranova.p8 tests/carts/mc_title.p8)
+	set(loaded_games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
+	cart_games(loaded_test_all ${loaded_games_plan} ${LOADED_TEST_CARTS})
+	loaded_carts(loaded_test_carts loaded_test_imports "${loaded_test_all}")
+	games_manifest(loaded_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${loaded_games_plan} ${loaded_test_all})
 	set(loaded_test_store ${CMAKE_CURRENT_BINARY_DIR}/loaded_store)
-	cart_store_seed(${loaded_test_store} "${loaded_test_carts}")
+	cart_store_seed(${loaded_test_store} "${loaded_test_carts}" ${loaded_games_txt})
 	add_custom_target(loaded_test_store ALL DEPENDS ${loaded_test_store}/carts.txt)
-	# the same carts as a catalogue, read back and installed as the store screens would
+	# the same games as a catalogue, read back and installed as the store screens would
 	set(catalogue_export ${CMAKE_CURRENT_BINARY_DIR}/catalogue_export)
 	add_custom_command(OUTPUT ${catalogue_export}/stamp
 		COMMAND ${CMAKE_COMMAND} -E rm -rf ${catalogue_export}
 		COMMAND ${PYTHON3} ${CMAKE_SOURCE_DIR}/scripts/serve_carts.py --build ${CMAKE_CURRENT_BINARY_DIR} --export ${catalogue_export}
 		COMMAND ${CMAKE_COMMAND} -E touch ${catalogue_export}/stamp
-		DEPENDS ${loaded_test_carts} ${CMAKE_SOURCE_DIR}/scripts/serve_carts.py
+		DEPENDS ${loaded_test_carts} ${loaded_games_txt} ${CMAKE_SOURCE_DIR}/scripts/serve_carts.py
 		VERBATIM)
 	add_custom_target(catalogue_export DEPENDS ${catalogue_export}/stamp)
 	add_executable(test_catalogue tests/test_catalogue.c src/native_cart_loaded.c ${loaded_test_imports} ${LBW_RUNTIME})
@@ -333,6 +343,15 @@ elseif(BACKEND STREQUAL "TEST")
 	target_link_libraries(test_catalogue PRIVATE z m)
 	add_test(NAME test_catalogue COMMAND test_catalogue)
 	set_tests_properties(test_catalogue PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
+	# the ESP's cart store over a partition in RAM: its directory, placing carts in gaps, and games
+	add_executable(test_esp_cart_store tests/test_esp_cart_store.c esp/cart_store.c)
+	target_compile_options(test_esp_cart_store PRIVATE ${test_compile_options})
+	target_link_options(test_esp_cart_store PRIVATE ${test_sanitizers})
+	target_include_directories(test_esp_cart_store PRIVATE ${CMAKE_SOURCE_DIR}/tests/esp_stubs ${CMAKE_SOURCE_DIR}/esp
+		${CMAKE_SOURCE_DIR}/src)
+	add_test(NAME test_esp_cart_store COMMAND test_esp_cart_store)
+	set_tests_properties(test_esp_cart_store PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
+	add_test(NAME test_games COMMAND ${PYTHON3} -m unittest -q test_games WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
 	foreach(cart ${LOADED_TEST_CARTS})
 		native_cart_sources(cart_c ${cart})
 		get_filename_component(id ${cart_c} NAME_WE)
@@ -353,7 +372,7 @@ elseif(BACKEND STREQUAL "TEST")
 		set(test_name test_native_${cart_name})
 		add_executable(${test_name} tests/test_native_cart.c src/native_cart_static.c ${LBW_RUNTIME})
 		# every cart, so one can load() another
-		link_static_carts(${test_name} test "${TEST_CARTS}" ${test_compile_options})
+		link_static_carts(${test_name} test "${test_linked_carts}" ${test_compile_options})
 		# carts' assets are zlib streams
 		target_link_libraries(${test_name} PRIVATE z)
 		add_test(NAME ${test_name} COMMAND ${test_name})
@@ -362,7 +381,7 @@ elseif(BACKEND STREQUAL "TEST")
 		# the same cart under tests/play.c: scripted input and screenshots
 		set(play_name play_${cart_name})
 		add_executable(${play_name} tests/play.c src/native_cart_static.c ${LBW_RUNTIME})
-		link_static_carts(${play_name} test "${TEST_CARTS}" ${test_compile_options})
+		link_static_carts(${play_name} test "${test_linked_carts}" ${test_compile_options})
 		# carts' assets are zlib streams
 		target_link_libraries(${play_name} PRIVATE z)
 

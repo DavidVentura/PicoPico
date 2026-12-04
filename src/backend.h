@@ -39,27 +39,36 @@ void video_set_brightness(uint8_t level);
 bool storage_load_cartdata(const CartdataId* id, uint8_t data[CARTDATA_SIZE]);
 void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZE]);
 
-// Carts to download, on backends with a network: a catalogue of carts built for this firmware, listed by name a
-// page at a time, and the network setup that leads to it. Backends without one have nothing to offer
-// (STORE_UNSUPPORTED).
+// Games to download, on backends with a network: a catalogue of games built for this firmware, listed by name a
+// page at a time, and the network setup that leads to it. A game is one cart, or several that load() each other,
+// which install and go together. Backends without one have nothing to offer (STORE_UNSUPPORTED).
 #define STORE_ID_MAX 32
 #define STORE_NAME_MAX 32
 // pages and letters are reached through links the catalogue gives, relative to its directory
 #define STORE_LINK_MAX 64
 #define STORE_LETTERS_MAX 40
-// a cover is the cart's label at the size the menu shows it, two pixels to a byte
+// a cover is the game's first cart's label at the size the menu shows it, two pixels to a byte
 #define STORE_COVER_SIZE 96
 #define STORE_COVER_BYTES (STORE_COVER_SIZE * STORE_COVER_SIZE / 2)
 typedef struct {
     char id[STORE_ID_MAX + 1];
-    char name[STORE_NAME_MAX + 1];
     uint32_t size;
     // the part of the file mapped to run it, which bounds where in the partition it can go
     uint32_t image_size;
     uint32_t crc32;
-    // NULL for a cart without a label; the page it came with owns it
-    uint8_t* cover;
 } StoreCart;
+typedef struct {
+    // the id of the cart the game starts from, its entry
+    char id[STORE_ID_MAX + 1];
+    char name[STORE_NAME_MAX + 1];
+    // all its carts' files together
+    uint32_t size;
+    // NULL for a game without a label; the page it came with owns it
+    uint8_t* cover;
+    // in the order they install: the parts, then the entry, so the game is there only once all of it is
+    StoreCart* carts;
+    uint8_t cart_count;
+} StoreGame;
 typedef enum {
     STORE_READY,
     STORE_UNSUPPORTED,
@@ -92,7 +101,7 @@ typedef struct {
     // the neighbouring pages, empty at either end
     char prev[STORE_LINK_MAX + 1];
     char next[STORE_LINK_MAX + 1];
-    StoreCart* carts;
+    StoreGame* games;
     uint8_t count;
 } StorePage;
 bool store_supported(void);
@@ -102,17 +111,18 @@ StoreState store_connect_poll(void);
 // these need the network joined
 StoreIndex store_index(void);
 void store_index_free(StoreIndex* index);
-// the carts and their covers are the caller's to free with store_page_free
+// the games, their carts and covers are the caller's to free with store_page_free
 StorePage store_page(const char* link);
 void store_page_free(StorePage* page);
-// whether a cart with this id is installed, and if so whether it's the file the catalogue has
+// whether the game is installed (its entry is), and if so whether every cart of it is the file the catalogue has
 typedef enum { INSTALLED_NONE, INSTALLED_CURRENT, INSTALLED_OUTDATED } InstalledState;
-InstalledState store_installed(const StoreCart* cart);
-// whether the cart has a place in the free space; an update needs room for the new one beside the old
-bool store_fits(const StoreCart* cart);
-// downloads and installs a cart; NULL when it worked, else why not
-const char* store_install(const StoreCart* cart, void (*progress)(uint32_t done, uint32_t total));
-const char* store_remove(const char* id);
+InstalledState store_installed(const StoreGame* game);
+// whether the game's carts have a place in the free space; an update needs room for each new one beside the old
+bool store_fits(const StoreGame* game);
+// downloads and installs a game, all of it or none; NULL when it worked, else why not
+const char* store_install(const StoreGame* game, void (*progress)(uint32_t done, uint32_t total));
+// removes every cart of the game
+const char* store_remove(const char* game);
 typedef struct {
     uint32_t used, total;
 } StoreSpace;

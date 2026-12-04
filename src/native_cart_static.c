@@ -21,6 +21,8 @@ bool cart_catalogue_init(void) {
         const StaticCart* s = &static_carts[i];
         GameCart* c = &catalogue[i];
         snprintf(c->id, sizeof(c->id), "%s", s->id);
+        // linked in, a cart has nothing to be installed with; each is started by its id, a game of its own
+        snprintf(c->game, sizeof(c->game), "%s", s->id);
         snprintf(c->name, sizeof(c->name), "%s", s->assets->name);
         snprintf(c->filename, sizeof(c->filename), "%s", s->assets->filename);
         for (uint8_t k = 0; k < CART_SECTION_COUNT; k++) c->section_len[k] = s->assets->sections[k].len;

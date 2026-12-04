@@ -27,11 +27,14 @@ function(native_cart_sources out_var cart)
 	execute_process(COMMAND ${PYTHON3} -c "import sys; sys.path.insert(0, 'scripts'); from to_c import cart_identifier; from pathlib import Path; print(cart_identifier(Path('${cart}')), end='')"
 		WORKING_DIRECTORY ${PICOPICO_DIR} OUTPUT_VARIABLE cart_id COMMAND_ERROR_IS_FATAL ANY)
 	set(cart_c ${GENERATED_DIR}/native/${cart_id}.c)
+	# the carts its load() and reload() can name, which games_manifest makes its game of
+	set(cart_loads ${GENERATED_DIR}/native/${cart_id}.loads)
 	add_custom_command(
-		OUTPUT ${cart_c}
+		OUTPUT ${cart_c} ${cart_loads}
 		COMMAND ${PYTHON3} scripts/compile_native_carts.py --out-dir ${GENERATED_DIR}/native ${CHECKED_KINDS_FLAG} ${cart}
 		WORKING_DIRECTORY ${PICOPICO_DIR}
-		DEPENDS ${cart_path} ${PICOPICO_DIR}/scripts/compile_native_carts.py ${PICOPICO_DIR}/scripts/to_c.py ${LBW_COMPILER_DEPS}
+		DEPENDS ${cart_path} ${PICOPICO_DIR}/scripts/compile_native_carts.py ${PICOPICO_DIR}/scripts/to_c.py
+			${PICOPICO_DIR}/scripts/games.py ${LBW_COMPILER_DEPS}
 		)
 	set(${out_var} ${cart_c} PARENT_SCOPE)
 endfunction()
@@ -136,10 +139,51 @@ function(loaded_carts files_var imports_var carts)
 	set(${imports_var} ${imports} PARENT_SCOPE)
 endfunction()
 
-# fills a PC console's cart store with these cart files, replacing what it held
-function(cart_store_seed store files)
+# The games the listed carts make (scripts/games.py scan): in out_var every cart to build, the listed ones, which
+# are the games' entries, then the parts found next to them. Given a plan file, games_manifest can list the games
+# once the carts are compiled.
+function(cart_games out_var plan)
+	set(plan_args)
+	if(plan)
+		set(plan_args --plan ${plan})
+	endif()
+	execute_process(COMMAND ${PYTHON3} scripts/games.py scan ${plan_args} ${ARGN}
+		WORKING_DIRECTORY ${PICOPICO_DIR} OUTPUT_VARIABLE carts COMMAND_ERROR_IS_FATAL ANY)
+	# a cart naming another, or a part put next to it, changes what there is to build
+	set(watched ${PICOPICO_DIR}/scripts/games.py)
+	foreach(cart ${carts})
+		get_filename_component(cart_path ${cart} ABSOLUTE BASE_DIR ${PICOPICO_DIR})
+		get_filename_component(cart_dir ${cart_path} DIRECTORY)
+		list(APPEND watched ${cart_path} ${cart_dir})
+	endforeach()
+	list(REMOVE_DUPLICATES watched)
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${watched})
+	set(${out_var} ${carts} PARENT_SCOPE)
+endfunction()
+
+# games.txt in dir, the games cart_games planned as the compiler found them (scripts/games.py manifest), which
+# catalogues and installs read; out_var is its path. The carts are all those cart_games gave.
+function(games_manifest out_var dir plan)
+	set(loads)
+	foreach(cart ${ARGN})
+		native_cart_sources(cart_c ${cart})
+		string(REGEX REPLACE "\\.c$" ".loads" cart_loads ${cart_c})
+		list(APPEND loads ${cart_loads})
+	endforeach()
+	set(games_txt ${dir}/games.txt)
+	add_custom_command(OUTPUT ${games_txt}
+		COMMAND ${PYTHON3} scripts/games.py manifest --plan ${plan} --loads ${GENERATED_DIR}/native --out ${games_txt}
+		WORKING_DIRECTORY ${PICOPICO_DIR}
+		DEPENDS ${loads} ${plan} ${PICOPICO_DIR}/scripts/games.py
+		VERBATIM)
+	set(${out_var} ${games_txt} PARENT_SCOPE)
+endfunction()
+
+# fills a PC console's cart store with these cart files, replacing what it held, each a cart of the game games_txt
+# lists it in; for tests, which need carts installed
+function(cart_store_seed store files games_txt)
 	add_custom_command(OUTPUT ${store}/carts.txt
-		COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/host_store.py --store ${store} ${files}
-		DEPENDS ${files} ${PICOPICO_DIR}/scripts/host_store.py
+		COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/host_store.py --store ${store} --games ${games_txt} ${files}
+		DEPENDS ${files} ${games_txt} ${PICOPICO_DIR}/scripts/host_store.py
 		VERBATIM)
 endfunction()

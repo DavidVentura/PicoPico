@@ -17,7 +17,7 @@ const esp_partition_t* cart_store_partition(void);
 cart_dir_entry* cart_store_entries(uint32_t* count);
 
 // Places the cart file in a free gap, adjusting it in `file` for where it lands, and makes it the cart with
-// this id, replacing any before it. Where it went in *offset.
-CartInstallResult cart_store_install(const char* id, uint8_t* file, uint32_t size, uint32_t* offset);
+// this id, part of `game`, replacing any before it. Where it went in *offset.
+CartInstallResult cart_store_install(const char* id, const char* game, uint8_t* file, uint32_t size, uint32_t* offset);
 
 #endif

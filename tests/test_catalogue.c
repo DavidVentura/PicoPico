@@ -9,7 +9,8 @@
 #include "src/main.c"
 
 // A catalogue as scripts/serve_carts.py writes it, read by the console's catalogue reader and installed into a
-// PC's cart store, which then lists the carts to run: everything the store screens do but the downloading.
+// PC's cart store, which then lists the games to run: everything the store screens do but the downloading. Some
+// games are several carts (tests/carts/mc_title.p8), which go in whole or not at all.
 
 void gfx_flip(void) {}
 bool handle_input(void) { return false; }
@@ -26,6 +27,14 @@ static uint8_t* read_file(const char* dir, const char* name, uint32_t* size) {
     assert(data != NULL && fread(data, 1, *size, in) == *size);
     fclose(in);
     return data;
+}
+
+static void write_text(const char* dir, const char* name, const char* text) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    FILE* out = fopen(path, "w");
+    assert(out != NULL && fputs(text, out) >= 0);
+    fclose(out);
 }
 
 static StorePage read_page(const char* dir, const char* link) {
@@ -46,11 +55,26 @@ static StoreState join(void) {
     return state;
 }
 
-static uint32_t progress_total;
+static uint32_t progress_done, progress_total;
 
-static void progress(uint32_t got, uint32_t total) {
-    assert(got <= total);
+static void progress(uint32_t done, uint32_t total) {
+    assert(done <= total);
+    progress_done = done;
     progress_total = total;
+}
+
+// the catalogue's directory, which test downloads come from
+static char export_dir[512];
+// the cart whose download arrives with a byte changed, if any
+static const char* damaged_cart;
+
+static FetchResult fetch_exported(const StoreCart* cart, HttpBody* body, void (*report)(uint32_t got, uint32_t total)) {
+    char name[CART_ID_LEN + 8];
+    snprintf(name, sizeof(name), "%s.cart", cart->id);
+    body->data = read_file(export_dir, name, &body->size);
+    if (damaged_cart != NULL && strcmp(cart->id, damaged_cart) == 0) body->data[body->size / 2] ^= 1;
+    if (report != NULL) report(body->size, body->size);
+    return FETCH_OK;
 }
 
 static bool cart_listed(const char* id) {
@@ -61,12 +85,158 @@ static bool cart_listed(const char* id) {
     return false;
 }
 
+// how many of the game's carts the store holds as the game's
+static uint8_t carts_stored(const char* game) {
+    uint32_t count;
+    CartStoreEntry* entries = cart_store_list(&count);
+    uint8_t found = 0;
+    for (uint32_t i = 0; i < count; i++) found += strcmp(entries[i].game, game) == 0;
+    free(entries);
+    return found;
+}
+
+// whether the menu lists the game, by its entry; it lists nothing else, and nothing twice
+static bool menu_lists(const char* game) {
+    assert(cart_catalogue_init());
+    CartList list = cart_list();
+    bool found = false;
+    for (uint16_t i = 0; i < list.count; i++) {
+        const GameCart* cart = cart_at(list.order[i]);
+        assert(strcmp(cart->id, cart->game) == 0);
+        if (strcmp(cart->id, game) == 0) {
+            assert(!found);
+            found = true;
+        }
+    }
+    cart_list_free(&list);
+    return found;
+}
+
+// A failed cart takes the game's carts installed before it out again, and the game isn't listed; one that fails
+// before anything went in leaves the store as it was.
+static void install_rolls_back(const StoreGame* game) {
+    uint32_t before_count;
+    free(cart_store_list(&before_count));
+    for (uint8_t failing = 0; failing < game->cart_count; failing++) {
+        damaged_cart = game->carts[failing].id;
+        DownloadStatus status = catalogue_install_game(game, fetch_exported, NULL);
+        assert(status.result == DOWNLOAD_DAMAGED);
+        assert(carts_stored(game->id) == 0 && store_installed(game) == INSTALLED_NONE && !menu_lists(game->id));
+        uint32_t count;
+        free(cart_store_list(&count));
+        assert(count == before_count);
+    }
+    damaged_cart = NULL;
+}
+
+// a page of one game as serve_carts.py writes it, made by hand to be wrong in one way at a time
+typedef struct {
+    const char* id;
+    uint32_t size, image_size;
+} PageCart;
+
+static uint32_t put(uint8_t* at, uint32_t value, uint8_t width) {
+    for (uint8_t i = 0; i < width; i++) at[i] = value >> (8 * i);
+    return width;
+}
+
+static uint32_t put_field(uint8_t* at, const char* text) {
+    memset(at, 0, CATALOGUE_FIELD_LEN);
+    memcpy(at, text, strlen(text));
+    return CATALOGUE_FIELD_LEN;
+}
+
+static StoreState page_state(const char* magic, const char* game, uint32_t size, const PageCart* carts, uint8_t count) {
+    uint8_t page[1024];
+    uint32_t at = 0;
+    memcpy(page, magic, 4);
+    at += 4;
+    at += put(page + at, 0, 1);
+    at += put(page + at, 0, 1);
+    at += put(page + at, 1, 1);
+    at += put_field(page + at, game);
+    at += put_field(page + at, "a game");
+    at += put(page + at, size, 4);
+    at += put(page + at, 0, 2);
+    at += put(page + at, count, 1);
+    for (uint8_t i = 0; i < count; i++) {
+        at += put_field(page + at, carts[i].id);
+        at += put(page + at, carts[i].size, 4);
+        at += put(page + at, carts[i].image_size, 4);
+        at += put(page + at, 0x12345678, 4);
+    }
+    StorePage read = catalogue_page_read(page, at);
+    StoreState state = read.state;
+    if (state == STORE_READY) {
+        assert(read.count == 1 && read.games[0].cart_count == count && strcmp(read.games[0].id, game) == 0);
+        store_page_free(&read);
+    }
+    // cut short anywhere, it's refused
+    for (uint32_t cut = 0; state == STORE_READY && cut < at; cut++) assert(catalogue_page_read(page, cut).state == STORE_FAILED);
+    return state;
+}
+
+static void pages_that_dont_read(void) {
+    PageCart whole[] = {{"part", 100, 80}, {"game", 50, 40}};
+    assert(page_state("PCP3", "game", 150, whole, 2) == STORE_READY);
+    // a page of the format before games
+    assert(page_state("PCP2", "game", 150, whole, 2) == STORE_FAILED);
+    // sizes that don't add up to the game's
+    assert(page_state("PCP3", "game", 151, whole, 2) == STORE_FAILED);
+    // the entry, which goes in last, isn't last
+    PageCart entry_first[] = {{"game", 50, 40}, {"part", 100, 80}};
+    assert(page_state("PCP3", "game", 150, entry_first, 2) == STORE_FAILED);
+    // no carts, a cart twice, a cart mapping more than its file
+    assert(page_state("PCP3", "game", 0, NULL, 0) == STORE_FAILED);
+    PageCart twice[] = {{"game", 50, 40}, {"game", 50, 40}};
+    assert(page_state("PCP3", "game", 100, twice, 2) == STORE_FAILED);
+    PageCart too_big[] = {{"game", 50, 60}};
+    assert(page_state("PCP3", "game", 50, too_big, 1) == STORE_FAILED);
+}
+
+// A store from before carts named their game: its "id size crc" lines are carts that are their own game, and the
+// next change writes them as "id game size crc".
+static void old_store_index(const StoreGame* single, const StoreGame* other) {
+    char store[] = "/tmp/picopico-old-store-XXXXXX";
+    assert(mkdtemp(store) != NULL);
+    setenv("PICOPICO_STORE", store, 1);
+    const StoreCart* cart = &single->carts[0];
+    char name[CART_ID_LEN + 8];
+    snprintf(name, sizeof(name), "%s.cart", cart->id);
+    uint32_t size;
+    uint8_t* file = read_file(export_dir, name, &size);
+    char path[600];
+    snprintf(path, sizeof(path), "%s/%s", store, name);
+    FILE* out = fopen(path, "wb");
+    assert(out != NULL && fwrite(file, 1, size, out) == size);
+    fclose(out);
+    free(file);
+    char line[128];
+    snprintf(line, sizeof(line), "%s %u %08x\n", cart->id, size, cart->crc32);
+    write_text(store, "carts.txt", line);
+
+    uint32_t count;
+    CartStoreEntry* entries = cart_store_list(&count);
+    assert(count == 1 && strcmp(entries[0].id, cart->id) == 0 && strcmp(entries[0].game, cart->id) == 0);
+    free(entries);
+    assert(store_installed(single) == INSTALLED_CURRENT && menu_lists(single->id));
+
+    assert(catalogue_install_game(other, fetch_exported, NULL).result == DOWNLOAD_OK);
+    uint8_t* index = read_file(store, "carts.txt", &size);
+    char expected[128];
+    snprintf(expected, sizeof(expected), "%s %s %u %08x\n", cart->id, cart->id, cart->size, cart->crc32);
+    assert(size > strlen(expected) && memcmp(index, expected, strlen(expected)) == 0);
+    free(index);
+    assert(store_installed(single) == INSTALLED_CURRENT && store_installed(other) == INSTALLED_CURRENT);
+}
+
 int main(void) {
     char store[] = "/tmp/picopico-store-XXXXXX";
     assert(mkdtemp(store) != NULL);
     setenv("PICOPICO_STORE", store, 1);
-    char dir[512];
-    snprintf(dir, sizeof(dir), "%s/%08x", CATALOGUE_EXPORT, cart_abi);
+    snprintf(export_dir, sizeof(export_dir), "%s/%08x", CATALOGUE_EXPORT, cart_abi);
+    const char* dir = export_dir;
+    pages_that_dont_read();
 
     uint32_t size;
     uint8_t* data = read_file(dir, "index.bin", &size);
@@ -76,42 +246,70 @@ int main(void) {
     assert(catalogue_index_read(data, size - 1).state == STORE_FAILED);
     free(data);
 
-    // every cart once, in name order, over the pages' links
-    uint16_t seen = 0;
+    // every game once, in name order, over the pages' links
+    uint16_t seen = 0, several = 0;
+    uint32_t carts = 0;
     char link[STORE_LINK_MAX + 1], previous[STORE_NAME_MAX + 1] = "";
     snprintf(link, sizeof(link), "%s", index.first);
     while (link[0]) {
         StorePage page = read_page(dir, link);
         assert(page.state == STORE_READY && page.count > 0);
         for (uint8_t i = 0; i < page.count; i++) {
-            StoreCart* cart = &page.carts[i];
-            assert(strcasecmp(previous, cart->name) <= 0);
-            snprintf(previous, sizeof(previous), "%s", cart->name);
-            assert(store_installed(cart) == INSTALLED_NONE && store_fits(cart));
-            char name[CART_ID_LEN + 8];
-            snprintf(name, sizeof(name), "%s.cart", cart->id);
-            uint8_t* file = read_file(dir, name, &size);
-            // a byte changed on the way is caught before anything is installed
-            file[size / 2] ^= 1;
-            assert(catalogue_install_file(cart, file, size).result == DOWNLOAD_DAMAGED);
-            file[size / 2] ^= 1;
-            assert(catalogue_install_file(cart, file, size).result == DOWNLOAD_OK);
-            free(file);
-            assert(store_installed(cart) == INSTALLED_CURRENT && cart_listed(cart->id));
+            StoreGame* game = &page.games[i];
+            assert(strcasecmp(previous, game->name) <= 0);
+            snprintf(previous, sizeof(previous), "%s", game->name);
+            assert(store_installed(game) == INSTALLED_NONE && store_fits(game));
+            install_rolls_back(game);
+            assert(catalogue_install_game(game, fetch_exported, progress).result == DOWNLOAD_OK);
+            // the progress is the whole game's
+            assert(progress_done == game->size && progress_total == game->size);
+            assert(store_installed(game) == INSTALLED_CURRENT && cart_listed(game->id) && menu_lists(game->id));
+            assert(carts_stored(game->id) == game->cart_count);
+            // the parts are there for load(), but the menu lists the game once
+            for (uint8_t k = 0; k + 1 < game->cart_count; k++) {
+                assert(cart_listed(game->carts[k].id) && !menu_lists(game->carts[k].id));
+            }
+            several += game->cart_count > 1;
+            carts += game->cart_count;
             seen++;
         }
         snprintf(link, sizeof(link), "%s", page.next);
         store_page_free(&page);
     }
-    assert(seen == index.count);
-    // each letter's page has a cart starting with it
+    assert(seen == index.count && several > 0);
+    assert(cart_catalogue_init() && cart_count() == carts);
+    // each letter's page has a game starting with it
     for (uint8_t i = 0; i < index.letter_count; i++) {
         StorePage page = read_page(dir, index.letters[i].page);
         bool found = false;
-        for (uint8_t k = 0; k < page.count; k++) found |= tolower(page.carts[k].name[0]) == tolower(index.letters[i].letter);
+        for (uint8_t k = 0; k < page.count; k++) found |= tolower(page.games[k].name[0]) == tolower(index.letters[i].letter);
         assert(found);
         store_page_free(&page);
     }
+
+    // a game asked for by a host starts from its entry, found by the game's exact id; a part's id is no game's
+    StorePage first = read_page(dir, index.first);
+    const StoreGame* game = NULL;
+    for (uint8_t i = 0; i < first.count; i++) {
+        if (first.games[i].cart_count > 1) game = &first.games[i];
+    }
+    assert(game != NULL);
+    assert(handoff_request(game->id) == REQUEST_TAKEN);
+    const GameCart* started = handoff_take_request();
+    assert(started != NULL && strcmp(started->id, game->id) == 0);
+    assert(handoff_request(game->carts[0].id) == REQUEST_TAKEN && handoff_take_request() == NULL);
+
+    // a part that doesn't go in for want of room takes the parts before it out again
+    assert(store_remove(game->id) == NULL && carts_stored(game->id) == 0 && store_installed(game) == INSTALLED_NONE);
+    const StoreCart* entry = &game->carts[game->cart_count - 1];
+    char kb[16];
+    snprintf(kb, sizeof(kb), "%u", (store_space().used + game->size - entry->size / 2) / 1024);
+    setenv("PICOPICO_STORE_KB", kb, 1);
+    assert(!store_fits(game));
+    DownloadStatus refused = catalogue_install_game(game, fetch_exported, NULL);
+    assert(refused.result == DOWNLOAD_INSTALL && refused.install == INSTALL_NO_SPACE);
+    assert(carts_stored(game->id) == 0 && store_installed(game) == INSTALLED_NONE);
+    unsetenv("PICOPICO_STORE_KB");
 
     // joining fails as the network says, and works when it does
     setenv("PICOPICO_WIFI", "wrong-password", 1);
@@ -140,33 +338,38 @@ int main(void) {
     assert(served.state == STORE_READY && served.count == index.count);
     StorePage page = store_page(served.first);
     assert(page.state == STORE_READY);
-    StoreCart* downloaded = &page.carts[0];
-    assert(store_remove(downloaded->id) == NULL && store_installed(downloaded) == INSTALLED_NONE);
-    assert(store_install(downloaded, progress) == NULL);
-    assert(progress_total == downloaded->size && store_installed(downloaded) == INSTALLED_CURRENT);
-    assert(cart_listed(downloaded->id));
+    for (uint8_t i = 0; i < page.count; i++) {
+        StoreGame* downloaded = &page.games[i];
+        if (downloaded->cart_count == 1) assert(store_remove(downloaded->id) == NULL);
+        assert(store_installed(downloaded) == INSTALLED_NONE);
+        assert(store_install(downloaded, progress) == NULL);
+        assert(progress_done == downloaded->size && progress_total == downloaded->size);
+        assert(store_installed(downloaded) == INSTALLED_CURRENT && menu_lists(downloaded->id));
+    }
     store_page_free(&page);
     store_index_free(&served);
     kill(server, SIGTERM);
     waitpid(server, NULL, 0);
     store_offline();
 
-    // a store too full for one more: the cart says so before it's downloaded, and installing it is refused
-    StorePage first = read_page(dir, index.first);
-    StoreCart* cart = &first.carts[0];
-    assert(store_remove(cart->id) == NULL && !cart_listed(cart->id) && store_installed(cart) == INSTALLED_NONE);
-    char kb[16];
-    snprintf(kb, sizeof(kb), "%u", store_space().used / 1024 + cart->size / 1024 / 2);
+    // a store too full for one more: the game says so before it's downloaded, and installing it is refused
+    const StoreGame* single = &first.games[0];
+    assert(single->cart_count == 1);
+    assert(store_remove(single->id) == NULL && !cart_listed(single->id) && store_installed(single) == INSTALLED_NONE);
+    snprintf(kb, sizeof(kb), "%u", store_space().used / 1024 + single->size / 1024 / 2);
     setenv("PICOPICO_STORE_KB", kb, 1);
-    assert(!store_fits(cart));
+    assert(!store_fits(single));
     char name[CART_ID_LEN + 8];
-    snprintf(name, sizeof(name), "%s.cart", cart->id);
+    snprintf(name, sizeof(name), "%s.cart", single->carts[0].id);
     uint8_t* file = read_file(dir, name, &size);
-    DownloadStatus refused = catalogue_install_file(cart, file, size);
+    refused = catalogue_install_file(&single->carts[0], single->id, file, size);
     assert(refused.result == DOWNLOAD_INSTALL && refused.install == INSTALL_NO_SPACE);
     free(file);
+    unsetenv("PICOPICO_STORE_KB");
+
+    old_store_index(single, game);
     store_page_free(&first);
     store_index_free(&index);
-    printf("ok: %u carts\n", seen);
+    printf("ok: %u games, %u of several carts\n", seen, several);
     return 0;
 }

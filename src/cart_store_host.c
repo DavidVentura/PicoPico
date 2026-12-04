@@ -1,7 +1,8 @@
 // The cart store on a PC: a directory holding each installed cart's file as <id>.cart, and carts.txt listing
-// them, a line of "id size crc" each. The directory is PICOPICO_STORE, or the build's own (seeded with its carts
-// the way the ESP's carts partition is flashed with them); its size is PICOPICO_STORE_KB, so running out of room
-// can be tried.
+// them, a line of "id game size crc" each. Stores from before carts named their game have lines of "id size crc",
+// read as carts that are their own game, and written in the new form with the next change. The directory is
+// PICOPICO_STORE, or the build's own, which starts empty like a new console; its size is PICOPICO_STORE_KB, so
+// running out of room can be tried.
 #include <errno.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -43,11 +44,19 @@ CartStoreEntry* cart_store_list(uint32_t* count) {
     FILE* index = fopen(path, "r");
     // a directory without an index holds no carts yet
     if (index == NULL) return entries;
-    CartStoreEntry entry;
+    char line[3 * CART_ID_LEN];
     _Static_assert(CART_ID_LEN == 32, "the scan reads an id of up to 31 characters");
-    while (fscanf(index, "%31s %" SCNu32 " %" SCNx32, entry.id, &entry.size, &entry.source_crc) == 3) {
+    while (fgets(line, sizeof(line), index) != NULL) {
+        CartStoreEntry entry = {0};
+        char extra;
+        int read = sscanf(line, "%31s %31s %" SCNu32 " %" SCNx32 " %c", entry.id, entry.game, &entry.size,
+                          &entry.source_crc, &extra);
+        if (read != 4) {
+            read = sscanf(line, "%31s %" SCNu32 " %" SCNx32 " %c", entry.id, &entry.size, &entry.source_crc, &extra);
+            memcpy(entry.game, entry.id, CART_ID_LEN);
+        }
         // the index is the store's own; one it didn't write is a bug or tampering
-        assert(host_store_id_ok(entry.id));
+        assert((read == 3 || read == 4) && host_store_id_ok(entry.id) && host_store_id_ok(entry.game));
         if (*count == capacity) {
             capacity *= 2;
             entries = realloc(entries, capacity * sizeof(CartStoreEntry));
@@ -72,9 +81,21 @@ static uint32_t host_store_used(void) {
     return used;
 }
 
-// a file has no place it must go in a directory, so only the total counts
-bool cart_store_fits(uint32_t size, uint32_t image_size) {
-    return host_store_used() + size <= cart_store_capacity();
+// a file has no place it must go in a directory, so only the total counts, as it is while each goes in
+bool cart_store_fits(const CartPlacement* carts, uint32_t count) {
+    uint32_t stored_count;
+    CartStoreEntry* stored = cart_store_list(&stored_count);
+    uint32_t used = host_store_used();
+    bool fits = true;
+    for (uint32_t c = 0; c < count && fits; c++) {
+        fits = used + carts[c].size <= cart_store_capacity();
+        for (uint32_t i = 0; i < stored_count; i++) {
+            if (strcmp(stored[i].id, carts[c].id) == 0) used -= stored[i].size;
+        }
+        used += carts[c].size;
+    }
+    free(stored);
+    return fits;
 }
 
 // writes a file whole or not at all: to a temporary name, then renamed over the old one
@@ -91,25 +112,26 @@ static bool host_store_write(const char* file, const uint8_t* data, size_t size)
 }
 
 static bool host_store_write_index(const CartStoreEntry* entries, uint32_t count) {
-    size_t capacity = count * (CART_ID_LEN + 24) + 1, len = 0;
+    size_t capacity = count * (2 * CART_ID_LEN + 24) + 1, len = 0;
     char* text = malloc(capacity);
     assert(text != NULL);
     for (uint32_t i = 0; i < count; i++) {
-        len += snprintf(text + len, capacity - len, "%s %" PRIu32 " %08" PRIx32 "\n", entries[i].id, entries[i].size,
-                        entries[i].source_crc);
+        len += snprintf(text + len, capacity - len, "%s %s %" PRIu32 " %08" PRIx32 "\n", entries[i].id, entries[i].game,
+                        entries[i].size, entries[i].source_crc);
     }
     bool written = host_store_write(HOST_STORE_INDEX, (const uint8_t*)text, len);
     free(text);
     return written;
 }
 
-CartInstallResult cart_store_add(const char* id, uint8_t* file, uint32_t size) {
+CartInstallResult cart_store_add(const char* id, const char* game, uint8_t* file, uint32_t size) {
     CartLoadedHeader header;
-    if (!host_store_id_ok(id) || size < sizeof(header)) return INSTALL_NOT_A_CART;
+    if (!host_store_id_ok(id) || !host_store_id_ok(game) || size < sizeof(header)) return INSTALL_NOT_A_CART;
     memcpy(&header, file, sizeof(header));
     if (header.magic != CART_LOADED_MAGIC || header.image_size > size - sizeof(header)) return INSTALL_NOT_A_CART;
     if (header.abi != cart_abi) return INSTALL_OUTDATED;
-    if (!cart_store_fits(size, header.image_size)) return INSTALL_NO_SPACE;
+    CartPlacement placement = {id, size, header.image_size};
+    if (!cart_store_fits(&placement, 1)) return INSTALL_NO_SPACE;
     char name[CART_ID_LEN + 8];
     snprintf(name, sizeof(name), "%s.cart", id);
     if (!host_store_write(name, file, size)) return INSTALL_WRITE_FAILED;
@@ -123,6 +145,7 @@ CartInstallResult cart_store_add(const char* id, uint8_t* file, uint32_t size) {
     }
     next[kept] = (CartStoreEntry){.size = size, .source_crc = cart_store_crc32(file, size)};
     snprintf(next[kept].id, sizeof(next[kept].id), "%s", id);
+    snprintf(next[kept].game, sizeof(next[kept].game), "%s", game);
     bool written = host_store_write_index(next, kept + 1);
     free(entries);
     free(next);
@@ -131,24 +154,29 @@ CartInstallResult cart_store_add(const char* id, uint8_t* file, uint32_t size) {
     return INSTALL_OK;
 }
 
-CartRemoveResult cart_store_remove(const char* id) {
+CartRemoveResult cart_store_remove_game(const char* game) {
     uint32_t count;
     CartStoreEntry* entries = cart_store_list(&count);
+    CartStoreEntry* kept_entries = malloc((count + 1) * sizeof(CartStoreEntry));
+    assert(kept_entries != NULL);
     uint32_t kept = 0;
     for (uint32_t i = 0; i < count; i++) {
-        if (strcmp(entries[i].id, id) != 0) entries[kept++] = entries[i];
+        if (strcmp(entries[i].game, game) != 0) kept_entries[kept++] = entries[i];
     }
-    if (kept == count) {
+    bool written = kept < count && host_store_write_index(kept_entries, kept);
+    free(kept_entries);
+    if (kept == count || !written) {
         free(entries);
-        return REMOVE_NOT_FOUND;
+        return kept == count ? REMOVE_NOT_FOUND : REMOVE_WRITE_FAILED;
     }
-    bool written = host_store_write_index(entries, kept);
+    for (uint32_t i = 0; i < count; i++) {
+        if (strcmp(entries[i].game, game) != 0) continue;
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s.cart", host_store_dir(), entries[i].id);
+        // the index no longer lists it, so a file left behind is only wasted space
+        remove(path);
+    }
     free(entries);
-    if (!written) return REMOVE_WRITE_FAILED;
-    char path[512];
-    snprintf(path, sizeof(path), "%s/%s.cart", host_store_dir(), id);
-    // the index no longer lists it, so a file left behind is only wasted space
-    remove(path);
     host_store_changed = true;
     return REMOVE_OK;
 }

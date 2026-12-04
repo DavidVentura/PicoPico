@@ -85,6 +85,7 @@ bool cart_catalogue_init(void) {
     for (uint32_t i = 0; i < count; i++) {
         GameCart* entry = &catalogue[catalogue_count];
         snprintf(entry->id, sizeof(entry->id), "%s", stored[i].id);
+        snprintf(entry->game, sizeof(entry->game), "%s", stored[i].game);
         uint32_t size;
         uint8_t* file = cart_store_read(entry->id, &size);
         bool readable = file != NULL && catalogue_entry(file, size, entry, &places[catalogue_count]);

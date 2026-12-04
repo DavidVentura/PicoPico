@@ -27,20 +27,20 @@ void store_page_free(StorePage* page) {
     *page = (StorePage){.state = STORE_UNSUPPORTED};
 }
 
-InstalledState store_installed(const StoreCart* cart) {
+InstalledState store_installed(const StoreGame* game) {
     abort();
 }
 
 // the store's screens only open where store_supported says there's a network
-bool store_fits(const StoreCart* cart) {
+bool store_fits(const StoreGame* game) {
     abort();
 }
 
-const char* store_install(const StoreCart* cart, void (*progress)(uint32_t done, uint32_t total)) {
+const char* store_install(const StoreGame* game, void (*progress)(uint32_t done, uint32_t total)) {
     return "no network";
 }
 
-const char* store_remove(const char* id) {
+const char* store_remove(const char* game) {
     return "carts are built in";
 }
 

@@ -146,6 +146,7 @@ bool cart_catalogue_init(void) {
         StoredCart* where = &stored[catalogue_count];
         // ids are shorter than CART_ID_LEN, which leaves room for their NUL
         snprintf(cart->id, sizeof(cart->id), "%.*s", CART_ID_LEN - 1, dir[i].id);
+        snprintf(cart->game, sizeof(cart->game), "%.*s", CART_ID_LEN - 1, dir[i].game);
         where->offset = dir[i].offset;
         if (!catalogue_entry(cart, where)) {
             ESP_LOGW(TAG, "%s isn't a cart image this firmware can read; skipped", cart->id);

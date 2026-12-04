@@ -5,7 +5,9 @@ Each argument is a command sent as one line, except:
   shot FILE.png     asks for the screen and saves it
   profile SECONDS   samples the game's core for that long, then prints where the time went by function;
                     with --detail FUNCTION, also that function's hot source lines and instructions
-  install FILE      sends a cart file (scripts/cart_file.py) to the console's cart store, named after the file
+  install FILE [GAME]
+                    sends a cart file (scripts/cart_file.py) to the console's cart store, named after the file, as
+                    a cart of the game GAME (by default its own; scripts/install_game.py installs a whole game)
 """
 import argparse
 import bisect
@@ -138,21 +140,23 @@ def set_baud(port: serial.Serial, rate: int, log: list[str]) -> bool:
     return True
 
 
-def install(port: serial.Serial, path: Path, log: list[str]):
+def install(port: serial.Serial, carts: list[tuple[Path, str]], log: list[str]) -> bool:
+    """Sends cart files, each with the game it's part of, in order; whether the console took them all. It stops at
+    the first it doesn't."""
     if not set_baud(port, TRANSFER_BAUD, log):
-        return
+        return False
     try:
-        send_cart(port, path, log)
+        return all(send_cart(port, path, game, log) for path, game in carts)
     finally:
         set_baud(port, 115200, log)
 
 
-def send_cart(port: serial.Serial, path: Path, log: list[str]):
+def send_cart(port: serial.Serial, path: Path, game: str, log: list[str]) -> bool:
     data = path.read_bytes()
-    port.write(f"install {path.stem} {len(data)} {zlib.crc32(data):08x}\n".encode())
+    port.write(f"install {path.stem} {game} {len(data)} {zlib.crc32(data):08x}\n".encode())
     if wait_line(port, "install:", 10, log) != "install: ready":
         print("install: the console didn't get ready")
-        return
+        return False
     start = time.time()
     port.write(data)
     port.flush()
@@ -160,8 +164,9 @@ def send_cart(port: serial.Serial, path: Path, log: list[str]):
     result = wait_line(port, "install:", 30, log)
     if result is None:
         print("install: no answer from the console")
-        return
+        return False
     print(f"({len(data) >> 10}KB in {time.time() - start:.1f}s)")
+    return result.startswith(f"install: {path.stem} installed")
 
 
 def write_png(path: str, width: int, height: int, raw: bytes):
@@ -198,6 +203,23 @@ def save_shot(port: serial.Serial, path: str, scale: int = 4):
     print(f"saved {path}")
 
 
+def open_port(name: str, reset: bool) -> serial.Serial:
+    port = serial.Serial()
+    port.port = name
+    port.baudrate = 115200
+    port.timeout = 0.1
+    # The board's auto-reset circuit pulls EN low while RTS is asserted without DTR. Linux asserts both when the
+    # port opens, and releasing them one at a time passes through that state, so both stay asserted.
+    port.dtr = True
+    port.rts = True
+    port.open()
+    if reset:
+        port.dtr = False
+        time.sleep(0.1)
+        port.dtr = True
+    return port
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port", default="/dev/ttyUSB0")
@@ -207,20 +229,7 @@ def main():
     p.add_argument("commands", nargs="*")
     args = p.parse_args()
 
-    port = serial.Serial()
-    port.port = args.port
-    port.baudrate = 115200
-    port.timeout = 0.1
-    # The board's auto-reset circuit pulls EN low while RTS is asserted without DTR. Linux asserts both when the
-    # port opens, and releasing them one at a time passes through that state, so both stay asserted.
-    port.dtr = True
-    port.rts = True
-    port.open()
-    if args.reset:
-        port.dtr = False
-        time.sleep(0.1)
-        port.dtr = True
-
+    port = open_port(args.port, args.reset)
     log: list[str] = []
     for command in args.commands:
         if command.startswith("sleep "):
@@ -233,7 +242,9 @@ def main():
             save_shot(port, command.split()[1])
             continue
         if command.startswith("install "):
-            install(port, Path(command.split(maxsplit=1)[1]), log)
+            _, file, *game = command.split()
+            path = Path(file)
+            install(port, [(path, game[0] if game else path.stem)], log)
             continue
         port.write(command.encode() + b"\n")
         pump(port, 0.05, log)

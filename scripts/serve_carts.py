@@ -1,18 +1,23 @@
-"""Serves a build's compiled carts as a catalogue the console downloads from, or exports it for a static host.
+"""Serves a build's games as a catalogue the console downloads from, or exports it for a static host.
 
 A catalogue is a directory per console API, named by the ABI hash the carts were linked against (as 8 hex
-digits), since a cart only loads on firmware with the same one. Carts are listed by name, a page at a time; each
-page links to its neighbours, and the index to the first page and to the page each starting letter is on. Links
-are relative to the catalogue's directory. Integers are little-endian:
+digits), since a cart only loads on firmware with the same one. It lists games, the build's games.txt
+(scripts/games.py): a cart, or several that load() each other, which the console installs as one. Games are
+listed by name, a page at a time; each page links to its neighbours, and the index to the first page and to the
+page each starting letter is on. Links are relative to the catalogue's directory. Integers are little-endian:
 
     <abi>/index.bin     "PCI1"  u16 count  link first  u8 letters  {u8 letter  link page} * letters
-    <abi>/page-<n>.bin  "PCP2"  link prev  link next  u8 count
-                        {id[32]  name[32]  u32 size  u32 image_size  u32 crc32  u16 cover_len  cover[cover_len]} * count
-    <abi>/<id>.cart     the cart file, as scripts/cart_file.py makes it
+    <abi>/page-<n>.bin  "PCP3"  link prev  link next  u8 count
+                        {id[32]  name[32]  u32 size  u16 cover_len  cover[cover_len]
+                         u8 carts  {id[32]  u32 size  u32 image_size  u32 crc32} * carts} * count
+    <abi>/<id>.cart     a cart file, as scripts/cart_file.py makes it
 
-where size is the cart file's, image_size the part of it the console maps (its header's), a link is u8 length and its characters (length 0 for none), ids and names are NUL-padded, and a cover is the
-cart's label at 96x96, sampled as the console's menu draws labels, two pixels to a byte (the left one in the low
-nibble), zlib-compressed; cover_len 0 for a cart without a label.
+where count is of games, a game's id is its entry's (the cart it starts from) and its size all its cart files'
+together, its carts are listed in the order they install, the parts first and the entry last, a cart's size is
+its file's and image_size the part of it the console maps (its header's), a link is u8 length and its characters
+(length 0 for none), ids and names are NUL-padded, and a cover is the entry's label at 96x96, sampled as the
+console's menu draws labels, two pixels to a byte (the left one in the low nibble), zlib-compressed; cover_len 0
+for a game without a label.
 
 A build is the ESP's (its carts linked for the console's flash) or a PC's (cart_file.py --loaded, for that
 machine); --build can be given for several, and each gets its own directory.
@@ -91,42 +96,69 @@ def field(text: str) -> bytes:
     return encoded.ljust(FIELD_LEN, b"\0")
 
 
+def build_games(cart_dir: Path) -> list[list[str]]:
+    """The build's games (scripts/games.py's games.txt), each as its carts' ids in the order they install: the
+    parts, then the entry."""
+    listed = cart_dir / "games.txt"
+    if not listed.exists():
+        raise SystemExit(f"{cart_dir}: no games.txt; is the build finished?")
+    games = []
+    for line in listed.read_text().splitlines():
+        game, entry, *parts = line.split()
+        assert game == entry, f"{listed}: {game}'s entry is {entry}, but a game is named by its entry"
+        games.append([*parts, entry])
+    return games
+
+
+def cart_file(cart_dir: Path, cart_id: str, abi: int) -> bytes:
+    path = cart_dir / f"{cart_id}.cart"
+    data = path.read_bytes()
+    file_magic, file_abi = struct.unpack_from("<II", data)
+    if file_magic not in (layout_constant("CART_MAGIC"), LOADED_MAGIC):
+        raise SystemExit(f"{path}: not a cart file")
+    if file_abi != abi:
+        raise SystemExit(f"{path}: built for API {file_abi:08x}, but the build's is {abi:08x}; is the build finished?")
+    return data
+
+
+def game_entry(name: str, game: list[str], files: dict[str, bytes], image: bytes) -> bytes:
+    """A game as a page lists it."""
+    carts = b""
+    for cart_id in game:
+        data = files[f"{cart_id}.cart"]
+        image_size = struct.unpack_from("<I", data, IMAGE_SIZE_OFFSET)[0]
+        carts += field(cart_id) + struct.pack("<III", len(data), image_size, zlib.crc32(data))
+    size = sum(len(files[f"{cart_id}.cart"]) for cart_id in game)
+    assert len(game) < 256, f"{game[-1]}: too many carts for one game"
+    return field(game[-1]) + field(name) + struct.pack("<IH", size, len(image)) + image + bytes([len(game)]) + carts
+
+
 def catalogue(build: Path) -> tuple[str, dict[str, bytes], int]:
-    magics = (layout_constant("CART_MAGIC"), LOADED_MAGIC)
     abi, cart_dir = build_carts(build)
     labels = build / "generated" / "native"
-    carts = []
+    games = []
     files: dict[str, bytes] = {}
-    for path in sorted(cart_dir.glob("*.cart")):
-        data = path.read_bytes()
-        file_magic, file_abi = struct.unpack_from("<II", data)
-        if file_magic not in magics:
-            raise SystemExit(f"{path}: not a cart file")
-        # left over from an earlier build against another firmware
-        if file_abi != abi:
-            print(f"skipping {path.name}: built for API {file_abi:08x}")
-            continue
-        files[f"{path.stem}.cart"] = data
-        # the console shows the id without its source extension until the cart is installed and named by itself
-        carts.append((path.stem.removesuffix("_p8").replace("_", " "), path.stem, data,
-                      cover((labels / f"{path.stem}.label").read_bytes())))
-    carts.sort(key=lambda c: c[0].lower())
-    pages = [carts[i:i + PAGE_SIZE] for i in range(0, len(carts), PAGE_SIZE)] or [[]]
+    for game in build_games(cart_dir):
+        for cart_id in game:
+            files[f"{cart_id}.cart"] = cart_file(cart_dir, cart_id, abi)
+        entry = game[-1]
+        # the console shows the id without its source extension until the game is installed and named by its entry
+        games.append((entry.removesuffix("_p8").replace("_", " "), game, cover((labels / f"{entry}.label").read_bytes())))
+    games.sort(key=lambda g: g[0].lower())
+    pages = [games[i:i + PAGE_SIZE] for i in range(0, len(games), PAGE_SIZE)] or [[]]
     letters: dict[str, str] = {}
     for n, page in enumerate(pages):
-        body = b"PCP2" + link(page_name(n - 1) if n > 0 else None) + link(page_name(n + 1) if n + 1 < len(pages) else None)
+        body = b"PCP3" + link(page_name(n - 1) if n > 0 else None) + link(page_name(n + 1) if n + 1 < len(pages) else None)
         body += bytes([len(page)])
-        for name, cart_id, data, image in page:
+        for name, game, image in page:
             letters.setdefault(name[:1].lower(), page_name(n))
-            image_size = struct.unpack_from("<I", data, IMAGE_SIZE_OFFSET)[0]
-            body += field(cart_id) + field(name) + struct.pack("<IIIH", len(data), image_size, zlib.crc32(data), len(image))
-            body += image
+            body += game_entry(name, game, files, image)
         files[page_name(n)] = body
-    index = b"PCI1" + struct.pack("<H", len(carts)) + link(page_name(0)) + bytes([len(letters)])
+    index = b"PCI1" + struct.pack("<H", len(games)) + link(page_name(0)) + bytes([len(letters)])
     for letter, page in letters.items():
         index += letter.encode()[:1] + link(page)
     files["index.bin"] = index
-    return f"{abi:08x}", files, len(carts)
+    return f"{abi:08x}", files, len(games)
 
 
 Catalogue = tuple[str, dict[str, bytes], int]
@@ -138,7 +170,7 @@ def export(catalogues: list[Catalogue], out: Path):
         directory.mkdir(parents=True, exist_ok=True)
         for name, data in files.items():
             (directory / name).write_bytes(data)
-        print(f"{count} carts for API {abi} in {directory}")
+        print(f"{count} games for API {abi} in {directory}")
 
 
 def serve(catalogues: list[Catalogue], port: int):
@@ -157,7 +189,7 @@ def serve(catalogues: list[Catalogue], port: int):
 
     server = http.server.ThreadingHTTPServer(("0.0.0.0", port), Handler)
     for abi, _, count in catalogues:
-        print(f"serving {count} carts for API {abi} on port {port}")
+        print(f"serving {count} games for API {abi} on port {port}")
     server.serve_forever()
 
 

@@ -64,7 +64,7 @@ static CartName cart_name_stem(const uint8_t* text, uint16_t len) {
     return (CartName){text, len};
 }
 
-// the bundled cart a name refers to, or NULL
+// the installed cart a name refers to, of any game, or NULL
 const GameCart* cart_by_name(const uint8_t* text, uint16_t len) {
     CartName wanted = cart_name_stem(text, len);
     for (uint16_t i = 0; i < cart_count(); i++) {
@@ -75,29 +75,33 @@ const GameCart* cart_by_name(const uint8_t* text, uint16_t len) {
     return NULL;
 }
 
-// a cart a host asked to start by name (the ESP's debug console): asked from another task, so the main loop picks
-// it up and starts the cart itself, from the launcher or at the running cart's next flip()
-#define REQUEST_NAME_MAX 64
-static char requested_name[REQUEST_NAME_MAX + 1];
+// a game a host asked to start (the ESP's debug console): asked from another task, so the main loop picks it up and
+// starts the game's entry itself, from the launcher or at the running cart's next flip()
+static char requested_game[CART_ID_MAX + 1];
 static atomic_bool request_pending;
 
 typedef enum { REQUEST_TAKEN, REQUEST_BUSY, REQUEST_TOO_LONG } RequestResult;
 
-RequestResult handoff_request(const char* name) {
-    if (strlen(name) > REQUEST_NAME_MAX) return REQUEST_TOO_LONG;
+RequestResult handoff_request(const char* game) {
+    if (strlen(game) > CART_ID_MAX) return REQUEST_TOO_LONG;
     if (atomic_load(&request_pending)) return REQUEST_BUSY;
-    strcpy(requested_name, name);
+    strcpy(requested_game, game);
     atomic_store(&request_pending, true);
     return REQUEST_TAKEN;
 }
 
-// the cart a host asked for, once; a name naming no cart, or one built for another console, is reported instead
+// the entry of the game a host asked for, once; a game that isn't installed, or one built for another console, is
+// reported instead
 const GameCart* handoff_take_request(void) {
     if (!atomic_load(&request_pending)) return NULL;
-    const GameCart* cart = cart_by_name((const uint8_t*)requested_name, strlen(requested_name));
-    if (cart == NULL) printf("run: no cart named %s\n", requested_name);
-    else if (!cart->runnable) printf("run: %s was built for another console\n", requested_name);
-    else printf("run: starting %s\n", cart->filename);
+    const GameCart* entry = NULL;
+    for (uint16_t i = 0; i < cart_count() && entry == NULL; i++) {
+        const GameCart* cart = cart_at(i);
+        if (strcmp(cart->id, requested_game) == 0 && strcmp(cart->game, requested_game) == 0) entry = cart;
+    }
+    if (entry == NULL) printf("run: no game %s installed\n", requested_game);
+    else if (!entry->runnable) printf("run: %s was built for another console\n", requested_game);
+    else printf("run: starting %s\n", entry->filename);
     atomic_store(&request_pending, false);
-    return cart != NULL && cart->runnable ? cart : NULL;
+    return entry != NULL && entry->runnable ? entry : NULL;
 }

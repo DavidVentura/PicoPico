@@ -4,12 +4,13 @@ import sys
 import zlib
 from pathlib import Path
 
+from games import loads_json
 from to_c import LUA_HEADER, cart_identifier, cart_sections, process_cart
 
 PICOPICO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
 from lbw.c import KindChecks  # noqa: E402
-from lbw.compile import compile_source  # noqa: E402
+from lbw.compile import compile_cart  # noqa: E402
 
 CONSOLE_API = (PICOPICO / "src" / "console_api.h", "CONSOLE_API", "p8_", "CONSOLE_DIRECT_API")
 # carts compile in well under this; an analysis that blows up fails the build here instead of exhausting the
@@ -76,11 +77,14 @@ def main():
     for cart in args.carts:
         out = args.out_dir / f'{cart_identifier(cart)}.c'
         try:
-            generated = compile_source(cart_lua(cart), [CONSOLE_API], source_name=f"{cart.stem}.lua",
-                                       kind_checks=KindChecks.CHECKED if args.checked_kinds else KindChecks.TRUSTED)
+            compiled = compile_cart(cart_lua(cart), [CONSOLE_API], source_name=f"{cart.stem}.lua",
+                                    kind_checks=KindChecks.CHECKED if args.checked_kinds else KindChecks.TRUSTED)
         except MemoryError:
             sys.exit(f'{cart}: compiling it needed more than {COMPILE_MEMORY_LIMIT >> 30}GB')
-        write_if_changed(out, (generated + cart_assets(cart)).encode())
+        write_if_changed(out, (compiled.c + cart_assets(cart)).encode())
+        # the carts its load() and reload() calls can name, which scripts/games.py makes its game of
+        names = compiled.cart_names
+        write_if_changed(out.with_suffix('.loads'), loads_json(names.names, names.unknown).encode())
         # the label alone, as the cart packs it, for catalogues to show before a cart is downloaded
         label = process_cart(cart_identifier(cart), cart.read_bytes()).label
         write_if_changed(out.with_suffix('.label'), zlib.compress(label, 9) if label else b'')

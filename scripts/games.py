@@ -52,23 +52,36 @@ class Game:
     parts: tuple[Path, ...]
 
 
+@dataclass(frozen=True)
+class Reached:
+    parts: tuple[Path, ...]
+    # the names that find no cart next to the entry, which scripts/fetch_game.py fetches from the BBS
+    unfound: frozenset[bytes]
+
+
+def reach(entry: Path) -> Reached:
+    """The carts the entry's string constants name, and those they name in turn. A name that finds several carts
+    adds none."""
+    stems = carts_by_stem(entry.parent)
+    reached = [entry]
+    seen = {entry.resolve()}
+    unfound = set()
+    for cart in reached:
+        for name in sorted(cart_name_constants(cart)):
+            matches = stems.get(cart_name_stem(name), [])
+            if not matches:
+                unfound.add(name)
+            if len(matches) == 1 and matches[0].resolve() not in seen:
+                seen.add(matches[0].resolve())
+                reached.append(matches[0])
+    return Reached(tuple(reached[1:]), frozenset(unfound))
+
+
 def scan(entries: list[Path]) -> list[Game]:
     """Each listed cart's game as far as its string constants tell: a superset of its parts, as not every such
     constant is given to load(). A name that finds no cart, or several, adds none; the manifest tells which of them
     the compiler found."""
-    games = []
-    for entry in entries:
-        stems = carts_by_stem(entry.parent)
-        reached = [entry]
-        seen = {entry.resolve()}
-        for cart in reached:
-            for name in sorted(cart_name_constants(cart)):
-                matches = stems.get(cart_name_stem(name), [])
-                if len(matches) == 1 and matches[0].resolve() not in seen:
-                    seen.add(matches[0].resolve())
-                    reached.append(matches[0])
-        games.append(Game(entry, tuple(reached[1:])))
-    return games
+    return [Game(entry, reach(entry).parts) for entry in entries]
 
 
 class GamesError(Exception):

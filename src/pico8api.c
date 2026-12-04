@@ -804,12 +804,24 @@ static StepRange moves_within(int16_t c0, int16_t s, int16_t lo, int16_t hi_excl
 
 // The steps after which the line has moved lo to hi along its minor axis: after k steps it has moved
 // (2k * minor + major) / (2 * major), which never decreases, so they're a run.
+// The ESP32 divides 32-bit integers in hardware but 64-bit ones in a library routine many times slower, and a cart
+// drawing a line a piece at a time divides for every piece; a line's numerators only need 64 bits past tens of
+// thousands of pixels.
+static uint32_t line_divide(uint64_t numerator, uint32_t denominator) {
+    if (numerator <= UINT32_MAX) return (uint32_t)numerator / denominator;
+    return (uint32_t)(numerator / denominator);
+}
+
 static StepRange minor_steps(int32_t major, int32_t minor, StepRange moved) {
     if (moved.last < 0 || moved.last < moved.first) return (StepRange){0, -1};
     if (minor == 0) return moved.first <= 0 ? (StepRange){0, INT32_MAX} : (StepRange){0, -1};
-    int64_t first = moved.first <= 0 ? 0 : ((int64_t)2 * major * moved.first - major + 2 * minor - 1) / (2 * minor);
-    int64_t last = ((int64_t)2 * major * (moved.last + 1) - major + 2 * minor - 1) / (2 * minor) - 1;
-    return (StepRange){(int32_t)first, (int32_t)MIN(last, INT32_MAX)};
+    // it moves at most minor along it, by the last step
+    if (moved.first > minor) return (StepRange){0, -1};
+    if (moved.last >= minor) moved.last = minor;
+    uint32_t first = moved.first <= 0 ? 0 : line_divide((uint64_t)2 * major * moved.first - major + 2 * minor - 1, 2 * minor);
+    uint32_t last = moved.last == minor ? (uint32_t)major
+                                        : line_divide((uint64_t)2 * major * (moved.last + 1) - major + 2 * minor - 1, 2 * minor) - 1;
+    return (StepRange){(int32_t)first, (int32_t)last};
 }
 
 // any line, screen coordinates already past the camera
@@ -828,7 +840,7 @@ void tline_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_t mx, uin
     int32_t first = MAX(MAX(along.first, across.first), 0);
     int32_t last = MIN(MIN(along.last, across.last), major);
     if (first > last) return;
-    int32_t moved_minor = minor == 0 ? 0 : (int32_t)(((int64_t)2 * first * minor + major) / (2 * major));
+    int32_t moved_minor = minor == 0 ? 0 : (int32_t)line_divide((uint64_t)2 * first * minor + major, 2 * major);
     int32_t nx = x_major ? first : moved_minor, ny = x_major ? moved_minor : first;
     int16_t x = x0 + sx * nx, y = y0 + sy * ny;
     int16_t err = (int16_t)(dx + dy + nx * dy + ny * dx);

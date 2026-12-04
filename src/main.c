@@ -89,10 +89,9 @@ static void play_frames(void) {
 		fps = 0;
 		ms_delay = 0;
 	}
-    uint32_t draw_start_time;
-    uint32_t draw_end_time;
-
-    bool skip_next_render = false;
+    // never two skipped in a row, so a cart far over its budget still draws every other frame
+    DrawOutcome last_draw = DRAW_RAN;
+    frame_deadline = now();
     uint16_t frame_count = 0;
     FrameWindow window = frame_window_start(fps);
     suspended = false;
@@ -101,6 +100,7 @@ static void play_frames(void) {
 			delay(50);
             // a window spanning the suspension would count it as frame time
             window = frame_window_start(fps);
+            frame_deadline = now();
 			continue;
 		}
         // read once a frame, so each frame is timed whole or not at all
@@ -111,16 +111,11 @@ static void play_frames(void) {
         if (call_update60) native_cart_call(CART_UPDATE60);
         if (timing == FRAME_TIMING_ON) stamps.updated = task_time();
 
-        draw_start_time = now();
-        stamps.draw = !call_draw ? DRAW_ABSENT : skip_next_render ? DRAW_SKIPPED : DRAW_RAN;
+        bool skip = frame_pace == FRAME_BEHIND && last_draw == DRAW_RAN;
+        stamps.draw = !call_draw ? DRAW_ABSENT : skip ? DRAW_SKIPPED : DRAW_RAN;
         if (stamps.draw == DRAW_RAN) native_cart_call(CART_DRAW);
-        draw_end_time = now();
+        last_draw = stamps.draw;
         if (timing == FRAME_TIMING_ON) stamps.drawn = task_time();
-
-        if (draw_end_time - draw_start_time > ms_delay)
-            skip_next_render = true;
-        else
-            skip_next_render = false;
 
 
         // printf("FE %d, FS %d, UE %d, US %d, DE %d, DS %d\n",frame_end_time, frame_start_time, update_end_time, update_start_time, draw_end_time, draw_start_time);

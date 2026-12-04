@@ -7,7 +7,10 @@ static bool     wants_to_quit = false;
 static uint8_t  fps = 30;
 static uint8_t  ms_delay = 33;
 static uint32_t frame_start_time;
-static uint32_t frame_end_time;
+static uint32_t frame_deadline;
+typedef enum { FRAME_ON_TIME, FRAME_BEHIND } FramePace;
+// whether the frame that just ended left the cart a whole frame behind, which the next draw is skipped to make up
+static FramePace frame_pace = FRAME_ON_TIME;
 
 //#include "synth.c"
 #include "hud.c"
@@ -229,20 +232,39 @@ static void input_poll(void) {
     buttons_repeat();
 }
 
+typedef struct {
+    uint32_t deadline;
+    FramePace pace;
+} FrameSchedule;
+
+// Each frame is due a period after the last one was, so a frame that runs long is made up by the ones after it, and
+// a cart whose draws take a bit longer than a frame skips one now and then rather than every other. The lateness
+// carried over is capped at two frames: skipping can't make up for draws that take twice as long, and a stall such
+// as loading shouldn't be made up at all.
+static FrameSchedule frame_schedule(uint32_t last_deadline, uint32_t n, uint8_t period) {
+    if (period == 0) return (FrameSchedule){n, FRAME_ON_TIME};
+    uint32_t deadline = last_deadline + period;
+    int32_t late = (int32_t)(n - deadline);
+    if (late < (int32_t)period) return (FrameSchedule){deadline, FRAME_ON_TIME};
+    if (late > 2 * (int32_t)period) deadline = n - 2 * period;
+    return (FrameSchedule){deadline, FRAME_BEHIND};
+}
+
 // ends the frame without looking at the pause button, which the pause menu's own frames need
 static void frame_present(void) {
     rt_frame_end();
     gfx_flip();
     input_poll();
     uint32_t n = now();
-
-    if (n < frame_end_time) {
+    FrameSchedule schedule = frame_schedule(frame_deadline, n, ms_delay);
+    frame_deadline = schedule.deadline;
+    frame_pace = schedule.pace;
+    if ((int32_t)(frame_deadline - n) > 0) {
 		//printf("delaying for %u\n", frame_end_time - n);
-        delay(frame_end_time - n);
+        delay(frame_deadline - n);
     }
 
     frame_start_time = now();
-    frame_end_time = frame_start_time + ms_delay;
 }
 
 void flip() {

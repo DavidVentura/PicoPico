@@ -524,8 +524,51 @@ static void check_tline_rows(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// frames of the given draw time against a 33 ms schedule, drawing as the main loop does: the draws skipped and the
+// time the frames took
+typedef struct {
+    uint16_t skipped;
+    uint32_t elapsed;
+} Paced;
+
+static Paced pace_frames(uint16_t frames, uint32_t draw_ms, uint32_t stall_at, uint32_t stall_ms) {
+    uint32_t t = 1000, deadline = t;
+    FramePace pace = FRAME_ON_TIME;
+    DrawOutcome last = DRAW_RAN;
+    Paced paced = {0};
+    for (uint16_t f = 0; f < frames; f++) {
+        DrawOutcome draw = pace == FRAME_BEHIND && last == DRAW_RAN ? DRAW_SKIPPED : DRAW_RAN;
+        t += 1 + (draw == DRAW_RAN ? draw_ms : 0) + (f == stall_at ? stall_ms : 0);
+        FrameSchedule s = frame_schedule(deadline, t, 33);
+        deadline = s.deadline;
+        pace = s.pace;
+        if ((int32_t)(deadline - t) > 0) t = deadline;
+        paced.skipped += draw == DRAW_SKIPPED;
+        last = draw;
+    }
+    paced.elapsed = t - 1000;
+    return paced;
+}
+
+static void check_frame_schedule(void) {
+    // within budget: nothing skipped, a frame every period
+    Paced fits = pace_frames(300, 20, UINT32_MAX, 0);
+    assert(fits.skipped == 0 && fits.elapsed == 300 * 33);
+    // a little over: an occasional skip keeps the updates on schedule
+    Paced over = pace_frames(340, 34, UINT32_MAX, 0);
+    assert(over.skipped > 0 && over.skipped < 340 / 10);
+    assert(over.elapsed <= 340 * 33 + 2 * 33);
+    // far over: every other draw, never two skipped in a row
+    Paced far = pace_frames(300, 90, UINT32_MAX, 0);
+    assert(far.skipped == 150);
+    // a stall costs one skipped draw at most, not a run of them
+    Paced stalled = pace_frames(300, 20, 100, 5000);
+    assert(stalled.skipped <= 1);
+}
+
 int main(void) {
     engine_init();
+    check_frame_schedule();
     check_tline_rows();
     check_sprite_tricks();
     check_memory_across_load();

@@ -247,7 +247,7 @@ def parse_cpu_frequency(text: str) -> int:
 def build_profile(args):
     cart = args.cart
     if not re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]{0,25}', cart):
-        raise ProfileError('cart must be its generated ID, for example terranova_p8')
+        raise ProfileError('cart must be its generated ID, for example terranova')
     if args.frames <= 0 or args.warmup_frames < 0 or not 2 <= args.nodes <= 4096:
         raise ProfileError('frames must be positive, warmup nonnegative, and nodes between 2 and 4096')
     build = args.build.resolve()
@@ -359,7 +359,7 @@ def main():
     parser = argparse.ArgumentParser(description='Build, capture and export optional ESP cart call-tree profiles; normal firmware is unchanged.')
     commands = parser.add_subparsers(dest='command', required=True)
     build = commands.add_parser('build', help='instrument an existing generated cart in a separate directory')
-    build.add_argument('cart', help='generated cart ID, e.g. terranova_p8')
+    build.add_argument('cart', help='generated cart ID, e.g. terranova')
     build.add_argument('--build', type=Path, default=ROOT / 'build')
     build.add_argument('--out', type=Path, required=True)
     build.add_argument('--warmup-frames', type=int, default=120)

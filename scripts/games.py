@@ -26,18 +26,7 @@ from pathlib import Path
 PICOPICO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
 from lbw.lexer import Kind, tokenize  # noqa: E402
-from to_c import LUA_HEADER, cart_identifier, cart_sections  # noqa: E402
-
-
-def cart_name_stem(name: bytes) -> bytes:
-    """What identifies the cart a name refers to, as src/handoff.c's cart_name_stem makes it."""
-    name = name.removeprefix(b"#")
-    if name.endswith(b".p8.png"):
-        name = name[:-7]
-    elif name.endswith(b".p8"):
-        name = name[:-3]
-    versioned = re.fullmatch(rb"(.*)-[0-9]+", name, re.S)
-    return versioned.group(1) if versioned else name
+from to_c import LUA_HEADER, cart_identifier, cart_name_stem, cart_sections  # noqa: E402
 
 
 def looks_like_cart_name(text: bytes) -> bool:
@@ -82,6 +71,10 @@ def scan(entries: list[Path]) -> list[Game]:
     return games
 
 
+class GamesError(Exception):
+    pass
+
+
 def carts_to_build(entries: list[Path], games: list[Game]) -> list[Path]:
     """The listed carts, then each part once."""
     out = list(entries)
@@ -91,6 +84,13 @@ def carts_to_build(entries: list[Path], games: list[Game]) -> list[Path]:
             if part.resolve() not in seen:
                 seen.add(part.resolve())
                 out.append(part)
+    # a cart's id is its BBS id, so two versions of one cart, or two carts named alike in different places, collide
+    by_id: dict[str, list[Path]] = {}
+    for cart in out:
+        by_id.setdefault(cart_identifier(cart), []).append(cart)
+    clashes = [f"{cart_id}: {', '.join(map(str, carts))}" for cart_id, carts in by_id.items() if len(carts) > 1]
+    if clashes:
+        raise GamesError("carts that would share an id:\n  " + "\n  ".join(clashes))
     return out
 
 
@@ -110,10 +110,6 @@ def read_loads(path: Path) -> Loads:
 def loads_json(names: frozenset[bytes], unknown: bool) -> str:
     # names are bytes, which latin-1 keeps one for one
     return json.dumps({"names": sorted(name.decode("latin-1") for name in names), "unknown": unknown}, indent=1) + "\n"
-
-
-class GamesError(Exception):
-    pass
 
 
 def manifest(entries: list[Path], built: list[Path], loads_of) -> list[Game]:
@@ -188,7 +184,10 @@ def main():
     args = p.parse_args()
 
     if args.command == "scan":
-        carts = carts_to_build(args.carts, scan(args.carts))
+        try:
+            carts = carts_to_build(args.carts, scan(args.carts))
+        except GamesError as problems:
+            sys.exit(f"games.py: {problems}")
         if args.plan:
             args.plan.write_text(json.dumps({"entries": [str(c) for c in args.carts], "carts": [str(c) for c in carts]},
                                             indent=1) + "\n")

@@ -4,7 +4,7 @@
   install_game.py --build build-pc --store DIR GAME   into a PC's cart store (src/cart_store_host.c), such as
                                                       build-pc/store, the one pc_pico opens by default
 
-GAME is the game's id, which is its entry's (libryinth_10_p8), or its entry's .p8. The build's games.txt
+GAME is the game's id, which is its entry's BBS id (libryinth), or its entry's .p8. The build's games.txt
 (scripts/games.py) says which carts it has. The parts go in first and the entry last, as the console's store
 installs them, and a cart the console doesn't take has the whole game removed again.
 """

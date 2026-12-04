@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import games  # noqa: E402
 import serve_carts  # noqa: E402
+from to_c import cart_identifier  # noqa: E402
 from games import Game, GamesError, Loads, cart_name_stem  # noqa: E402
 
 
@@ -32,6 +33,15 @@ class Stems(unittest.TestCase):
         # a version needs digits after its dash, and a name before it
         self.assertEqual(cart_name_stem(b"loop-.p8"), b"loop-")
         self.assertEqual(cart_name_stem(b"42.p8"), b"42")
+
+
+class Identifiers(unittest.TestCase):
+    def test_a_cart_is_known_by_its_bbs_id_wherever_its_file_is(self):
+        self.assertEqual(cart_identifier(Path("/somewhere/libryinth-10.p8")), "libryinth")
+        self.assertEqual(cart_identifier(Path("carts/libryinth_2-7.p8.png")), "libryinth_2")
+        self.assertEqual(cart_identifier(Path("carts/hello-world.p8")), "hello_world")
+        with self.assertRaises(ValueError):
+            cart_identifier(Path("carts/a_name_longer_than_thirty_one_chars.p8"))
 
 
 class Scan(unittest.TestCase):
@@ -65,6 +75,14 @@ class Scan(unittest.TestCase):
         write_cart(self.dir, "twice-2.p8", "")
         self.assertEqual(games.scan([entry]), [Game(entry, ())])
 
+    def test_two_versions_of_a_cart_clash(self):
+        entry = write_cart(self.dir, "lab-10.p8", "")
+        other = self.dir / "other"
+        other.mkdir()
+        older = write_cart(other, "lab-9.p8", "")
+        with self.assertRaises(GamesError):
+            games.carts_to_build([entry, older], games.scan([entry, older]))
+
     def test_each_cart_built_once(self):
         first = write_cart(self.dir, "one.p8", 'load("#shared")')
         second = write_cart(self.dir, "two.p8", 'load("#shared") load("one.p8")')
@@ -92,11 +110,11 @@ class Manifest(unittest.TestCase):
         found = {entry: loads("#lab", "#lab_2", "#lab_3"), second: loads("#lab"), third: loads("#lab", "#lab_2")}
         [game] = self.manifest([entry], found)
         self.assertEqual(game, Game(entry, (second, third)))
-        self.assertEqual(games.games_txt([game]), "lab_10_p8 lab_10_p8 lab_2_7_p8 lab_3_2_p8\n")
+        self.assertEqual(games.games_txt([game]), "lab lab lab_2 lab_3\n")
 
     def test_single_cart_game(self):
         entry = write_cart(self.dir, "solo.p8", "")
-        self.assertEqual(games.games_txt(self.manifest([entry], {entry: loads()})), "solo_p8 solo_p8\n")
+        self.assertEqual(games.games_txt(self.manifest([entry], {entry: loads()})), "solo solo\n")
 
     def test_built_but_not_loaded_is_left_out(self):
         # the scan's guess, a string that was never given to load()

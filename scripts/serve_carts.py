@@ -143,7 +143,7 @@ def catalogue(build: Path) -> tuple[str, dict[str, bytes], int]:
             files[f"{cart_id}.cart"] = cart_file(cart_dir, cart_id, abi)
         entry = game[-1]
         # the console shows the id without its source extension until the game is installed and named by its entry
-        games.append((entry.removesuffix("_p8").replace("_", " "), game, cover((labels / f"{entry}.label").read_bytes())))
+        games.append((entry.replace("_", " "), game, cover((labels / f"{entry}.label").read_bytes())))
     games.sort(key=lambda g: g[0].lower())
     pages = [games[i:i + PAGE_SIZE] for i in range(0, len(games), PAGE_SIZE)] or [[]]
     letters: dict[str, str] = {}

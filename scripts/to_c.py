@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import sys
 import textwrap
 
@@ -152,9 +153,28 @@ def path_to_identifier(p: Path) -> str:
     bname = os.path.basename(p).replace('.', '_').replace('-', '_')
     return f'{pname}_{bname}'
 
+def cart_name_stem(name: bytes) -> bytes:
+    """What identifies the cart a name refers to, as src/handoff.c's cart_name_stem makes it: a BBS id ("#loop-4"
+    and "loop-4.p8.png" are loop, whatever the version) or a file's name without its extension."""
+    name = name.removeprefix(b"#")
+    if name.endswith(b".p8.png"):
+        name = name[:-7]
+    elif name.endswith(b".p8"):
+        name = name[:-3]
+    versioned = re.fullmatch(rb"(.*)-[0-9]+", name, re.S)
+    return versioned.group(1) if versioned else name
+
+
+CART_ID_MAX = 31
+
+
 def cart_identifier(p: Path) -> str:
+    """The cart's id: its BBS id, wherever its file is, so a newer version replaces the one installed."""
     # also names the cart's native C source and its image in the carts partition
-    return path_to_identifier(p).replace('carts_', '')
+    cart_id = cart_name_stem(p.name.encode()).decode().replace('-', '_').replace('.', '_')
+    if not re.fullmatch(r'[A-Za-z0-9_]+', cart_id) or len(cart_id) > CART_ID_MAX:
+        raise ValueError(f'{p}: {cart_id!r} is no cart id (letters, digits and _, at most {CART_ID_MAX})')
+    return cart_id
 
 def _chunk(data: bytes, join: str='\n', brace_enclosed=True) -> str:
     assert data

@@ -48,15 +48,19 @@ CartStoreEntry* cart_store_list(uint32_t* count) {
     _Static_assert(CART_ID_LEN == 32, "the scan reads an id of up to 31 characters");
     while (fgets(line, sizeof(line), index) != NULL) {
         CartStoreEntry entry = {0};
-        char extra;
-        int read = sscanf(line, "%31s %31s %" SCNu32 " %" SCNx32 " %c", entry.id, entry.game, &entry.size,
-                          &entry.source_crc, &extra);
-        if (read != 4) {
-            read = sscanf(line, "%31s %" SCNu32 " %" SCNx32 " %c", entry.id, &entry.size, &entry.source_crc, &extra);
-            memcpy(entry.game, entry.id, CART_ID_LEN);
-        }
+        // the number of fields says the line's form: a size or a CRC can read as the game of a newer line
+        char fields[4][CART_ID_LEN], extra;
+        int read = sscanf(line, "%31s %31s %31s %31s %c", fields[0], fields[1], fields[2], fields[3], &extra);
         // the index is the store's own; one it didn't write is a bug or tampering
-        assert((read == 3 || read == 4) && host_store_id_ok(entry.id) && host_store_id_ok(entry.game));
+        assert(read == 3 || read == 4);
+        const char* game = read == 4 ? fields[1] : fields[0];
+        snprintf(entry.id, sizeof(entry.id), "%s", fields[0]);
+        snprintf(entry.game, sizeof(entry.game), "%s", game);
+        char* end;
+        entry.size = strtoul(fields[read - 2], &end, 10);
+        assert(*end == 0);
+        entry.source_crc = strtoul(fields[read - 1], &end, 16);
+        assert(*end == 0 && host_store_id_ok(entry.id) && host_store_id_ok(entry.game));
         if (*count == capacity) {
             capacity *= 2;
             entries = realloc(entries, capacity * sizeof(CartStoreEntry));

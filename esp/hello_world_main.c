@@ -51,6 +51,6 @@ void app_main(void)
     display_lock = xSemaphoreCreateMutex();
     debug_console_start();
     // compiled carts keep their locals in on-stack slot arrays, and nested Lua calls stack them up
-    xTaskCreatePinnedToCore(_main, "main", 1024*24, NULL, 2, NULL, GAME_CORE);
+    xTaskCreatePinnedToCore(_main, "main", 1024*16, NULL, 2, NULL, GAME_CORE);
     xTaskCreatePinnedToCore(put_buffer, "put_buffer", 1024*6, NULL, 2, NULL, SYSTEM_CORE);
 }

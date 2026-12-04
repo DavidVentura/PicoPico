@@ -97,10 +97,20 @@ static void convert_strip(uint8_t* strip, uint8_t first_line, ConvertPath path) 
     }
 }
 
+// The scheduler's tick is 10 ms, so vTaskDelay would round a frame's 29 ms of slack down to 20 and run the cart
+// fast; a one-shot timer wakes the game's task when the time is up instead. Only the game's task sleeps here.
+static esp_timer_handle_t delay_timer;
+static TaskHandle_t delay_waiter;
+
+static void delay_wake(void* arg) {
+    xTaskNotifyGive(delay_waiter);
+}
+
 void delay(uint16_t ms) {
-    TickType_t ticks = ms / portTICK_PERIOD_MS;
     int64_t start = esp_timer_get_time();
-    vTaskDelay(ticks ? ticks : 1);
+    delay_waiter = xTaskGetCurrentTaskHandle();
+    ESP_ERROR_CHECK(esp_timer_start_once(delay_timer, (uint64_t)ms * 1000));
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     game_sleep_us += esp_timer_get_time() - start;
 }
 // The game task changes what plays from the other core; the mutex keeps it between two rendered chunks.
@@ -347,6 +357,8 @@ void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZ
 }
 
 bool init_platform() {
+    const esp_timer_create_args_t delay_args = {.callback = delay_wake, .name = "delay"};
+    ESP_ERROR_CHECK(esp_timer_create(&delay_args, &delay_timer));
     /*
     esp_bluedroid_disable();
     esp_bluedroid_deinit();

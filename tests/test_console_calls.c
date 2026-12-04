@@ -487,8 +487,46 @@ static void check_sprite_tricks(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// tline's row path draws exactly what the general line does: every direction, clip, wrap, offset, camera and
+// pattern, over random positions and steps, both ways along the row
+static void check_tline_rows(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    srand(7);
+    for (uint16_t i = 0; i < 128 * 128; i++) graphics.game.sprite_data[i] = rand() % 16;
+    for (uint16_t cell = 0; cell < 128 * 32; cell++) mem_write(0x2000 + cell, rand() % 4 == 0 ? 0 : rand() % 256);
+    for (uint16_t s = 0; s < 256; s++) graphics.game.flags[s] = rand() % 256;
+    palidx_t row_drawn[sizeof(frontbuffer)];
+    for (uint16_t trial = 0; trial < 2000; trial++) {
+        mem_write(0x5f38, rand() % 3 == 0 ? 0 : 1 << (rand() % 8));
+        mem_write(0x5f39, rand() % 3 == 0 ? 0 : 1 << (rand() % 8));
+        mem_write(0x5f3a, rand() % 64);
+        mem_write(0x5f3b, rand() % 32);
+        drawstate.camera_x = rand() % 40 - 20;
+        drawstate.camera_y = rand() % 40 - 20;
+        drawstate.clip = (ClipBounds){rand() % 64, rand() % 64, 64 + rand() % 65, 64 + rand() % 65};
+        bool patterned = rand() % 2;
+        drawstate.fill_pattern = patterned ? rand() : 0;
+        drawstate.fill_value = (int32_t)((uint32_t)drawstate.fill_pattern << 16 | (patterned ? FILL_SPRITES : 0));
+        drawstate.fill_transparent = rand() % 2;
+        int16_t x0 = rand() % 200 - 36, x1 = rand() % 200 - 36, y = rand() % 160 - 16;
+        fix32_t mx = {.bits = rand() - RAND_MAX / 2}, my = {.bits = rand() - RAND_MAX / 2};
+        fix32_t mdx = {.bits = rand() % 0x8000 - 0x4000}, mdy = {.bits = rand() % 0x8000 - 0x4000};
+        uint8_t layers = rand() % 4 == 0 ? 1 << (rand() % 8) : 0;
+        gfx_cls(0);
+        tline(x0, y, x1, y, mx, my, mdx, mdy, layers);
+        memcpy(row_drawn, frontbuffer, sizeof(frontbuffer));
+        gfx_cls(0);
+        TlineMap map = tline_map(layers);
+        tline_line(x0 - drawstate.camera_x, y - drawstate.camera_y, x1 - drawstate.camera_x, y - drawstate.camera_y,
+                   mx.bits, my.bits, mdx.bits, mdy.bits, &map);
+        assert(memcmp(row_drawn, frontbuffer, sizeof(frontbuffer)) == 0);
+    }
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
 int main(void) {
     engine_init();
+    check_tline_rows();
     check_sprite_tricks();
     check_memory_across_load();
     check_console_nav();

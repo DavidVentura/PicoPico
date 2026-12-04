@@ -738,41 +738,98 @@ void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t c
     }
 }
 
-// A line textured from the map: each pixel shows the map at (mx, my), in cells, which then moves by
-// (mdx, mdy). Cells outside the 128x64 map and sprite 0 are empty, as in map().
-void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t my, fix32_t mdx, fix32_t mdy,
-           uint8_t layerFlags) {
+// tline's sampling: a position in cells, as 16.16, wraps within these many cells (0x5f38, 0 meaning 256) and then
+// moves by an offset (0x5f3a)
+typedef struct {
+    uint32_t wrap_x, wrap_y;
+    int32_t offset_x, offset_y;
+    uint8_t layer_flags;
     uint8_t lut[16];
-    sprite_colors(lut, -1);
-    x0 -= drawstate.camera_x;
-    x1 -= drawstate.camera_x;
-    y0 -= drawstate.camera_y;
-    y1 -= drawstate.camera_y;
+} TlineMap;
+
+static TlineMap tline_map(uint8_t layer_flags) {
+    TlineMap map = {
+        .wrap_x = ((mem_read(TLINE_WRAP) ?: 256) << 16) - 1,
+        .wrap_y = ((mem_read(TLINE_WRAP + 1) ?: 256) << 16) - 1,
+        .offset_x = mem_read(TLINE_OFFSET) << 16,
+        .offset_y = mem_read(TLINE_OFFSET + 1) << 16,
+        .layer_flags = layer_flags,
+    };
+    sprite_colors(map.lut, -1);
+    return map;
+}
+
+// the map pixel a position shows, a cell being 8 of them; false for nothing: outside the 128x64 map, sprite 0, or
+// a sprite without the layers asked for
+static inline bool tline_sample(const TlineMap* map, uint32_t mx, uint32_t my, uint8_t* c) {
+    int32_t px = (int32_t)((mx & map->wrap_x) + map->offset_x) >> 13;
+    int32_t py = (int32_t)((my & map->wrap_y) + map->offset_y) >> 13;
+    int32_t cx = px >> 3, cy = py >> 3;
+    if (cx < 0 || cx >= 128 || cy < 0 || cy >= 64) return false;
+    uint8_t sprite = map_cell(cx, cy);
+    if (sprite == 0 || (graphics.game.flags[sprite] & map->layer_flags) != map->layer_flags) return false;
+    *c = map->lut[graphics.game.sprite_data[((sprite / 16) * 8 + (py & 7)) * 128 + (sprite % 16) * 8 + (px & 7)]];
+    return *c != SPRITE_TRANSPARENT;
+}
+
+// any line, screen coordinates already past the camera
+void tline_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy,
+                const TlineMap* map) {
     int16_t dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     int16_t dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
     int16_t err = dx + dy;
-    // positions wrap within these many cells, 0 meaning 256, and then move by the offset
-    uint32_t wrap_x = ((mem_read(TLINE_WRAP) ?: 256) << 16) - 1, wrap_y = ((mem_read(TLINE_WRAP + 1) ?: 256) << 16) - 1;
-    int32_t offset_x = mem_read(TLINE_OFFSET) << 16, offset_y = mem_read(TLINE_OFFSET + 1) << 16;
     while (true) {
-        // a cell is 8 map pixels, so the map pixel is the 16.16 position times 8
-        int32_t px = (int32_t)(((uint32_t)mx.bits & wrap_x) + offset_x) >> 13;
-        int32_t py = (int32_t)(((uint32_t)my.bits & wrap_y) + offset_y) >> 13;
-        int32_t cx = px >> 3, cy = py >> 3;
-        if (!clipped(x0, y0) && cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
-            uint8_t sprite = map_cell(cx, cy);
-            if (sprite != 0 && (graphics.game.flags[sprite] & layerFlags) == layerFlags) {
-                uint8_t c = lut[graphics.game.sprite_data[((sprite / 16) * 8 + (py & 7)) * 128 + (sprite % 16) * 8 + (px & 7)]];
-                if (c != SPRITE_TRANSPARENT) sprite_plot(x0, y0, c);
-            }
-        }
+        uint8_t c;
+        if (!clipped(x0, y0) && tline_sample(map, mx, my, &c)) sprite_plot(x0, y0, c);
         if (x0 == x1 && y0 == y1) break;
         int16_t e2 = 2 * err;
         if (e2 >= dy) { err += dy; x0 += sx; }
         if (e2 <= dx) { err += dx; y0 += sy; }
-        mx.bits += mdx.bits;
-        my.bits += mdy.bits;
+        mx += mdx;
+        my += mdy;
     }
+}
+
+static inline __attribute__((always_inline)) void tline_row_pixels(int16_t x, int16_t step, int16_t y, int16_t count,
+        uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy, const TlineMap* map, bool patterned) {
+    for (int16_t k = 0; k < count; k++, x += step, mx += mdx, my += mdy) {
+        uint8_t c;
+        if (!tline_sample(map, mx, my, &c)) continue;
+        if (patterned) plot_secondary(x, y, c);
+        else plot(x, y, c);
+    }
+}
+
+// a row, which floors and textured walls drawn a line at a time are: clipped once instead of per pixel, and without
+// the general line's stepping
+static void tline_row(int16_t x0, int16_t x1, int16_t y, uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy,
+                      const TlineMap* map) {
+    ClipBounds clip = clip_bounds();
+    if (y < clip.y0 || y >= clip.y1) return;
+    int16_t step = x0 <= x1 ? 1 : -1;
+    // the pixels on screen are a run of the line's, from its skip-th; a position is the start's plus that many steps
+    int16_t first = step > 0 ? MAX(x0, clip.x0) : MIN(x0, clip.x1 - 1);
+    int16_t last = step > 0 ? MIN(x1, clip.x1 - 1) : MAX(x1, clip.x0);
+    int16_t count = (last - first) * step + 1;
+    if (count <= 0) return;
+    uint32_t skip = (uint32_t)((first - x0) * step);
+    mx += skip * mdx;
+    my += skip * mdy;
+    if (drawstate.fill_value & FILL_SPRITES) tline_row_pixels(first, step, y, count, mx, my, mdx, mdy, map, true);
+    else tline_row_pixels(first, step, y, count, mx, my, mdx, mdy, map, false);
+}
+
+// A line textured from the map: each pixel shows the map at (mx, my), in cells, which then moves by
+// (mdx, mdy). Cells outside the 128x64 map and sprite 0 are empty, as in map().
+void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t my, fix32_t mdx, fix32_t mdy,
+           uint8_t layerFlags) {
+    TlineMap map = tline_map(layerFlags);
+    x0 -= drawstate.camera_x;
+    x1 -= drawstate.camera_x;
+    y0 -= drawstate.camera_y;
+    y1 -= drawstate.camera_y;
+    if (y0 == y1) tline_row(x0, x1, y0, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
+    else tline_line(x0, y0, x1, y1, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
 }
 
 // pico-8 0.2.4's sprite sheet address register: sprites are read from the 8KB at value << 8. Besides the cart's own

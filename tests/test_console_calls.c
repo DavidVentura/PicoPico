@@ -371,7 +371,10 @@ static void check_console_nav(void) {
     assert(menu_step(&main, PAGE_MAIN, exit, NAV_PICK).outcome == MENU_EXIT);
     MenuStep step = menu_step(&main, PAGE_MAIN, item, NAV_PICK);
     assert(step.outcome == MENU_CALLBACK && step.slot == 1 && step.buttons == 1 << BTN_IDX_A);
-    assert(menu_step(&main, PAGE_MAIN, item, NAV_LEFT).buttons == 1 << BTN_IDX_LEFT);
+    assert(step.close == CALLBACK_CLOSES_UNLESS_KEPT);
+    step = menu_step(&main, PAGE_MAIN, item, NAV_LEFT);
+    assert(step.buttons == 1 << BTN_IDX_LEFT && step.close == CALLBACK_STAYS_OPEN);
+    assert(menu_step(&main, PAGE_MAIN, item, NAV_RIGHT).close == CALLBACK_STAYS_OPEN);
     assert(menu_step(&main, PAGE_MAIN, 0, NAV_UP).selected == main.count - 1);
     MenuEntries options = menu_entries(items, false, PAGE_OPTIONS);
     // on the options page X goes back to the main page, from a setting too
@@ -524,6 +527,69 @@ static void check_tline_rows(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// tline_line as it was, a map lookup per pixel, which the one that keeps its cell must draw the same as
+static void tline_line_reference(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_t mx, uint32_t my, uint32_t mdx,
+                                 uint32_t mdy, const TlineMap* map) {
+    int16_t dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int16_t dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int16_t err = dx + dy;
+    while (true) {
+        int32_t px = (int32_t)((mx & map->wrap_x) + map->offset_x) >> 13;
+        int32_t py = (int32_t)((my & map->wrap_y) + map->offset_y) >> 13;
+        int32_t cx = px >> 3, cy = py >> 3;
+        if (!clipped(x0, y0) && cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
+            uint8_t sprite = map_cell(cx, cy);
+            if (sprite != 0 && (graphics.game.flags[sprite] & map->layer_flags) == map->layer_flags) {
+                uint8_t c = map->lut[graphics.game.sprite_data[((sprite / 16) * 8 + (py & 7)) * 128 + (sprite % 16) * 8 + (px & 7)]];
+                if (c != SPRITE_TRANSPARENT) sprite_plot(x0, y0, c);
+            }
+        }
+        if (x0 == x1 && y0 == y1) break;
+        int16_t e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+        mx += mdx;
+        my += mdy;
+    }
+}
+
+// lines at any angle draw what the reference draws: any wrap, offset, layers, clip (slivers of the screen too),
+// pattern and map step, from on and far off the screen
+static void check_tline_lines(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    srand(9);
+    for (uint16_t i = 0; i < 128 * 128; i++) graphics.game.sprite_data[i] = rand() % 16;
+    for (uint16_t cell = 0; cell < 128 * 32; cell++) mem_write(0x2000 + cell, rand() % 4 == 0 ? 0 : rand() % 256);
+    for (uint16_t s = 0; s < 256; s++) graphics.game.flags[s] = rand() % 256;
+    palidx_t reference[sizeof(frontbuffer)];
+    for (uint16_t trial = 0; trial < 20000; trial++) {
+        mem_write(0x5f38, rand() % 3 == 0 ? 0 : 1 << (rand() % 8));
+        mem_write(0x5f39, rand() % 3 == 0 ? 0 : 1 << (rand() % 8));
+        mem_write(0x5f3a, rand() % 64);
+        mem_write(0x5f3b, rand() % 32);
+        drawstate.clip = (ClipBounds){rand() % 64, rand() % 64, 64 + rand() % 65, 64 + rand() % 65};
+        // a sliver of the screen, as carts clip to draw a long line a piece at a time
+        int16_t sliver = rand() % 129, width = 1 + rand() % 8;
+        if (trial % 3 == 1) drawstate.clip = (ClipBounds){sliver, 0, MIN(sliver + width, 128), 128};
+        if (trial % 3 == 2) drawstate.clip = (ClipBounds){0, sliver, 128, MIN(sliver + width, 128)};
+        bool patterned = rand() % 2;
+        drawstate.fill_pattern = patterned ? rand() : 0;
+        drawstate.fill_value = (int32_t)((uint32_t)drawstate.fill_pattern << 16 | (patterned ? FILL_SPRITES : 0));
+        drawstate.fill_transparent = rand() % 2;
+        int16_t x0 = rand() % 600 - 236, x1 = rand() % 600 - 236, y0 = rand() % 600 - 236, y1 = rand() % 600 - 236;
+        uint32_t mx = rand() - RAND_MAX / 2, my = rand() - RAND_MAX / 2;
+        uint32_t mdx = rand() % 0x8000 - 0x4000, mdy = rand() % 0x8000 - 0x4000;
+        TlineMap map = tline_map(rand() % 4 == 0 ? 1 << (rand() % 8) : 0);
+        gfx_cls(0);
+        tline_line_reference(x0, y0, x1, y1, mx, my, mdx, mdy, &map);
+        memcpy(reference, frontbuffer, sizeof(frontbuffer));
+        gfx_cls(0);
+        tline_line(x0, y0, x1, y1, mx, my, mdx, mdy, &map);
+        assert(memcmp(reference, frontbuffer, sizeof(frontbuffer)) == 0);
+    }
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
 // frames of the given draw time against a 33 ms schedule, drawing as the main loop does: the draws skipped and the
 // time the frames took
 typedef struct {
@@ -570,6 +636,7 @@ int main(void) {
     engine_init();
     check_frame_schedule();
     check_tline_rows();
+    check_tline_lines();
     check_sprite_tricks();
     check_memory_across_load();
     check_console_nav();

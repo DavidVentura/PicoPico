@@ -41,12 +41,17 @@ typedef enum {
     MENU_STAY, MENU_CONTINUE, MENU_RESET, MENU_EXIT, MENU_BACK, MENU_CALLBACK, MENU_ADJUST, MENU_OPTIONS, MENU_MAIN
 } MenuOutcome;
 
+// Left and right step through an entry's values, so the menu stays open to try each; O picks the entry, which
+// closes the menu unless the callback returns true.
+typedef enum { CALLBACK_CLOSES_UNLESS_KEPT, CALLBACK_STAYS_OPEN } CallbackClose;
+
 typedef struct {
     MenuOutcome outcome;
     uint8_t selected;
     // for MENU_CALLBACK: the entry's slot, and its argument, the buttons as bits of btn()'s indices
     uint8_t slot;
     uint8_t buttons;
+    CallbackClose close;
     // for MENU_ADJUST: which setting, one step down (-1) or up (1)
     SettingKind setting;
     int8_t delta;
@@ -112,7 +117,8 @@ static MenuStep menu_step(const MenuEntries* e, MenuPage page, uint8_t selected,
         case ENTRY_ITEM: {
             // a cart's entry hears left, right and O as btn() numbers them; X leaves the menu, as it does everywhere
             uint8_t button = nav == NAV_LEFT ? BTN_IDX_LEFT : nav == NAV_RIGHT ? BTN_IDX_RIGHT : BTN_IDX_A;
-            return (MenuStep){.outcome = MENU_CALLBACK, .selected = selected, .slot = entry.slot, .buttons = 1 << button};
+            return (MenuStep){.outcome = MENU_CALLBACK, .selected = selected, .slot = entry.slot, .buttons = 1 << button,
+                              .close = pick ? CALLBACK_CLOSES_UNLESS_KEPT : CALLBACK_STAYS_OPEN};
         }
         case ENTRY_CONTINUE: return pick ? (MenuStep){.outcome = MENU_CONTINUE, .selected = selected} : stay;
         case ENTRY_RESET: return pick ? (MenuStep){.outcome = MENU_RESET, .selected = selected} : stay;
@@ -185,17 +191,20 @@ static void cart_look_restore(const CartLook* look) {
     for (uint8_t i = 0; i < 16; i++) screen_color_set(i, look->screen_palette[i]);
 }
 
-static bool menu_callback(uint8_t slot, uint8_t buttons, CartLook* look) {
-    // an entry without a callback only closes the menu
+// whether the callback asked for the menu to stay open; it may draw the cart's screen, which the menu then shows behind it
+static bool menu_callback(uint8_t slot, uint8_t buttons, CartLook* look, palidx_t* frozen) {
+    // an entry without a callback only closes the menu, when it's picked
     if (menu_items[slot].callback.tag == RT_NIL) return false;
     // the callback runs as the cart, with its own drawing state, and may change it
     cart_look_restore(look);
+    memcpy(frontbuffer, frozen, sizeof(frontbuffer));
     rt_value args[1] = {RT_INT(buttons)};
     rt_value result = RT_NIL_V;
     rt_call(&result, 1, menu_items[slot].callback, args, 1);
     bool stay = rt_truthy(result);
     rt_release(&result);
     *look = cart_look_save();
+    memcpy(frozen, frontbuffer, sizeof(frontbuffer));
     return stay;
 }
 
@@ -221,7 +230,10 @@ static void pause_menu_run(void) {
         MenuStep step = menu_step(&entries, page, selected, nav_read(buttons_frame));
         selected = step.selected;
         outcome = step.outcome;
-        if (outcome == MENU_CALLBACK) outcome = menu_callback(step.slot, step.buttons, &look) ? MENU_STAY : MENU_CONTINUE;
+        if (outcome == MENU_CALLBACK) {
+            bool kept = menu_callback(step.slot, step.buttons, &look, frozen);
+            outcome = kept || step.close == CALLBACK_STAYS_OPEN ? MENU_STAY : MENU_CONTINUE;
+        }
         if (outcome == MENU_ADJUST) {
             setting_adjust(step.setting, step.delta);
             outcome = MENU_STAY;

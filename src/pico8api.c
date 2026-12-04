@@ -761,15 +761,55 @@ static TlineMap tline_map(uint8_t layer_flags) {
 
 // the map pixel a position shows, a cell being 8 of them; false for nothing: outside the 128x64 map, sprite 0, or
 // a sprite without the layers asked for
-static inline bool tline_sample(const TlineMap* map, uint32_t mx, uint32_t my, uint8_t* c) {
+// Where a line is in the map: the cell it last sampled and that cell's sprite. A line steps through a cell over
+// several pixels, so the cell is looked up only when the line reaches another.
+typedef struct {
+    int32_t cell_x, cell_y;
+    const uint8_t* texels;
+} TlineCursor;
+
+// no cell yet: -1, -1 is off the map, which has no sprite anyway
+#define TLINE_CURSOR_START ((TlineCursor){-1, -1, NULL})
+
+// the color at the map position through the draw palette, or SPRITE_TRANSPARENT for nothing
+static inline __attribute__((always_inline)) uint8_t tline_texel(const TlineMap* map, TlineCursor* cursor, uint32_t mx,
+                                                                 uint32_t my) {
     int32_t px = (int32_t)((mx & map->wrap_x) + map->offset_x) >> 13;
     int32_t py = (int32_t)((my & map->wrap_y) + map->offset_y) >> 13;
     int32_t cx = px >> 3, cy = py >> 3;
-    if (cx < 0 || cx >= 128 || cy < 0 || cy >= 64) return false;
-    uint8_t sprite = map_cell(cx, cy);
-    if (sprite == 0 || (graphics.game.flags[sprite] & map->layer_flags) != map->layer_flags) return false;
-    *c = map->lut[graphics.game.sprite_data[((sprite / 16) * 8 + (py & 7)) * 128 + (sprite % 16) * 8 + (px & 7)]];
-    return *c != SPRITE_TRANSPARENT;
+    if (cx != cursor->cell_x || cy != cursor->cell_y) {
+        cursor->cell_x = cx;
+        cursor->cell_y = cy;
+        cursor->texels = NULL;
+        if (cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
+            uint8_t sprite = map_cell(cx, cy);
+            if (sprite != 0 && (graphics.game.flags[sprite] & map->layer_flags) == map->layer_flags) {
+                cursor->texels = &graphics.game.sprite_data[(sprite / 16) * 8 * 128 + (sprite % 16) * 8];
+            }
+        }
+    }
+    return cursor->texels ? map->lut[cursor->texels[(py & 7) * 128 + (px & 7)]] : SPRITE_TRANSPARENT;
+}
+
+// a run of a line's steps, first to last; empty when first > last
+typedef struct {
+    int32_t first, last;
+} StepRange;
+
+// how far a coordinate going from c0 in direction s has moved when it's within [lo, hi_excl)
+static StepRange moves_within(int16_t c0, int16_t s, int16_t lo, int16_t hi_excl) {
+    if (s > 0) return (StepRange){lo - c0, hi_excl - 1 - c0};
+    return (StepRange){c0 - (hi_excl - 1), c0 - lo};
+}
+
+// The steps after which the line has moved lo to hi along its minor axis: after k steps it has moved
+// (2k * minor + major) / (2 * major), which never decreases, so they're a run.
+static StepRange minor_steps(int32_t major, int32_t minor, StepRange moved) {
+    if (moved.last < 0 || moved.last < moved.first) return (StepRange){0, -1};
+    if (minor == 0) return moved.first <= 0 ? (StepRange){0, INT32_MAX} : (StepRange){0, -1};
+    int64_t first = moved.first <= 0 ? 0 : ((int64_t)2 * major * moved.first - major + 2 * minor - 1) / (2 * minor);
+    int64_t last = ((int64_t)2 * major * (moved.last + 1) - major + 2 * minor - 1) / (2 * minor) - 1;
+    return (StepRange){(int32_t)first, (int32_t)MIN(last, INT32_MAX)};
 }
 
 // any line, screen coordinates already past the camera
@@ -777,14 +817,33 @@ void tline_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_t mx, uin
                 const TlineMap* map) {
     int16_t dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     int16_t dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
-    int16_t err = dx + dy;
-    while (true) {
-        uint8_t c;
-        if (!clipped(x0, y0) && tline_sample(map, mx, my, &c)) sprite_plot(x0, y0, c);
-        if (x0 == x1 && y0 == y1) break;
+    const ClipBounds clip = drawstate.clip;
+    // Carts draw a long line a piece at a time under a narrow clip, so only the steps whose pixels are inside it are
+    // walked: the line moves a pixel a step along its major axis, and how far along its minor axis is known too.
+    const bool x_major = dx >= -dy;
+    const int32_t major = x_major ? dx : -dy, minor = x_major ? -dy : dx;
+    StepRange moved_x = moves_within(x0, sx, clip.x0, clip.x1), moved_y = moves_within(y0, sy, clip.y0, clip.y1);
+    StepRange along = x_major ? moved_x : moved_y;
+    StepRange across = minor_steps(major, minor, x_major ? moved_y : moved_x);
+    int32_t first = MAX(MAX(along.first, across.first), 0);
+    int32_t last = MIN(MIN(along.last, across.last), major);
+    if (first > last) return;
+    int32_t moved_minor = minor == 0 ? 0 : (int32_t)(((int64_t)2 * first * minor + major) / (2 * major));
+    int32_t nx = x_major ? first : moved_minor, ny = x_major ? moved_minor : first;
+    int16_t x = x0 + sx * nx, y = y0 + sy * ny;
+    int16_t err = (int16_t)(dx + dy + nx * dy + ny * dx);
+    mx += (uint32_t)first * mdx;
+    my += (uint32_t)first * mdy;
+    const bool patterned = drawstate.fill_value & FILL_SPRITES;
+    TlineCursor cursor = TLINE_CURSOR_START;
+    for (int32_t k = first;; k++) {
+        uint8_t c = tline_texel(map, &cursor, mx, my);
+        if (c != SPRITE_TRANSPARENT && patterned) plot_secondary(x, y, c);
+        else if (c != SPRITE_TRANSPARENT) plot(x, y, c);
+        if (k == last) break;
         int16_t e2 = 2 * err;
-        if (e2 >= dy) { err += dy; x0 += sx; }
-        if (e2 <= dx) { err += dx; y0 += sy; }
+        if (e2 >= dy) { err += dy; x += sx; }
+        if (e2 <= dx) { err += dx; y += sy; }
         mx += mdx;
         my += mdy;
     }
@@ -794,25 +853,10 @@ void tline_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_t mx, uin
 static void tline_row_samples(int16_t count, int16_t step, uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy,
                               const TlineMap* map, uint8_t* colors) {
     // a row steps through a cell over several pixels, so a cell's sprite is looked up when the row reaches it
-    int32_t cell_x = -1, cell_y = -1;
-    const uint8_t* texels = NULL;
+    TlineCursor cursor = TLINE_CURSOR_START;
     for (int16_t k = 0; k < count; k++, mx += mdx, my += mdy) {
-        int32_t px = (int32_t)((mx & map->wrap_x) + map->offset_x) >> 13;
-        int32_t py = (int32_t)((my & map->wrap_y) + map->offset_y) >> 13;
-        int32_t cx = px >> 3, cy = py >> 3;
-        if (cx != cell_x || cy != cell_y) {
-            cell_x = cx;
-            cell_y = cy;
-            texels = NULL;
-            if (cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
-                uint8_t sprite = map_cell(cx, cy);
-                if (sprite != 0 && (graphics.game.flags[sprite] & map->layer_flags) == map->layer_flags) {
-                    texels = &graphics.game.sprite_data[(sprite / 16) * 8 * 128 + (sprite % 16) * 8];
-                }
-            }
-        }
         // samples go in screen order, so a row drawn right to left fills them from the end
-        colors[step > 0 ? k : count - 1 - k] = texels ? map->lut[texels[(py & 7) * 128 + (px & 7)]] : SPRITE_TRANSPARENT;
+        colors[step > 0 ? k : count - 1 - k] = tline_texel(map, &cursor, mx, my);
     }
 }
 

@@ -483,13 +483,21 @@ void p8_color(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
 }
 
 // pal's modes: 0 remaps what drawing writes, 1 what the screen shows for a color, where 128-143 are the
-// secret colors; 2, the secondary palette, isn't used by the engine
+// secret colors, 2 the pair of colors a fill pattern applied to sprites draws a color with
 static void remap_color(int16_t color, int16_t to, uint8_t mode) {
     if (mode == 0) {
         pal_map[color & 0xF] = to & 0xF;
         return;
     }
     if (mode == 1) screen_color_set(color, to);
+    if (mode == 2) ram[SECONDARY_PALETTE - 0x4300 + (color & 0xF)] = to;
+}
+
+// pal(p): resets one of the palettes, as pico-8 does for 0, 1 and 2
+static void reset_one_palette(int16_t which) {
+    if (which == 0) memcpy(pal_map, orig_pal_map, sizeof(pal_map));
+    if (which == 1) for (uint8_t i = 0; i < 16; i++) screen_color_set(i, i);
+    if (which == 2) secondary_palette_reset();
 }
 
 void p8_reset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -520,6 +528,10 @@ void p8_pal_args(const rt_value* args, uint16_t nargs) {
         }
         rt_release(&k);
         rt_release(&v);
+        return;
+    }
+    if (nargs == 1) {
+        reset_one_palette(rt_arg_int(args, nargs, 0, "pal"));
         return;
     }
     remap_color(rt_arg_int(args, nargs, 0, "pal"), rt_arg_opt_int(args, nargs, 1, 0), rt_arg_opt_int(args, nargs, 2, 0));

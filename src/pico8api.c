@@ -65,6 +65,27 @@ static inline void plot(int16_t x, int16_t y, uint8_t c) {
     *b = (x & 1) ? (*b & 0x0f) | (c << 4) : (*b & 0xf0) | c;
 }
 
+static inline bool pattern_set_at(int16_t x, int16_t y) {
+    return drawstate.fill_pattern >> (15 - ((y & 3) * 4 + (x & 3))) & 1;
+}
+
+// a color already through the draw palette, under the fill pattern and drawn through the secondary palette: its pair's
+// low color where the pattern is clear, the high one where it's set, unless that's transparent
+static inline void plot_secondary(int16_t x, int16_t y, uint8_t c) {
+    uint8_t pair = ram[SECONDARY_PALETTE - 0x4300 + c];
+    if (!pattern_set_at(x, y)) {
+        plot(x, y, pair & 0xf);
+        return;
+    }
+    if (!drawstate.fill_transparent) plot(x, y, pair >> 4);
+}
+
+// a sprite pixel, its color through the draw palette; fillp's sprite flag puts it under the pattern
+static inline void sprite_plot(int16_t x, int16_t y, uint8_t c) {
+    if (drawstate.fill_value & FILL_SPRITES) plot_secondary(x, y, c);
+    else plot(x, y, c);
+}
+
 #define SPRITE_TRANSPARENT 0xFF
 // what each sprite color draws as: its draw palette color, or nothing when transparent; worked out once per
 // sprite instead of for every pixel. A paletteIdx other than -1 draws every opaque pixel in that color.
@@ -120,7 +141,12 @@ void shape_pixel(int16_t x, int16_t y, palidx_t color) {
         return;
     }
     if (clipped(x, y)) return;
-    if (drawstate.fill_pattern >> (15 - ((y & 3) * 4 + (x & 3))) & 1) {
+    // the secondary palette's pair, for a color through the draw palette, stands in for the pen's two colors
+    if (drawstate.fill_value & FILL_SECONDARY_GLOBALLY) {
+        plot_secondary(x, y, pal_map[color]);
+        return;
+    }
+    if (pattern_set_at(x, y)) {
         if (drawstate.fill_transparent) return;
         color = drawstate.fill_secondary;
     }
@@ -132,7 +158,7 @@ void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
         inverted_note(x0, x1, y);
         return;
     }
-    if (drawstate.fill_pattern == 0) {
+    if (drawstate.fill_pattern == 0 && !(drawstate.fill_value & FILL_SECONDARY_GLOBALLY)) {
         fill_span(x0, x1, y, color);
         return;
     }
@@ -396,7 +422,7 @@ static int16_t print_param(uint8_t c) {
     return 0;
 }
 
-static uint8_t print_hex(const uint8_t* s, uint16_t len, uint16_t* i, uint8_t digits) {
+static uint16_t print_hex(const uint8_t* s, uint16_t len, uint16_t* i, uint8_t digits) {
     uint16_t value = 0;
     for (uint8_t d = 0; d < digits && *i < len; d++) {
         uint8_t c = s[(*i)++];
@@ -725,15 +751,19 @@ void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t m
     int16_t dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     int16_t dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
     int16_t err = dx + dy;
+    // positions wrap within these many cells, 0 meaning 256, and then move by the offset
+    uint32_t wrap_x = ((mem_read(TLINE_WRAP) ?: 256) << 16) - 1, wrap_y = ((mem_read(TLINE_WRAP + 1) ?: 256) << 16) - 1;
+    int32_t offset_x = mem_read(TLINE_OFFSET) << 16, offset_y = mem_read(TLINE_OFFSET + 1) << 16;
     while (true) {
         // a cell is 8 map pixels, so the map pixel is the 16.16 position times 8
-        int32_t px = mx.bits >> 13, py = my.bits >> 13;
+        int32_t px = (int32_t)(((uint32_t)mx.bits & wrap_x) + offset_x) >> 13;
+        int32_t py = (int32_t)(((uint32_t)my.bits & wrap_y) + offset_y) >> 13;
         int32_t cx = px >> 3, cy = py >> 3;
         if (!clipped(x0, y0) && cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
             uint8_t sprite = map_cell(cx, cy);
             if (sprite != 0 && (graphics.game.flags[sprite] & layerFlags) == layerFlags) {
                 uint8_t c = lut[graphics.game.sprite_data[((sprite / 16) * 8 + (py & 7)) * 128 + (sprite % 16) * 8 + (px & 7)]];
-                if (c != SPRITE_TRANSPARENT) plot(x0, y0, c);
+                if (c != SPRITE_TRANSPARENT) sprite_plot(x0, y0, c);
             }
         }
         if (x0 == x1 && y0 == y1) break;
@@ -745,6 +775,35 @@ void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t m
     }
 }
 
+// pico-8 0.2.4's sprite sheet address register: sprites are read from the 8KB at value << 8. Besides the cart's own
+// sheet, kept unpacked, that can be the screen or upper memory, which keep two pixels to a byte, left one low; carts
+// draw a texture there and then sspr() it. NULL for the cart's own sheet, and for sheets that aren't the cart's.
+static const uint8_t* sprite_source_packed(const Spritesheet* s) {
+    if (s != &graphics.game) return NULL;
+    uint8_t value = mem_read(0x5f54);
+    if (value == 0x00) return NULL;
+    if (value == 0x60) return frontbuffer;
+    if (value < 0x80 || value > 0xe0) rt_error("poke(0x5f54, 0x%02x): sprites come from the sprite sheet, the screen or upper memory only", value);
+    return &upper_ram[(value << 8) - UPPER_RAM_START];
+}
+
+// inlined into loops made once for each kind of source, so the cart's own sheet reads as fast as before
+static inline __attribute__((always_inline)) uint8_t sheet_pixel(const uint8_t* unpacked, const uint8_t* packed, uint16_t x, uint16_t y) {
+    if (packed == NULL) return unpacked[y * 128 + x];
+    uint8_t pair = packed[y * 64 + x / 2];
+    return x & 1 ? pair >> 4 : pair & 0xf;
+}
+
+static inline __attribute__((always_inline)) void fast_render_rows(const uint8_t* unpacked, const uint8_t* packed, const uint8_t lut[16],
+        uint16_t sx, uint16_t sy, int16_t dx, int16_t dy, int16_t xmin, int16_t xmax, int16_t ymin, int16_t ymax) {
+    for (int16_t y = ymin; y < ymax; y++) {
+        for (int16_t x = xmin; x < xmax; x++) {
+            uint8_t c = lut[sheet_pixel(unpacked, packed, sx + x, sy + y)];
+            if (c != SPRITE_TRANSPARENT) sprite_plot(dx + x, dy + y, c);
+        }
+    }
+}
+
 void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0) {
     int16_t dx = x0 - drawstate.camera_x, dy = y0 - drawstate.camera_y;
     ClipBounds clip = clip_bounds();
@@ -753,11 +812,20 @@ void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t 
     if (xmin >= xmax || ymin >= ymax) return;
     uint8_t lut[16];
     sprite_colors(lut, -1);
+    const uint8_t* packed = sprite_source_packed(s);
+    if (packed != NULL) fast_render_rows(NULL, packed, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax);
+    else fast_render_rows(s->sprite_data, NULL, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax);
+}
+
+static inline __attribute__((always_inline)) void render_rows(const uint8_t* unpacked, const uint8_t* packed, const uint8_t lut[16],
+        uint16_t sx, uint16_t sy, int16_t dx, int16_t dy, int16_t pw, int16_t ph, int16_t xmin, int16_t xmax, int16_t ymin,
+        int16_t ymax, bool flip_x, bool flip_y) {
     for (int16_t y = ymin; y < ymax; y++) {
-        const uint8_t* src = &s->sprite_data[(sy + y) * 128 + sx];
+        // flipping mirrors which sprite pixel lands here, so the sprite keeps its place on screen
+        uint16_t src_y = sy + (flip_y ? ph - 1 - y : y);
         for (int16_t x = xmin; x < xmax; x++) {
-            uint8_t c = lut[src[x]];
-            if (c != SPRITE_TRANSPARENT) plot(dx + x, dy + y, c);
+            uint8_t c = lut[sheet_pixel(unpacked, packed, sx + (flip_x ? pw - 1 - x : x), src_y)];
+            if (c != SPRITE_TRANSPARENT) sprite_plot(dx + x, dy + y, c);
         }
     }
 }
@@ -776,12 +844,23 @@ void _render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0, i
 
     uint8_t lut[16];
     sprite_colors(lut, paletteIdx);
+    const uint8_t* packed = sprite_source_packed(s);
+    if (packed != NULL) render_rows(NULL, packed, lut, sx, sy, dx, dy, pw, ph, xmin, xmax, ymin, ymax, flip_x, flip_y);
+    else render_rows(s->sprite_data, NULL, lut, sx, sy, dx, dy, pw, ph, xmin, xmax, ymin, ymax, flip_x, flip_y);
+}
+
+static inline __attribute__((always_inline)) void stretched_rows(const uint8_t* unpacked, const uint8_t* packed, const uint8_t lut[16],
+        int16_t sx, int16_t sy, int16_t screen_x0, int16_t screen_y0, int16_t dw, int16_t dh, int16_t xmin, int16_t xmax,
+        int16_t ymin, int16_t ymax, uint32_t ratio_x, uint32_t ratio_y, bool flip_x, bool flip_y) {
     for (int16_t y = ymin; y < ymax; y++) {
-        // flipping mirrors which sprite pixel lands here, so the sprite keeps its place on screen
-        uint16_t row = (sy + (flip_y ? ph - 1 - y : y)) * 128;
+        int16_t src_y = sy + (int16_t)(((uint32_t)(flip_y ? dh - 1 - y : y) * ratio_y) >> 16);
+        // pixels outside the sheet draw nothing
+        if (src_y < 0 || src_y >= 128) continue;
         for (int16_t x = xmin; x < xmax; x++) {
-            uint8_t c = lut[s->sprite_data[row + sx + (flip_x ? pw - 1 - x : x)]];
-            if (c != SPRITE_TRANSPARENT) plot(dx + x, dy + y, c);
+            int16_t src_x = sx + (int16_t)(((uint32_t)(flip_x ? dw - 1 - x : x) * ratio_x) >> 16);
+            if (src_x < 0 || src_x >= 128) continue;
+            uint8_t c = lut[sheet_pixel(unpacked, packed, src_x, src_y)];
+            if (c != SPRITE_TRANSPARENT) sprite_plot(screen_x0 + x, screen_y0 + y, c);
         }
     }
 }
@@ -800,16 +879,11 @@ void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_
     // 16.16 steps through the source per screen pixel
     uint32_t ratio_x = ((uint32_t)sw << 16) / dw;
     uint32_t ratio_y = ((uint32_t)sh << 16) / dh;
-    for (int16_t y = ymin; y < ymax; y++) {
-        int16_t src_y = sy + (int16_t)(((uint32_t)(flip_y ? dh - 1 - y : y) * ratio_y) >> 16);
-        // pixels outside the sheet draw nothing
-        if (src_y < 0 || src_y >= 128) continue;
-        for (int16_t x = xmin; x < xmax; x++) {
-            int16_t src_x = sx + (int16_t)(((uint32_t)(flip_x ? dw - 1 - x : x) * ratio_x) >> 16);
-            if (src_x < 0 || src_x >= 128) continue;
-            uint8_t c = lut[s->sprite_data[src_y * 128 + src_x]];
-            if (c != SPRITE_TRANSPARENT) plot(screen_x0 + x, screen_y0 + y, c);
-        }
+    const uint8_t* packed = sprite_source_packed(s);
+    if (packed != NULL) {
+        stretched_rows(NULL, packed, lut, sx, sy, screen_x0, screen_y0, dw, dh, xmin, xmax, ymin, ymax, ratio_x, ratio_y, flip_x, flip_y);
+    } else {
+        stretched_rows(s->sprite_data, NULL, lut, sx, sy, screen_x0, screen_y0, dw, dh, xmin, xmax, ymin, ymax, ratio_x, ratio_y, flip_x, flip_y);
     }
 }
 
@@ -846,5 +920,5 @@ void _pset(int16_t x, int16_t y, int16_t idx) {
 uint8_t _sget(int16_t x, int16_t y) {
     if (x < 0 || x > 127 || y < 0 || y > 127)
         return 0;
-    return graphics.game.sprite_data[y*128+x];
+    return sheet_pixel(graphics.game.sprite_data, sprite_source_packed(&graphics.game), x, y);
 }

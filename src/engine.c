@@ -31,9 +31,18 @@ void reset_transparency() {
 
 static DrawState_t drawstate_at_boot;
 
+// each color and a darker shade, as pico-8 boots with them
+static const uint8_t SECONDARY_PALETTE_AT_BOOT[16] = {0x00, 0x01, 0x12, 0x13, 0x24, 0x15, 0xd6, 0x67,
+                                                      0x48, 0x49, 0x9a, 0x3b, 0xdc, 0x5d, 0x8e, 0xef};
+
+void secondary_palette_reset(void) {
+    memcpy(&ram[SECONDARY_PALETTE - 0x4300], SECONDARY_PALETTE_AT_BOOT, sizeof(SECONDARY_PALETTE_AT_BOOT));
+}
+
 void palettes_reset(void) {
     memcpy(pal_map, orig_pal_map, sizeof(pal_map));
     for (uint8_t i = 0; i < 16; i++) screen_color_set(i, i);
+    secondary_palette_reset();
     reset_transparency();
 }
 
@@ -47,6 +56,7 @@ void engine_boot_look(void) {
 // sprite sheet, screen and map are placed, the map's width and the bitplane mask
 static void memory_registers_boot(void) {
     memset(&ram[0x5f20 - 0x4300], 0, 0x60);
+    secondary_palette_reset();
     mem_write(0x5f54, 0x00);
     mem_write(SCREEN_ADDR_REGISTER, 0x60);
     mem_write(0x5f56, 0x20);
@@ -69,10 +79,12 @@ void draw_state_reset(void) {
 void engine_reset_cart(StartingMemory memory) {
     engine_boot_look();
     pause_menu_forget();
-    memset(ram, 0, sizeof(ram));
+    if (memory == MEMORY_CLEARED) {
+        memset(ram, 0, sizeof(ram));
+        memset(upper_ram, 0, 0x10000 - UPPER_RAM_START);
+        gfx_cls(0);
+    }
     memory_registers_boot();
-    if (memory == MEMORY_CLEARED) memset(upper_ram, 0, 0x10000 - UPPER_RAM_START);
-    gfx_cls(0);
     sound_apply((SoundCommand){.kind = SOUND_STOP_ALL_SFX});
     sound_apply((SoundCommand){.kind = SOUND_STOP_MUSIC, .fade_ms = 0});
 }

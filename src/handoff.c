@@ -35,7 +35,7 @@ _Noreturn void handoff_load(const GameCart* cart, const uint8_t* param, uint16_t
                             uint16_t breadcrumb_len) {
     const GameCart* caller = loaded_cart;
     handoff_select(cart);
-    handoff.memory = MEMORY_UPPER_KEPT;
+    handoff.memory = MEMORY_KEPT;
     copy_text(handoff.param, sizeof(handoff.param), param, param_len);
     if (breadcrumb_len > 0) {
         handoff.breadcrumb_cart = caller;

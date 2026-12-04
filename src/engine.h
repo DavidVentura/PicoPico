@@ -18,6 +18,8 @@ void render_many(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int palette
 inline void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0);
 void reset_transparency();
 void palettes_reset(void);
+// the secondary palette as pico-8 boots with it, which pal() and pal(2) also bring back
+void secondary_palette_reset(void);
 void clip_set(uint8_t x0, uint8_t y0, uint8_t x1, uint8_t y1);
 
 // the mouse as stat(32..34) reports it: position and buttons (1 left, 2 right)
@@ -47,9 +49,10 @@ void flip();
 // through the pause menu exits to the cart menu, and load() starts the cart the handoff names
 typedef enum { CART_RUNNING, CART_RESTART, CART_EXIT, CART_LOAD } CartEnd;
 _Noreturn void cart_end(CartEnd how);
-// what memory a cart starts with: load() hands the next cart upper memory (0x8000 on), which a game split over
-// several carts passes its data in
-typedef enum { MEMORY_CLEARED, MEMORY_UPPER_KEPT } StartingMemory;
+// what memory a cart starts with: load() hands the next cart all of it but the draw state and its registers
+// (0x5f00-0x5f7f), as pico-8 does, which is how a game split over several carts passes its data, custom font and
+// screen on
+typedef enum { MEMORY_CLEARED, MEMORY_KEPT } StartingMemory;
 // the machine as pico-8 starts a cart: drawing state, palettes, memory and sound
 void engine_reset_cart(StartingMemory memory);
 // drawing state, palettes and transparency as at boot, for the console's own screens

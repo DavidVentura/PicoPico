@@ -83,7 +83,7 @@
     X(spr, p8_spr_raw, NONE, 0, 5, NUM(0), NUM(0), NUM(0), NUM(1), NUM(1)) \
     X(spr, p8_spr_args, NONE, 0, MANY, ARGS) \
     X(pal, p8_pal_reset, NONE, 0, 0) \
-    X(pal, p8_pal_raw, NONE, 1, MANY, NUM(0), NUM(0), NUM(0)) \
+    X(pal, p8_pal_raw, NONE, 2, MANY, NUM(0), NUM(0), NUM(0)) \
     X(pal, p8_pal_args, NONE, 0, MANY, ARGS) \
     X(btn, p8_btn_mask, NUMBER, 0, 0) \
     X(btn, p8_btn_raw, BOOLEAN, 1, MANY, NUM(0), NUM(0)) \

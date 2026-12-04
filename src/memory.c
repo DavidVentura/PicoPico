@@ -11,6 +11,14 @@
 #define PRINT_MARGIN 0x5f24
 #define DRAW_PALETTE 0x5f00
 #define SCREEN_PALETTE 0x5f10
+// the secondary palette: a pair of colors for each color, which fill patterns applied to sprites draw with
+#define SECONDARY_PALETTE 0x5f60
+// tline's map wrap, in cells (0 for 256), and the cells added after wrapping
+#define TLINE_WRAP 0x5f38
+#define TLINE_OFFSET 0x5f3a
+// fillp's flags, in the fraction: the pattern also applies to sprites, or recolors shapes through the secondary palette
+#define FILL_SPRITES 0x4000
+#define FILL_SECONDARY_GLOBALLY 0x2000
 
 // pico-8 0.2.4's screen address register: drawing goes to the 8KB at value << 8
 static void set_draw_target(uint8_t value) {

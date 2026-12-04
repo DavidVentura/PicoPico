@@ -58,9 +58,9 @@ static void cart_stop(void) {
     cartdata_close();
     audio_set_active(false);
     native_cart_unload();
-    // the menu draws with the engine too, and mustn't inherit the cart's camera or palette; upper memory stays for
-    // a cart load() starts, and the next start clears it otherwise
-    engine_reset_cart(MEMORY_UPPER_KEPT);
+    // the menu draws with the engine too, and mustn't inherit the cart's camera or palette; memory stays for a cart
+    // load() starts, and the next start clears it otherwise
+    engine_reset_cart(MEMORY_KEPT);
 }
 
 static void play_frames(void) {

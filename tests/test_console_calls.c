@@ -141,7 +141,9 @@ static void compare_palettes(void) {
         engine_boot_look();
         pal_map[1] = 7;
         drawstate.transparent[3] = 1;
+        // one number resets that palette, here the secondary one, which the raw entry (two or more) never sees
         if (n == 0) p8_pal_reset();
+        else if (n == 1) secondary_palette_reset();
         else p8_pal_raw(args[0].num.bits, raw_arg("p8_pal_raw", args, n, 1), raw_arg("p8_pal_raw", args, n, 2));
         assert(memcmp(expected_map, pal_map, sizeof(pal_map)) == 0);
         assert(memcmp(expected_palette, palette, sizeof(palette)) == 0);
@@ -427,23 +429,68 @@ static void check_shared_map(void) {
     assert(out.num.bits == 9 << 16);
 }
 
-// load() hands the next cart upper memory, which a game split over carts passes its data in; a cart started
-// from the menu gets it cleared, like the rest of memory
-static void check_upper_memory_across_load(void) {
+// load() hands the next cart all of memory but the draw state registers, as pico-8 does: a game split over carts
+// passes its data, custom font and screen on that way; a cart started from the menu gets it cleared
+static void check_memory_across_load(void) {
+    static const uint16_t kept[] = {0x4300, 0x5600, 0x5dff, 0x5e00, 0x5f80, 0x5fff, 0x6000, 0x7fff, 0x8000, 0xffff};
     engine_reset_cart(MEMORY_CLEARED);
-    mem_write(0x8000, 42);
-    mem_write(0xffff, 7);
-    mem_write(0x4300, 9);
-    engine_reset_cart(MEMORY_UPPER_KEPT);
-    assert(mem_read(0x8000) == 42 && mem_read(0xffff) == 7);
-    assert(mem_read(0x4300) == 0);
+    for (size_t i = 0; i < sizeof(kept) / sizeof(kept[0]); i++) mem_write(kept[i], 0x23);
+    mem_write(0x5f54, 0x80);
+    mem_write(0x5f40, 3);
+    engine_reset_cart(MEMORY_KEPT);
+    for (size_t i = 0; i < sizeof(kept) / sizeof(kept[0]); i++) assert(mem_read(kept[i]) == 0x23);
+    assert(mem_read(0x5f54) == 0 && mem_read(0x5f40) == 0);
     engine_reset_cart(MEMORY_CLEARED);
-    assert(mem_read(0x8000) == 0 && mem_read(0xffff) == 0);
+    for (size_t i = 0; i < sizeof(kept) / sizeof(kept[0]); i++) assert(mem_read(kept[i]) == 0);
+}
+
+// what 3d carts lean on: print poking memory, the secondary palette and fill patterns on sprites, sprites read from
+// upper memory, and tline wrapping within part of the map
+static void check_sprite_tricks(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    // \^! pokes from a full 16-bit address: here the screen palette, with a secret color
+    uint8_t sheet_byte = mem_read(0x0010);
+    rt_value poke = rt_str_new((const uint8_t*)"\x06!5f10\x88", 7);
+    p8_print_cursor(&poke, 1);
+    rt_release(&poke);
+    assert(mem_read(0x5f10) == 0x88 && mem_read(0x0010) == sheet_byte);
+    // the secondary palette boots as each color and a darker shade; pal(c, v, 2) sets it and pal(2) resets it
+    assert(mem_read(0x5f63) == 0x13);
+    rt_value args[] = {RT_INT(3), RT_INT(0x87), RT_INT(2)};
+    p8_pal_args(args, 3);
+    assert(mem_read(0x5f63) == 0x87);
+    // a fill pattern applied to sprites draws a sprite's color 3 as its pair: 8 where the pattern is set, 7 where clear
+    graphics.game.sprite_data[0] = 3;
+    graphics.game.sprite_data[1] = 3;
+    drawstate.fill_pattern = 0x8000;
+    drawstate.fill_value = (int32_t)(0x8000u << 16 | 0x4000);
+    render(&graphics.game, 0, 0, 0, -1, false, false);
+    assert(get_pixel(0, 0) == 8 && get_pixel(1, 0) == 7);
+    drawstate.fill_pattern = 0;
+    drawstate.fill_value = 0;
+    rt_value reset_secondary = RT_INT(2);
+    p8_pal_args(&reset_secondary, 1);
+    assert(mem_read(0x5f63) == 0x13);
+    // 0x5f54 reads sprites from upper memory, two pixels to a byte with the left one low
+    mem_write(0x8000, 0x95);
+    mem_write(0x5f54, 0x80);
+    assert(_sget(0, 0) == 5 && _sget(1, 0) == 9);
+    mem_write(0x5f54, 0x00);
+    assert(_sget(0, 0) == 3);
+    // tline wraps within 0x5f38's cells and then moves by 0x5f3a's: the position 1 cell in, wrapped by 1, offset 64
+    graphics.game.sprite_data[8] = 12;
+    mem_write(0x2000 + 64, 1);
+    mem_write(0x5f38, 1);
+    mem_write(0x5f3a, 64);
+    tline(0, 0, 0, 0, (fix32_t){.bits = 0x10000}, __ZERO, (fix32_t){.bits = 0x2000}, __ZERO, 0);
+    assert(get_pixel(0, 0) == 12);
+    engine_reset_cart(MEMORY_CLEARED);
 }
 
 int main(void) {
     engine_init();
-    check_upper_memory_across_load();
+    check_sprite_tricks();
+    check_memory_across_load();
     check_console_nav();
     check_size_text();
     compare_clip_registers();

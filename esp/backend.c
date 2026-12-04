@@ -1,3 +1,4 @@
+#include "cores.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 //#include "st7789.c"
@@ -45,20 +46,32 @@ void put_buffer();
 void video_close(){
 }
 
+// The frame report's clocks (task_time): the game task's own, which only it touches, and the display task's, which
+// it publishes once a frame under the lock
+static uint64_t game_display_wait_us;
+static uint64_t game_sleep_us;
+static DisplayTotals display_totals;
+static portMUX_TYPE display_totals_mux = portMUX_INITIALIZER_UNLOCKED;
+
+// a screen mode or the pointer moves pixels about, so those frames are converted one pixel at a time
+typedef enum { CONVERT_PACKED, CONVERT_PER_PIXEL } ConvertPath;
+
 void gfx_flip() {
     // memcpy(backbuffer, frontbuffer, sizeof(frontbuffer));
     // Flip endianness
     // put_buffer();
 
+    int64_t wait_start = esp_timer_get_time();
     xSemaphoreTake(snapshot_free, portMAX_DELAY);
+    game_display_wait_us += esp_timer_get_time() - wait_start;
     memcpy(frame_snapshot, frontbuffer, sizeof(frame_snapshot));
     memcpy(palette_snapshot, palette, sizeof(palette_snapshot));
     presentation_snapshot = presentation_now();
     xSemaphoreGive(snapshot_ready);
 }
 
-static void convert_strip(uint8_t* strip, uint8_t first_line) {
-    if (presentation_snapshot.screen_mode != 0 || presentation_snapshot.pointer) {
+static void convert_strip(uint8_t* strip, uint8_t first_line, ConvertPath path) {
+    if (path == CONVERT_PER_PIXEL) {
         for (uint8_t y = 0; y < STRIP_LINES; y++) {
             uint8_t* out = &strip[y * SCREEN_WIDTH * 2];
             for (uint8_t x = 0; x < SCREEN_WIDTH; x++) {
@@ -86,7 +99,9 @@ static void convert_strip(uint8_t* strip, uint8_t first_line) {
 
 void delay(uint16_t ms) {
     TickType_t ticks = ms / portTICK_PERIOD_MS;
+    int64_t start = esp_timer_get_time();
     vTaskDelay(ticks ? ticks : 1);
+    game_sleep_us += esp_timer_get_time() - start;
 }
 // The game task changes what plays from the other core; the mutex keeps it between two rendered chunks.
 // Rendering a couple of ticks at a time holds it briefly and keeps sfx() latency down to about the DMA ring.
@@ -379,7 +394,7 @@ bool init_audio() {
     sound_mutex = xSemaphoreCreateMutex();
     assert(sound_mutex != NULL);
     ESP_ERROR_CHECK(i2s_channel_enable(audio_tx));
-    xTaskCreatePinnedToCore(i2sTask, "I2Sout", 4096, NULL, 1 /* prio */, NULL, 1 /* core id */);
+    xTaskCreatePinnedToCore(i2sTask, "I2Sout", 4096, NULL, 1 /* prio */, NULL, SYSTEM_CORE);
     return true;
 }
 
@@ -468,6 +483,21 @@ bool handle_input() {
     return false;
 }
 
+// The task's running time comes from FreeRTOS's run time stats, kept against esp_timer, which both cores share,
+// so the count holds however the scheduler moves the task between cores. Interrupts on the task's core count as
+// its time. FreeRTOS adds the running slice to the count only when the task switches out; yielding closes it, so
+// the count covers up to now. With no other task of its priority ready on its core, the yield comes straight back.
+TaskTime task_time(void) {
+    taskYIELD();
+    TaskStatus_t status;
+    vTaskGetInfo(NULL, &status, pdFALSE, eRunning);
+    portENTER_CRITICAL(&display_totals_mux);
+    DisplayTotals display = display_totals;
+    portEXIT_CRITICAL(&display_totals_mux);
+    return (TaskTime){.wall_us = esp_timer_get_time(), .cpu_us = status.ulRunTimeCounter,
+                      .display_wait_us = game_display_wait_us, .sleep_us = game_sleep_us, .display = display};
+}
+
 uint32_t now(){
     return (esp_timer_get_time()/1000) & 0xFFFFFFFF;
     //return (esp_timer_get_time()) & 0xFFFFFFFF;
@@ -482,18 +512,35 @@ void put_buffer(void *pvParameters)
 
         // uint64_t frame_start_time = now();
 
+        int64_t frame_start = esp_timer_get_time();
+        ConvertPath path = presentation_snapshot.screen_mode != 0 || presentation_snapshot.pointer ? CONVERT_PER_PIXEL : CONVERT_PACKED;
+        int64_t convert_us = 0, spi_wait_us = 0;
         xSemaphoreTake(display_lock, portMAX_DELAY);
         send_frame_begin(&dev);
-        convert_strip(strips[0], 0);
+        int64_t t = esp_timer_get_time();
+        convert_strip(strips[0], 0, path);
+        convert_us += esp_timer_get_time() - t;
         for(uint8_t strip = 0; strip < SCREEN_HEIGHT / STRIP_LINES; strip++) {
             send_frame_queue_strip(&dev, &transaction, strips[strip % 2], STRIP_BYTES);
             if (strip + 1 < SCREEN_HEIGHT / STRIP_LINES) {
-                convert_strip(strips[(strip + 1) % 2], (strip + 1) * STRIP_LINES);
+                t = esp_timer_get_time();
+                convert_strip(strips[(strip + 1) % 2], (strip + 1) * STRIP_LINES, path);
+                convert_us += esp_timer_get_time() - t;
             }
+            t = esp_timer_get_time();
             send_frame_wait_strip(&dev);
+            spi_wait_us += esp_timer_get_time() - t;
         }
         send_frame_end(&dev);
         xSemaphoreGive(display_lock);
+        int64_t busy_us = esp_timer_get_time() - frame_start;
+        portENTER_CRITICAL(&display_totals_mux);
+        display_totals.frames++;
+        display_totals.per_pixel_frames += path == CONVERT_PER_PIXEL;
+        display_totals.convert_us += convert_us;
+        display_totals.spi_wait_us += spi_wait_us;
+        display_totals.busy_us += busy_us;
+        portEXIT_CRITICAL(&display_totals_mux);
         xSemaphoreGive(snapshot_free);
 
         // uint64_t frame_end_time = now();

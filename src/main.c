@@ -27,6 +27,16 @@
 #endif
 
 #include "launcher.c"
+#include "frame_report.c"
+
+static void frame_report(const FrameWindow* window) {
+    char lines[640];
+    frame_window_format(window, lines, sizeof(lines));
+    fputs(lines, stdout);
+#ifdef ESP_BACKEND
+    debug_console_frame(window);
+#endif
+}
 
 // How a running cart ends early: run() starts it over, the pause menu's exit returns to the cart menu.
 // Either comes from deep inside the cart's code, so it jumps back to the main loop; the cart's call stack is
@@ -79,39 +89,33 @@ static void play_frames(void) {
 		fps = 0;
 		ms_delay = 0;
 	}
-    uint32_t update_start_time;
     uint32_t draw_start_time;
-
-    uint32_t update_end_time;
     uint32_t draw_end_time;
 
     bool skip_next_render = false;
     uint16_t frame_count = 0;
+    FrameWindow window = frame_window_start(fps);
     suspended = false;
     while (!wants_to_quit) {
 		if(suspended) {
 			delay(50);
+            // a window spanning the suspension would count it as frame time
+            window = frame_window_start(fps);
 			continue;
 		}
-#ifdef ESP_BACKEND
-        int64_t frame_start_us = esp_timer_get_time();
-#endif
-        update_start_time = now();
-        (void)update_start_time;
-        (void)update_end_time; // logging is conditional, this makes the unused warning go away
+        // read once a frame, so each frame is timed whole or not at all
+        FrameTiming timing = frame_timing();
+        FrameStamps stamps = {0};
+        if (timing == FRAME_TIMING_ON) stamps.start = task_time();
         if (call_update) native_cart_call(CART_UPDATE);
         if (call_update60) native_cart_call(CART_UPDATE60);
-        update_end_time = now();
+        if (timing == FRAME_TIMING_ON) stamps.updated = task_time();
 
-#ifdef ESP_BACKEND
-        int64_t draw_start_us = esp_timer_get_time();
-#endif
         draw_start_time = now();
-        if (call_draw && !skip_next_render) native_cart_call(CART_DRAW);
+        stamps.draw = !call_draw ? DRAW_ABSENT : skip_next_render ? DRAW_SKIPPED : DRAW_RAN;
+        if (stamps.draw == DRAW_RAN) native_cart_call(CART_DRAW);
         draw_end_time = now();
-#ifdef ESP_BACKEND
-        int64_t draw_end_us = esp_timer_get_time();
-#endif
+        if (timing == FRAME_TIMING_ON) stamps.drawn = task_time();
 
         if (draw_end_time - draw_start_time > ms_delay)
             skip_next_render = true;
@@ -126,16 +130,25 @@ static void play_frames(void) {
             drawHud();
         }
 		flip();
-#ifdef ESP_BACKEND
-        // flip() is mostly waiting for the next frame, which is the time left over
-        debug_console_frame(draw_start_us - frame_start_us, draw_end_us - draw_start_us, esp_timer_get_time() - draw_end_us);
-#endif
+        if (timing == FRAME_TIMING_OFF) {
+            window = frame_window_start(fps);
+            continue;
+        }
+        stamps.flipped = task_time();
+        window = frame_window_add(window, stamps);
+        if (window.frames < FRAME_WINDOW_FRAMES) continue;
+        frame_report(&window);
+        window = frame_window_start(fps);
     }
 
 }
 
 int pico8_main() {
     bootup_time = now();
+    if (!init_platform()) {
+        printf("Failed to initialize the platform!\n");
+        return 1;
+    }
     if( !init_video() )
     {
         printf( "Failed to initialize video!\n" );

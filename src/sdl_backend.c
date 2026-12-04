@@ -18,8 +18,30 @@ SDL_Renderer* gRenderer = NULL;
 SDL_Event e;
 static uint16_t screenshots_taken;
 
+static FrameTiming perf_timing;
+
 bool init_platform() {
+    const char* perf = getenv("PICOPICO_PERF");
+    if (perf == NULL || strcmp(perf, "0") == 0) {
+        perf_timing = FRAME_TIMING_OFF;
+        return true;
+    }
+    if (strcmp(perf, "1") != 0) {
+        printf("PICOPICO_PERF must be 0 or 1, not '%s'\n", perf);
+        return false;
+    }
+    perf_timing = FRAME_TIMING_ON;
     return true;
+}
+
+FrameTiming frame_timing(void) {
+    return perf_timing;
+}
+
+TaskTime task_time(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (TaskTime){.wall_us = (uint64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000};
 }
 
 bool init_video()

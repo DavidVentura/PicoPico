@@ -17,6 +17,37 @@ void sound_lock();
 void sound_unlock();
 bool init_platform();
 
+#if defined(ESP_BACKEND)
+// what the display task on the other core has done since boot: each frame it converts the snapshot gfx_flip took
+// to RGB565 a strip at a time and sends it over SPI, until it gives the snapshot back
+typedef struct {
+    uint32_t frames;
+    // frames converted pixel by pixel, for a screen mode or the devkit mouse's pointer
+    uint32_t per_pixel_frames;
+    uint64_t convert_us;
+    uint64_t spi_wait_us;
+    uint64_t busy_us;
+} DisplayTotals;
+#endif
+// The game task's clocks for the frame report, in microseconds since boot. Only the ESP can tell how much of that
+// the task spent running; a host's operating system schedules it among its own processes, so there's no cpu_us.
+typedef struct {
+    uint64_t wall_us;
+#if defined(ESP_BACKEND)
+    // time the task held a CPU, stalls on memory included, but not time it was blocked or preempted
+    uint64_t cpu_us;
+    // time it was blocked in gfx_flip until the display task gave back the snapshot
+    uint64_t display_wait_us;
+    // time it slept in delay() pacing frames
+    uint64_t sleep_us;
+    DisplayTotals display;
+#endif
+} TaskTime;
+TaskTime task_time(void);
+// whether the main loop times its frames for the report (the ESP's console "perf on", PICOPICO_PERF=1 on the PC)
+typedef enum { FRAME_TIMING_OFF, FRAME_TIMING_ON } FrameTiming;
+FrameTiming frame_timing(void);
+
 #define CARTDATA_SIZE 256
 #define CARTDATA_ID_MAX 64
 // a cart's name for its saved data, as cartdata() takes it; NUL-terminated

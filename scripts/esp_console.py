@@ -10,7 +10,6 @@ Each argument is a command sent as one line, except:
                     a cart of the game GAME (by default its own; scripts/install_game.py installs a whole game)
 """
 import argparse
-import bisect
 import re
 import struct
 import subprocess
@@ -20,6 +19,8 @@ import zlib
 from pathlib import Path
 
 import serial
+
+from profile_symbols import MappedCart, Symbols, by_function
 
 
 def pump(port: serial.Serial, seconds: float, log: list[str]):
@@ -33,43 +34,24 @@ def pump(port: serial.Serial, seconds: float, log: list[str]):
             sys.stdout.flush()
 
 
-class Symbols:
-    """Function names by address, from an ELF's symbol table."""
-
-    def __init__(self, elf: Path):
-        out = subprocess.run(["nm", "-n", str(elf)], capture_output=True, text=True, check=True).stdout
-        entries = [(int(a, 16), name) for a, kind, name in (line.split()[:3] for line in out.splitlines() if len(line.split()) >= 3)
-                   if kind in "tTwWA"]
-        self.addrs = [a for a, _ in entries]
-        self.names = [n for _, n in entries]
-
-    def name(self, addr: int) -> str:
-        i = bisect.bisect_right(self.addrs, addr) - 1
-        return self.names[i] if i >= 0 else "?"
-
-
-# the windows esp/cart_layout.h maps carts and the firmware's vector page into
-CART_VECTOR = (0x40380000, 0x40390000)
-CART_TEXT = (0x40390000, 0x40400000)
-
-
-def detail(function: str, samples: dict[int, int], symbols: "Symbols", elf: Path, total: int):
-    """The function's sampled 16-byte blocks: share, source line and instructions."""
-    blocks = sorted((a, c) for a, c in samples.items() if symbols.name(a) == function)
-    if not blocks:
+def detail(function: str, samples: dict[int, int], symbols: Symbols, elf: Path, total: int):
+    """The function's sampled instructions: share, source line and disassembly."""
+    pcs = sorted(((pc, count) for pc, count in samples.items() if symbols.name(pc) == function), key=lambda x: -x[1])
+    if not pcs:
         print(f"\n{function}: no samples")
         return
-    print(f"\n{function}: {100 * sum(c for _, c in blocks) / total:.1f}% of all samples")
-    lines = subprocess.run(["addr2line", "-e", str(elf)] + [hex(a) for a, _ in blocks],
+    print(f"\n{function}: {100 * sum(c for _, c in pcs) / total:.1f}% of all samples")
+    hot = pcs[:12]
+    lines = subprocess.run(["addr2line", "-e", str(elf)] + [hex(pc) for pc, _ in hot],
                            capture_output=True, text=True, check=True).stdout.split()
     # objdump for xtensa only comes with the ESP-IDF toolchain
-    for (addr, count), line in sorted(zip(blocks, lines), key=lambda x: -x[0][1])[:12]:
+    for (pc, count), line in zip(hot, lines):
         asm = subprocess.run(["docker", "run", "--rm", "-v", f"{elf.parent.resolve()}:/e", "espressif/idf:v5.5.1",
-                              "xtensa-esp32-elf-objdump", "-d", f"--start-address={hex(addr)}",
-                              f"--stop-address={hex(addr + 16)}", f"/e/{elf.name}"],
+                              "xtensa-esp32-elf-objdump", "-d", f"--start-address={hex(pc)}",
+                              f"--stop-address={hex(pc + 1)}", f"/e/{elf.name}"],
                              capture_output=True, text=True).stdout
         instructions = [l.split("\t", 2)[-1].strip() for l in asm.splitlines() if re.match(r"\s+[0-9a-f]+:\t", l)]
-        print(f"{100 * count / total:6.2f}%  {hex(addr)}  {line.split('/')[-1]}  " + "; ".join(instructions))
+        print(f"{100 * count / total:6.2f}%  {hex(pc)}  {line.split('/')[-1]}  " + "; ".join(instructions))
 
 
 def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, details: list[str]):
@@ -78,9 +60,13 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
     port.write(b"prof off\n")
     samples: dict[int, int] = {}
     total = 0
-    deadline = time.time() + 30
+    # a line per sampled instruction at 115200 baud outlasts any fixed wait, so only a silent console gives up
+    deadline = time.time() + 5
     while time.time() < deadline:
-        line = port.readline().decode("utf-8", "replace").strip()
+        raw = port.readline()
+        if raw:
+            deadline = time.time() + 5
+        line = raw.decode("utf-8", "replace").strip()
         m = re.match(r"prof ([0-9a-f]{8}) (\d+)$", line)
         if m:
             samples[int(m.group(1), 16)] = int(m.group(2))
@@ -91,23 +77,12 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
             break
     # the cart's ELF is linked at the start of its window, and the cart runs this far into it
     carts = re.findall(r"native_cart: cart (\w+): \d+ bytes mapped at (0x[0-9a-f]+)", "".join(log))
-    firmware = Symbols(build / "my_project.elf")
-    cart = Symbols(build / "esp-idf" / "esp" / f"{carts[-1][0]}.elf") if carts else None
-    cart_shift = int(carts[-1][1], 16) if carts else 0
-    by_function: dict[str, int] = {}
-    for addr, count in samples.items():
-        if CART_TEXT[0] <= addr < CART_TEXT[1]:
-            name = f"cart:{cart.name(addr - cart_shift)}" if cart else "cart:?"
-        elif CART_VECTOR[0] <= addr < CART_VECTOR[1]:
-            name = "vector stubs"
-        elif addr < 0x40070000:
-            name = f"ROM:{firmware.name(addr)}"
-        else:
-            name = firmware.name(addr)
-        by_function[name] = by_function.get(name, 0) + count
-    counted = sum(by_function.values())
+    firmware = Symbols.read(build / "my_project.elf")
+    cart = MappedCart(Symbols.read(build / "esp-idf" / "esp" / f"{carts[-1][0]}.elf"), int(carts[-1][1], 16)) if carts else None
+    functions = by_function(samples, firmware, cart)
+    counted = sum(functions.values())
     print(f"\nprofile: {counted} samples of {total}" + (f", cart {carts[-1][0]}" if carts else ""))
-    for name, count in sorted(by_function.items(), key=lambda kv: -kv[1])[:30]:
+    for name, count in sorted(functions.items(), key=lambda kv: -kv[1])[:30]:
         print(f"{100 * count / counted:6.2f}%  {name}")
     for function in details:
         detail(function, samples, firmware, build / "my_project.elf", counted)

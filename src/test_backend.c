@@ -69,7 +69,14 @@ bool init_audio() {
 void sound_lock() {}
 void sound_unlock() {}
 bool init_platform() {
-    return false;
+    return true;
+}
+// the harnesses run frames themselves rather than through the main loop
+FrameTiming frame_timing(void) {
+    return FRAME_TIMING_OFF;
+}
+TaskTime task_time(void) {
+    return (TaskTime){.wall_us = (uint64_t)clock_ms * 1000};
 }
 
 uint8_t current_hour() {

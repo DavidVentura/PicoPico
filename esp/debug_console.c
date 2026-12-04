@@ -6,16 +6,34 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "cart_store.h"
+#include "frame_report.c"
 
 // Lets a host drive the console over the USB serial port, one command per line:
 //   press BUTTONS [POLLS]   press for that many input polls (default 2); BUTTONS is any of l r u d o x p (pause)
 //   hold BUTTONS            keep pressed until release
 //   release
-//   perf on|off             every second, print the average update, draw and idle time per frame
+//   perf on|off             every 60 frames, print src/frame_report.c's lines:
+//                             frames: N in MS ms, F drawn per second, target T, O over budget, S draws skipped
+//                             cpu: update U us, draw D us, flip F us; waiting: update U us, draw D us, flip F us
+//                           cpu is the game task's own running time (stalls on memory included), waiting the rest
+//                           of the phase's wall time (blocked or preempted); draw averages over the frames that
+//                           drew, update and flip over all. A frame is over budget when its update and draw took
+//                           longer than 1/T s.
+//                             frame: work W us, blocked on display B us, pacing sleep S us, other waiting O us
+//                           accounts for a whole frame: the game task's cpu, its wait in gfx_flip for the display
+//                           task to free the snapshot, its sleep in delay(), and the rest (locks, preemption)
+//                             display: busy B us per frame, convert C us, spi wait W us, other O us; N frames, P per pixel
+//                           is the display task over the same span: from taking a snapshot to freeing it, of which
+//                           converting strips to RGB565 and waiting on SPI (what a strip's transfer takes beyond
+//                           converting the next one beside it), per frame it sent; P of them converted
+//                           pixel by pixel for a screen mode or the mouse pointer.
+//                           Then the older wall-clock line, averaged over every frame:
+//                             perf: update U us, draw D us, idle I us per frame; free internal B, psram B
+//                           and the runtime's memory placement
 //   heap                    print the used heap blocks by size class, internal and PSRAM, with the largest of each,
 //                           then the runtime's pool and table placement (rt_debug_pool), then "heap end"
 //   prof on|off             sample where the game's core spends its time; off prints "prof ADDR COUNT" per
-//                           16-byte block of code, then "prof end" (scripts/esp_console.py names the functions)
+//                           sampled instruction, then "prof end" (scripts/esp_console.py names the functions)
 //   shot                    print the screen: "shot:" and the palette's 16 rgb565 colors, then one line of hex
 //                           per row (two pixels per byte, low nibble first), then "shot end"
 //   speaker tone HZ         a pure sine instead of the cart's sound; 0 returns to the cart
@@ -42,7 +60,8 @@ static portMUX_TYPE console_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint8_t console_held;
 static uint8_t console_pulse;
 static uint16_t console_pulse_polls;
-static bool console_perf;
+// set by the console task, read by the game's each frame
+static volatile FrameTiming console_timing;
 
 // size classes 16, 32 .. 64KB, the last also taking anything larger
 #define HEAP_CLASSES 13
@@ -93,11 +112,14 @@ static bool parse_buttons(const char* s, uint8_t* mask) {
     return *mask != 0;
 }
 
-// Core 0's program counter, read from core 1 through the CPU's trace registers, so sampling neither
-// interrupts nor slows the game. Samples are counted per 16-byte block of code in an open-addressing table.
-#define PROF_SLOTS 8192
+// The game core's program counter, read from the other core through its trace registers, so sampling neither
+// interrupts nor slows the game. Samples are counted per instruction in an open-addressing table: a coarser
+// block can hold the end of one function and the start of the next, and the host couldn't tell which was sampled.
+_Static_assert(GAME_CORE == 1, "the sampler reads the APP CPU's trace registers");
+#define PROF_SLOT_BITS 15
+#define PROF_SLOTS (1u << PROF_SLOT_BITS)
 typedef struct {
-    uint32_t block;
+    uint32_t pc;
     uint32_t count;
 } ProfBucket;
 static ProfBucket* prof_buckets;
@@ -105,10 +127,11 @@ static volatile bool prof_running;
 static uint32_t prof_samples, prof_lost;
 
 static void prof_record(uint32_t pc) {
-    uint32_t block = pc & ~0xFu;
-    for (uint32_t i = (block >> 4) * 2654435761u % PROF_SLOTS, n = 0; n < PROF_SLOTS; i = (i + 1) % PROF_SLOTS, n++) {
-        if (prof_buckets[i].block == block || prof_buckets[i].count == 0) {
-            prof_buckets[i].block = block;
+    // the product's top bits mix the whole address; its low bits would only see the address's low bits, which code
+    // in IRAM, flash and the cart's window has in common
+    for (uint32_t i = (pc * 2654435761u) >> (32 - PROF_SLOT_BITS), n = 0; n < PROF_SLOTS; i = (i + 1) % PROF_SLOTS, n++) {
+        if (prof_buckets[i].pc == pc || prof_buckets[i].count == 0) {
+            prof_buckets[i].pc = pc;
             prof_buckets[i].count++;
             return;
         }
@@ -119,7 +142,7 @@ static void prof_record(uint32_t pc) {
 static void prof_task(void* arg) {
     while (prof_running) {
         for (int i = 0; i < 200; i++) {
-            prof_record(DPORT_REG_READ(DPORT_PRO_CPU_RECORD_PDEBUGPC_REG));
+            prof_record(DPORT_REG_READ(DPORT_APP_CPU_RECORD_PDEBUGPC_REG));
             prof_samples++;
             esp_rom_delay_us(50);
         }
@@ -138,9 +161,9 @@ static void prof_start() {
         return;
     }
     prof_samples = prof_lost = 0;
-    DPORT_REG_SET_BIT(DPORT_PRO_CPU_RECORD_CTRL_REG, DPORT_PRO_CPU_PDEBUG_ENABLE | DPORT_PRO_CPU_RECORD_ENABLE);
+    DPORT_REG_SET_BIT(DPORT_APP_CPU_RECORD_CTRL_REG, DPORT_APP_CPU_PDEBUG_ENABLE | DPORT_APP_CPU_RECORD_ENABLE);
     prof_running = true;
-    xTaskCreatePinnedToCore(prof_task, "prof", 2048, NULL, 1, NULL, 1);
+    xTaskCreatePinnedToCore(prof_task, "prof", 2048, NULL, 1, NULL, SYSTEM_CORE);
 }
 
 static void prof_stop() {
@@ -148,10 +171,10 @@ static void prof_stop() {
     prof_running = false;
     // the sampler finishes its batch and exits
     vTaskDelay(pdMS_TO_TICKS(50));
-    DPORT_REG_CLR_BIT(DPORT_PRO_CPU_RECORD_CTRL_REG, DPORT_PRO_CPU_RECORD_ENABLE);
+    DPORT_REG_CLR_BIT(DPORT_APP_CPU_RECORD_CTRL_REG, DPORT_APP_CPU_RECORD_ENABLE);
     printf("prof samples %lu lost %lu\n", (unsigned long)prof_samples, (unsigned long)prof_lost);
     for (uint32_t i = 0; i < PROF_SLOTS; i++) {
-        if (prof_buckets[i].count) printf("prof %08lx %lu\n", (unsigned long)prof_buckets[i].block, (unsigned long)prof_buckets[i].count);
+        if (prof_buckets[i].count) printf("prof %08lx %lu\n", (unsigned long)prof_buckets[i].pc, (unsigned long)prof_buckets[i].count);
     }
     printf("prof end\n");
     free(prof_buckets);
@@ -402,7 +425,7 @@ static void console_command(char* line) {
         return;
     }
     if (strcmp(line, "perf on") == 0 || strcmp(line, "perf off") == 0) {
-        console_perf = line[6] == 'n';
+        console_timing = line[6] == 'n' ? FRAME_TIMING_ON : FRAME_TIMING_OFF;
         return;
     }
     if (strcmp(line, "prof on") == 0) {
@@ -479,7 +502,7 @@ void debug_console_start() {
     // room for a cart file's bytes to wait while the console is busy
     ESP_ERROR_CHECK(uart_driver_install(CONSOLE_UART, 8192, 0, 0, NULL, 0));
     // downloads run here, and the HTTP client and the catalogue's parser need the room
-    xTaskCreatePinnedToCore(console_task, "console", 6144, NULL, 1, NULL, 1);
+    xTaskCreatePinnedToCore(console_task, "console", 6144, NULL, 1, NULL, SYSTEM_CORE);
 }
 
 // the remote buttons for this input poll, each bit one of buttons[]
@@ -494,22 +517,20 @@ uint8_t debug_console_buttons() {
     return mask;
 }
 
-// called once per frame by the main loop with that frame's timings
-void debug_console_frame(uint32_t update_us, uint32_t draw_us, uint32_t idle_us) {
-    static uint64_t update, draw, idle;
-    static uint16_t frames;
-    if (!console_perf) return;
-    update += update_us;
-    draw += draw_us;
-    idle += idle_us;
-    frames++;
-    if (frames < 60) return;
+FrameTiming frame_timing(void) {
+    return console_timing;
+}
+
+// the lines that came before the frame report, still printed for the scripts that read them: wall time averaged
+// over every frame, skipped draws included
+void debug_console_frame(const FrameWindow* window) {
+    uint16_t frames = window->frames;
+    // flip() is mostly waiting for the next frame, which is the time left over
     printf("perf: update %lu us, draw %lu us, idle %lu us per frame; free internal %u, psram %u\n",
-           (unsigned long)(update / frames), (unsigned long)(draw / frames), (unsigned long)(idle / frames),
+           (unsigned long)(window->update.wall_us / frames), (unsigned long)(window->draw.wall_us / frames),
+           (unsigned long)(window->flip.wall_us / frames),
            heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     printf("placement: largest internal block %u, hot arrays in psram %u, tables internal %u of %u\n",
            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), rt_debug_hot_external(), rt_debug_tables_internal(),
            rt_debug_tables_used());
-    update = draw = idle = 0;
-    frames = 0;
 }

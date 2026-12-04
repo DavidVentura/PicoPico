@@ -619,6 +619,12 @@ int16_t launcher_run(void) {
             cart_list_free(&list);
             return start;
         }
+        const GameCart* asked = handoff_take_request();
+        for (uint16_t i = 0; asked != NULL && i < cart_count(); i++) {
+            if (cart_at(i) != asked) continue;
+            cart_list_free(&list);
+            return i;
+        }
         if (changed) {
             launcher_carts_draw(&list, highlighted);
             changed = false;

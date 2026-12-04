@@ -26,6 +26,8 @@
 //   install ID SIZE CRC     receive a cart file (scripts/cart_file.py) of SIZE bytes and that CRC-32 into the
 //                           store as ID: after "install: ready", the raw bytes; then "install: ..." with the result
 //   remove ID               take a cart out of the store
+//   run NAME                start the cart NAME names as load() reads it ("celeste", "libryinth-10"), from the
+//                           menu or in place of the running cart; answers "run: ..." once the main loop picks it up
 //   baud RATE               answer "baud: RATE", then talk at that rate until told otherwise or reset; the ROM
 //                           always boots at 115200, so the log stays readable there and transfers switch up
 // Remote buttons add to the physical ones, so everything that reads input sees them.
@@ -321,6 +323,14 @@ static void console_command(char* line) {
         }
         free(entries);
         printf("carts end\n");
+        return;
+    }
+    if (strncmp(line, "run ", 4) == 0) {
+        switch (handoff_request(line + 4)) {
+            case REQUEST_TAKEN: break;
+            case REQUEST_BUSY: printf("run: another cart is still waiting to start\n"); break;
+            case REQUEST_TOO_LONG: printf("run: name too long\n"); break;
+        }
         return;
     }
     if (strncmp(line, "install ", 8) == 0) {

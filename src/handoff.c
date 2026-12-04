@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 // Which cart starts next, and what a cart that load()ed it hands over: the parameter stat(6) reads, and a
 // breadcrumb, the pause menu entry that goes back to the cart that called load().
 
@@ -72,4 +73,31 @@ const GameCart* cart_by_name(const uint8_t* text, uint16_t len) {
         if (have.len == wanted.len && memcmp(have.text, wanted.text, wanted.len) == 0) return cart;
     }
     return NULL;
+}
+
+// a cart a host asked to start by name (the ESP's debug console): asked from another task, so the main loop picks
+// it up and starts the cart itself, from the launcher or at the running cart's next flip()
+#define REQUEST_NAME_MAX 64
+static char requested_name[REQUEST_NAME_MAX + 1];
+static atomic_bool request_pending;
+
+typedef enum { REQUEST_TAKEN, REQUEST_BUSY, REQUEST_TOO_LONG } RequestResult;
+
+RequestResult handoff_request(const char* name) {
+    if (strlen(name) > REQUEST_NAME_MAX) return REQUEST_TOO_LONG;
+    if (atomic_load(&request_pending)) return REQUEST_BUSY;
+    strcpy(requested_name, name);
+    atomic_store(&request_pending, true);
+    return REQUEST_TAKEN;
+}
+
+// the cart a host asked for, once; a name naming no cart, or one built for another console, is reported instead
+const GameCart* handoff_take_request(void) {
+    if (!atomic_load(&request_pending)) return NULL;
+    const GameCart* cart = cart_by_name((const uint8_t*)requested_name, strlen(requested_name));
+    if (cart == NULL) printf("run: no cart named %s\n", requested_name);
+    else if (!cart->runnable) printf("run: %s was built for another console\n", requested_name);
+    else printf("run: starting %s\n", cart->filename);
+    atomic_store(&request_pending, false);
+    return cart != NULL && cart->runnable ? cart : NULL;
 }

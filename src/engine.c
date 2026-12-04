@@ -236,6 +236,9 @@ static void frame_present(void) {
 void flip() {
     frame_present();
     pause_menu_poll();
+    // every running cart comes through here each frame, also one looping on flip() in its top-level code
+    const GameCart* asked = handoff_take_request();
+    if (asked != NULL) handoff_load(asked, NULL, 0, NULL, 0);
 }
 #endif
 

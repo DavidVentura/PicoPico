@@ -36,11 +36,13 @@ static void compare_print(rt_value value, uint16_t nargs) {
     rt_value args[] = {value, RT_INT(7), RT_INT(9), RT_INT(8), RT_INT(100)};
     const uint16_t strings = rt_debug_strings_used();
     const uint16_t tables = rt_debug_tables_used();
-    rt_value result = rt_table_new(0, 0);
-    p8_print(&result, 1, args, nargs);
+    rt_value results[2] = {rt_table_new(0, 0), RT_NIL_V};
+    p8_print(results, 2, args, nargs);
     assert(rt_debug_tables_used() == tables);
     assert(rt_debug_strings_used() == strings);
-    assert(result.tag == (nargs < 3 ? RT_NIL : RT_NUM));
+    // where the text ended, in both forms: its right edge, and the line below it, where the cursor goes
+    assert(results[0].tag == RT_NUM && results[1].tag == RT_NUM);
+    assert(results[1].num.i == drawstate.cursor_y);
     // printing moves the cursor under the text, as pico-8 does: with coordinates, also to them
     assert(drawstate.cursor_x == (nargs < 3 ? initial.cursor_x : 7));
     assert(drawstate.cursor_y == (nargs < 3 ? initial.cursor_y : 9) + 6);
@@ -49,11 +51,7 @@ static void compare_print(rt_value value, uint16_t nargs) {
     memcpy(pixels, frontbuffer, sizeof(pixels));
     drawstate = initial;
     gfx_cls(0);
-    if (nargs < 3) {
-        p8_print_cursor(args, nargs);
-    } else {
-        assert(p8_print_at(args, nargs) == result.num.bits);
-    }
+    assert((nargs < 3 ? p8_print_cursor(args, nargs) : p8_print_at(args, nargs)) == results[0].num.bits);
     assert(memcmp(pixels, frontbuffer, sizeof(pixels)) == 0);
     assert(memcmp(&expected, &drawstate, sizeof(drawstate)) == 0);
     assert(rt_debug_strings_used() == strings);
@@ -62,8 +60,8 @@ static void compare_print(rt_value value, uint16_t nargs) {
     rt_value inline_values[RT_EXPAND_INLINE];
     uint16_t count;
     rt_value* values = rt_expand_results(inline_values, 0, &count);
-    assert(count == (nargs < 3 ? 0 : 1));
-    if (count != 0) assert(values[0].num.bits == result.num.bits);
+    assert(count == 2);
+    assert(values[0].num.bits == results[0].num.bits && values[1].num.bits == results[1].num.bits);
     rt_expand_end(values, inline_values, 0, count);
 }
 
@@ -148,6 +146,14 @@ static void compare_palettes(void) {
         assert(memcmp(expected_map, pal_map, sizeof(pal_map)) == 0);
         assert(memcmp(expected_palette, palette, sizeof(palette)) == 0);
         assert(memcmp(&expected, &drawstate, sizeof(drawstate)) == 0);
+    }
+    // a nil or false palette resets, as pal() does
+    rt_value none[] = {RT_NIL_V, RT_FALSE_V};
+    for (uint8_t i = 0; i < 2; i++) {
+        engine_boot_look();
+        pal_map[1] = 7;
+        p8_pal_args(&none[i], 1);
+        assert(pal_map[1] == 1);
     }
     rt_value t = rt_table_new(0, 1);
     rt_rawset(t, RT_INT(2), RT_INT(5));

@@ -47,7 +47,7 @@
     X(poke, 0, NONE) \
     X(poke2, 0, NONE) \
     X(poke4, 0, NONE) \
-    X(print, VARIES, NUMBER) \
+    X(print, 2, NUMBER) \
     X(pset, 0, NONE) \
     X(rect, 0, NONE) \
     X(rectfill, 0, NONE) \
@@ -76,7 +76,7 @@
 #define CONSOLE_DIRECT_API(X) \
     X(time, p8_time_value, NUMBER, 0, MANY) \
     X(t, p8_time_value, NUMBER, 0, MANY) \
-    X(print, p8_print_cursor, NONE, 0, 2, ARGS) \
+    X(print, p8_print_cursor, NUMBER, 0, 2, ARGS) \
     X(print, p8_print_at, NUMBER, 3, MANY, ARGS) \
     X(sfx, p8_sfx_raw, NONE, 0, MANY, NUM(0), NUM(-1), NUM(0), NUM(0)) \
     X(sfx, p8_sfx_args, NONE, 0, MANY, ARGS) \
@@ -96,7 +96,7 @@
 
 int32_t p8_time_value(void);
 int32_t p8_print_at(const rt_value* args, uint16_t nargs);
-void p8_print_cursor(const rt_value* args, uint16_t nargs);
+int32_t p8_print_cursor(const rt_value* args, uint16_t nargs);
 
 void p8_sfx_raw(int32_t n, int32_t channel, int32_t offset, int32_t length);
 void p8_sfx_args(const rt_value* args, uint16_t nargs);

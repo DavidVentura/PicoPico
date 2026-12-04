@@ -134,9 +134,11 @@ void p8_load(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
         return;
     }
     rt_value breadcrumb = nargs > 1 ? args[1] : RT_NIL_V;
-    rt_value param = nargs > 2 ? args[2] : RT_NIL_V;
+    rt_value param = RT_NIL_V;
+    // carts pass a number as the parameter too, which the next one reads back as its text with stat(6)
+    if (nargs > 2 && (args[2].tag == RT_STR || args[2].tag == RT_NUM)) rt_tostring(&param, args[2]);
+    else if (nargs > 2 && args[2].tag != RT_NIL) rt_error("load: the parameter must be a string or a number");
     if (breadcrumb.tag != RT_STR && breadcrumb.tag != RT_NIL) rt_error("load: the breadcrumb must be a string");
-    if (param.tag != RT_STR && param.tag != RT_NIL) rt_error("load: the parameter must be a string");
     handoff_load(cart,
                  param.tag == RT_STR ? rt_str_data(param) : NULL, param.tag == RT_STR ? rt_str_len(param) : 0,
                  breadcrumb.tag == RT_STR ? rt_str_data(breadcrumb) : NULL,
@@ -429,7 +431,7 @@ void p8_ovalfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nar
     ret_none(out, nout);
 }
 
-void p8_print_cursor(const rt_value* args, uint16_t nargs) {
+int32_t p8_print_cursor(const rt_value* args, uint16_t nargs) {
     // pico-8 prints any value, numbers and booleans included
     rt_value text = RT_NIL_V;
     rt_tostring(&text, rt_arg(args, nargs, 0));
@@ -438,6 +440,7 @@ void p8_print_cursor(const rt_value* args, uint16_t nargs) {
     PrintEnd end = _print((const char*)rt_str_data(text), rt_str_len(text), drawstate.cursor_x, drawstate.cursor_y, color);
     drawstate.cursor_y = end.below;
     rt_release(&text);
+    return RT_INT(end.right).num.bits;
 }
 
 int32_t p8_print_at(const rt_value* args, uint16_t nargs) {
@@ -456,13 +459,11 @@ int32_t p8_print_at(const rt_value* args, uint16_t nargs) {
     return RT_INT(end.right + drawstate.camera_x).num.bits;
 }
 
+// gives where the text ended: its right edge, and the line below it, where the cursor now is
 void p8_print(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    if (nargs < 3) {
-        p8_print_cursor(args, nargs);
-        ret_none(out, nout);
-        return;
-    }
-    ret_value(out, nout, RT_NUM_BITS(p8_print_at(args, nargs)));
+    int32_t right = nargs < 3 ? p8_print_cursor(args, nargs) : p8_print_at(args, nargs);
+    rt_value results[2] = {RT_NUM_BITS(right), RT_INT(drawstate.cursor_y)};
+    rt_return(out, nout, results, 2);
 }
 
 void p8_cursor(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -505,7 +506,8 @@ void p8_pal_raw(int32_t color, int32_t to, int32_t mode) {
 }
 
 void p8_pal_args(const rt_value* args, uint16_t nargs) {
-    if (nargs == 0) {
+    // pico-8 resets for a nil or false first argument too, which carts pass for "no palette"
+    if (nargs == 0 || args[0].tag == RT_NIL || (args[0].tag == RT_BOOL && !args[0].b)) {
         p8_pal_reset();
         return;
     }

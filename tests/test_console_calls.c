@@ -231,7 +231,7 @@ static void compare_screen_modes(void) {
         {134, 1, {{117, 107}}},
         {135, 1, {{20, 117}}},
     };
-    engine_reset_cart();
+    engine_reset_cart(MEMORY_CLEARED);
     gfx_cls(0);
     frontbuffer[20 * SCREEN_WIDTH / 2 + 10 / 2] = 9;
     for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -254,12 +254,12 @@ static void compare_screen_modes(void) {
     // the console draws its own screens, like the pause menu, untransformed
     engine_boot_look();
     assert(mem_read(0x5f2c) == 0);
-    engine_reset_cart();
+    engine_reset_cart(MEMORY_CLEARED);
 }
 
 // the frames, counted from the press, on which btnp is true while a button stays held
 static uint32_t repeats_while_held(uint8_t rate, uint8_t delay, uint8_t interval, uint8_t frames) {
-    engine_reset_cart();
+    engine_reset_cart(MEMORY_CLEARED);
     fps = rate;
     mem_write(0x5f5c, delay);
     mem_write(0x5f5d, interval);
@@ -285,13 +285,13 @@ static void compare_btnp_repeat(void) {
     // pico-8 counts the delays in 30fps frames, two of a 60fps cart's
     assert(repeats_while_held(60, 0, 0, 32) == (1u << 0 | 1u << 30));
     assert(repeats_while_held(60, 2, 2, 12) == (1u << 0 | 1u << 4 | 1u << 8));
-    engine_reset_cart();
+    engine_reset_cart(MEMORY_CLEARED);
 }
 
 // the d-pad drives the devkit mouse while a cart has it on, speeding up while held, and the cart's buttons don't
 // see those presses; the pause menu still does
 static void compare_dpad_mouse(void) {
-    engine_reset_cart();
+    engine_reset_cart(MEMORY_CLEARED);
     fps = 30;
     memset(buttons, 0, sizeof(buttons));
     assert(mouse_read().x == 0 && !presentation_now().pointer);
@@ -316,13 +316,13 @@ static void compare_dpad_mouse(void) {
     assert(buttons[BTN_IDX_UP] == 1 && !presentation_now().pointer);
     input_owner_set(INPUT_CART);
     memset(buttons, 0, sizeof(buttons));
-    engine_reset_cart();
+    engine_reset_cart(MEMORY_CLEARED);
     assert(!presentation_now().pointer);
 }
 
 // clip's corners read back as poked, even past the screen, while drawing stays on it; crossed corners draw nothing
 static void compare_clip_registers(void) {
-    engine_reset_cart();
+    engine_reset_cart(MEMORY_CLEARED);
     gfx_cls(1);
     mem_write(0x5f22, 200);
     mem_write(0x5f23, 150);
@@ -333,7 +333,7 @@ static void compare_clip_registers(void) {
     mem_write(0x5f22, 10);
     gfx_rectfill(0, 0, 127, 127, 8);
     assert(get_pixel(15, 5) == 7 && mem_read(0x5f20) == 20 && mem_read(0x5f22) == 10);
-    engine_reset_cart();
+    engine_reset_cart(MEMORY_CLEARED);
 }
 
 // the console's screens all read the buttons one way: X backs out of every one, pause and O open and pick
@@ -421,8 +421,23 @@ static void check_shared_map(void) {
     assert(out.num.bits == 9 << 16);
 }
 
+// load() hands the next cart upper memory, which a game split over carts passes its data in; a cart started
+// from the menu gets it cleared, like the rest of memory
+static void check_upper_memory_across_load(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    mem_write(0x8000, 42);
+    mem_write(0xffff, 7);
+    mem_write(0x4300, 9);
+    engine_reset_cart(MEMORY_UPPER_KEPT);
+    assert(mem_read(0x8000) == 42 && mem_read(0xffff) == 7);
+    assert(mem_read(0x4300) == 0);
+    engine_reset_cart(MEMORY_CLEARED);
+    assert(mem_read(0x8000) == 0 && mem_read(0xffff) == 0);
+}
+
 int main(void) {
     engine_init();
+    check_upper_memory_across_load();
     check_console_nav();
     check_size_text();
     compare_clip_registers();

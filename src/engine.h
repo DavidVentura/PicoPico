@@ -47,8 +47,11 @@ void flip();
 // through the pause menu exits to the cart menu, and load() starts the cart the handoff names
 typedef enum { CART_RUNNING, CART_RESTART, CART_EXIT, CART_LOAD } CartEnd;
 _Noreturn void cart_end(CartEnd how);
+// what memory a cart starts with: load() hands the next cart upper memory (0x8000 on), which a game split over
+// several carts passes its data in
+typedef enum { MEMORY_CLEARED, MEMORY_UPPER_KEPT } StartingMemory;
 // the machine as pico-8 starts a cart: drawing state, palettes, memory and sound
-void engine_reset_cart(void);
+void engine_reset_cart(StartingMemory memory);
 // drawing state, palettes and transparency as at boot, for the console's own screens
 void engine_boot_look(void);
 // hides the buttons held now from everything that reads input, until each is released

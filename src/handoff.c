@@ -8,6 +8,7 @@
 
 typedef struct {
     const GameCart* cart;
+    StartingMemory memory;
     char param[HANDOFF_PARAM_MAX + 1];
     // NULL when there is nothing to go back to
     const GameCart* breadcrumb_cart;
@@ -18,7 +19,7 @@ static Handoff handoff;
 
 // a cart picked from the console's menu: no parameter and no way back
 void handoff_select(const GameCart* cart) {
-    handoff = (Handoff){.cart = cart};
+    handoff = (Handoff){.cart = cart, .memory = MEMORY_CLEARED};
 }
 
 static void copy_text(char* dst, size_t size, const uint8_t* text, uint16_t len) {
@@ -33,6 +34,7 @@ _Noreturn void handoff_load(const GameCart* cart, const uint8_t* param, uint16_t
                             uint16_t breadcrumb_len) {
     const GameCart* caller = loaded_cart;
     handoff_select(cart);
+    handoff.memory = MEMORY_UPPER_KEPT;
     copy_text(handoff.param, sizeof(handoff.param), param, param_len);
     if (breadcrumb_len > 0) {
         handoff.breadcrumb_cart = caller;

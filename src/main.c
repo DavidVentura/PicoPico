@@ -41,7 +41,7 @@ _Noreturn void cart_end(CartEnd how) {
 // top-level code and _init
 static bool cart_start(void) {
     const GameCart* cart = handoff.cart;
-    engine_reset_cart();
+    engine_reset_cart(handoff.memory);
     // the press that picked the cart
     input_ignore_held();
     printf("Parsing cart %s\n", cart->name);
@@ -58,8 +58,9 @@ static void cart_stop(void) {
     cartdata_close();
     audio_set_active(false);
     native_cart_unload();
-    // the menu draws with the engine too, and mustn't inherit the cart's camera or palette
-    engine_reset_cart();
+    // the menu draws with the engine too, and mustn't inherit the cart's camera or palette; upper memory stays for
+    // a cart load() starts, and the next start clears it otherwise
+    engine_reset_cart(MEMORY_UPPER_KEPT);
 }
 
 static void play_frames(void) {

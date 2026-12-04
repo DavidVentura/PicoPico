@@ -66,12 +66,12 @@ void draw_state_reset(void) {
     ram[0x5f24 - 0x4300] = kept;
 }
 
-void engine_reset_cart(void) {
+void engine_reset_cart(StartingMemory memory) {
     engine_boot_look();
     pause_menu_forget();
     memset(ram, 0, sizeof(ram));
     memory_registers_boot();
-    memset(upper_ram, 0, 0x10000 - UPPER_RAM_START);
+    if (memory == MEMORY_CLEARED) memset(upper_ram, 0, 0x10000 - UPPER_RAM_START);
     gfx_cls(0);
     sound_apply((SoundCommand){.kind = SOUND_STOP_ALL_SFX});
     sound_apply((SoundCommand){.kind = SOUND_STOP_MUSIC, .fade_ms = 0});

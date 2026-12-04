@@ -153,34 +153,6 @@ void shape_pixel(int16_t x, int16_t y, palidx_t color) {
     put_pixel(x, y, color);
 }
 
-// A row under a fill pattern, which repeats every 4 pixels: it is two bytes, one for pixels 0-1 of each 4 and one
-// for 2-3, each with the nibbles it draws, so a byte goes in whole unless a transparent gap shares it.
-static void pattern_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
-    ClipBounds clip = clip_bounds();
-    if (y < clip.y0 || y >= clip.y1) return;
-    x0 = MAX(x0, clip.x0);
-    x1 = MIN(x1, clip.x1 - 1);
-    if (x0 > x1) return;
-    uint8_t value[2] = {0}, drawn[2] = {0};
-    for (uint8_t i = 0; i < 4; i++) {
-        bool set = pattern_set_at(i, y);
-        if (set && drawstate.fill_transparent) continue;
-        uint8_t shift = (i & 1) * 4;
-        value[i / 2] |= pal_map[set ? drawstate.fill_secondary : color] << shift;
-        drawn[i / 2] |= 0x0f << shift;
-    }
-    uint8_t* row = &draw_target[y * SCREEN_WIDTH / 2];
-    for (int16_t x = x0 & ~1; x <= x1; x += 2) {
-        uint8_t pair = (x >> 1) & 1;
-        uint8_t mask = drawn[pair];
-        // the ends of the row may cover only one pixel of their byte
-        if (x < x0) mask &= 0xf0;
-        if (x + 1 > x1) mask &= 0x0f;
-        uint8_t* b = &row[x / 2];
-        *b = (*b & ~mask) | (value[pair] & mask);
-    }
-}
-
 void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
     if (inverting) {
         inverted_note(x0, x1, y);
@@ -188,11 +160,6 @@ void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
     }
     if (drawstate.fill_pattern == 0 && !(drawstate.fill_value & FILL_SECONDARY_GLOBALLY)) {
         fill_span(x0, x1, y, color);
-        return;
-    }
-    // working out a whole repeat of the pattern only pays off over one; carts draw dithered columns a pixel wide
-    if (!(drawstate.fill_value & FILL_SECONDARY_GLOBALLY) && x1 - x0 >= 4) {
-        pattern_span(x0, x1, y, color);
         return;
     }
     ClipBounds clip = clip_bounds();

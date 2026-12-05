@@ -77,7 +77,9 @@
 // argument count is unknown only fits an entry for any count without NUM parameters. Results are NONE, NUMBER
 // (fix32 bits), BOOLEAN or SCALAR (an rt_value holding no reference). Parameters are NUM(default), fix32 bits
 // in an int32_t with the default for a missing argument, VALUE, an rt_value that is nil when missing, or ARGS,
-// the argument array as the call gives it. The firmware exports every function named here.
+// the argument array as the call gives it. A last NUMS(default) takes every argument past the others as an array
+// of fix32 words and their count, each the number the generic entry reads for it: a call fits when it passes a
+// known number of arguments and each of these is a number or a constant, which the compiler reads as a number. The firmware exports every function named here.
 #define CONSOLE_DIRECT_API(X) \
     X(time, p8_time_value, NUMBER, 0, MANY) \
     X(t, p8_time_value, NUMBER, 0, MANY) \
@@ -96,9 +98,11 @@
     X(btnp, p8_btnp_mask, NUMBER, 0, 0) \
     X(btnp, p8_btnp_raw, BOOLEAN, 1, MANY, NUM(0), NUM(0)) \
     X(btnp, p8_btnp_value, BOOLEAN, 1, MANY, VALUE, VALUE) \
-    X(btnp, p8_btnp_args, SCALAR, 0, MANY, ARGS)
+    X(btnp, p8_btnp_args, SCALAR, 0, MANY, ARGS) \
+    X(poke4, p8_poke4_words, NONE, 0, MANY, NUM(0), NUMS(0))
 
 int32_t p8_time_value(void);
+void p8_poke4_words(int32_t addr, const int32_t* words, uint16_t count);
 int32_t p8_print_at(const rt_value* args, uint16_t nargs);
 int32_t p8_print_cursor(const rt_value* args, uint16_t nargs);
 

@@ -9,6 +9,7 @@ bool handle_input(void) { return false; }
 #define NUM(number) ((int32_t)((number) * 65536))
 #define VALUE 0
 #define ARGS 0
+#define NUMS(number) NUM(number)
 #define DIRECT_DEFAULTS(name, symbol, result, fewest, most, ...) {#symbol, {__VA_ARGS__}},
 static const struct {
     const char* symbol;

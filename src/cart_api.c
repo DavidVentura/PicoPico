@@ -70,13 +70,19 @@ void p8_poke2(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
     ret_none(out, nout);
 }
 
+static void poke4_word(uint16_t a, uint32_t v) {
+    for (uint8_t b = 0; b < 4; b++) mem_write(a + b, (v >> (8 * b)) & 0xff);
+}
+
 void p8_poke4(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0, "poke4");
-    for (uint16_t i = 1; i < nargs; i++) {
-        uint32_t v = (uint32_t)rt_arg_num(args, nargs, i, __ZERO).bits;
-        for (uint8_t b = 0; b < 4; b++) mem_write(a + (i - 1) * 4 + b, (v >> (8 * b)) & 0xff);
-    }
+    for (uint16_t i = 1; i < nargs; i++) poke4_word(a + (i - 1) * 4, (uint32_t)rt_arg_num(args, nargs, i, __ZERO).bits);
     ret_none(out, nout);
+}
+
+void p8_poke4_words(int32_t addr, const int32_t* words, uint16_t count) {
+    uint16_t a = (uint16_t)(addr >> 16);
+    for (uint16_t i = 0; i < count; i++) poke4_word(a + i * 4, (uint32_t)words[i]);
 }
 
 void p8_memcpy(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {

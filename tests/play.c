@@ -238,9 +238,7 @@ int main(int argc, char** argv) {
     fps = update60 ? 60 : 30;
     ms_delay = 1000 / fps;
     while (true) {
-        // pico-8 counts a frame's time from its start, so even the first _update sees time() > 0; flip() then
-        // finds the frame's time already spent
-        delay(ms_delay);
+        cart_clock_main_loop_frame(fps);
         if (update) native_cart_call(CART_UPDATE);
         if (update60) native_cart_call(CART_UPDATE60);
         if (native_cart_has(CART_DRAW)) native_cart_call(CART_DRAW);

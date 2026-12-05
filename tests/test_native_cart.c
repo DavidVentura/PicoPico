@@ -62,8 +62,8 @@ int main() {
     if (end != CART_RUNNING) cart_stop();
     // leaving for the console's menu starts the cart over, as the harness has no menu
     if (end == CART_EXIT) handoff_select(cart);
-    // flip() paces frames with the backend clock, which in tests only advances by these delays; without them
-    // time() would stand still. Top-level code that loops on flip() runs at 30fps, like pico-8.
+    // flip() paces frames with the backend clock, which in tests only advances by these delays. Top-level code
+    // that loops on flip() runs at 30fps, like pico-8.
     fps = 30;
     ms_delay = 1000 / fps;
     assert(cart_start().started);
@@ -72,9 +72,7 @@ int main() {
 
     // handle_input() ends the run
     while (true) {
-        // pico-8 counts a frame's time from its start, so even the first _update sees time() > 0; flip() then
-        // finds the frame's time already spent
-        delay(ms_delay);
+        cart_clock_main_loop_frame(fps);
         if (native_cart_has(CART_UPDATE)) native_cart_call(CART_UPDATE);
         if (native_cart_has(CART_UPDATE60)) native_cart_call(CART_UPDATE60);
         if (native_cart_has(CART_DRAW)) native_cart_call(CART_DRAW);

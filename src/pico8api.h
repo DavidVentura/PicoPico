@@ -50,6 +50,8 @@ color_t palette[] = {
 };
 
 uint8_t pal_map[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+// counts changes to pal_map and drawstate.transparent, for what's made from them and kept until they change
+static uint32_t draw_colors_changes;
 const uint8_t orig_pal_map[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 // the screen palette as pico-8 keeps it at 0x5f10: 0-15, or 128-143 for the secret colors; palette[] is the
 // color each one shows, which the backends read

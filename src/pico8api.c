@@ -96,18 +96,14 @@ static void sprite_colors(uint8_t lut[16], int paletteIdx) {
 }
 
 // The table sprite_colors makes for the draw palette and transparency as they are. Carts draw many sprites and tline
-// pieces between changes to either, so it's made again only when they differ from what it was made from; that's
-// checked rather than counted, as the palette has many writers to keep a count in step with.
+// pieces between changes to either, so it's made again only after one; comparing the palette instead cost more than
+// making the table.
 static const uint8_t* draw_colors(void) {
-    static uint8_t made_from_pal[16], made_from_transparent[16] = {SPRITE_TRANSPARENT};
+    static uint32_t made_at = UINT32_MAX;
     static uint8_t lut[16];
-    if (memcmp(made_from_pal, pal_map, sizeof(made_from_pal)) == 0 &&
-        memcmp(made_from_transparent, drawstate.transparent, sizeof(made_from_transparent)) == 0) {
-        return lut;
-    }
-    memcpy(made_from_pal, pal_map, sizeof(made_from_pal));
-    memcpy(made_from_transparent, drawstate.transparent, sizeof(made_from_transparent));
+    if (made_at == draw_colors_changes) return lut;
     sprite_colors(lut, -1);
+    made_at = draw_colors_changes;
     return lut;
 }
 

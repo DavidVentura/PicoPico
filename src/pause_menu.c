@@ -188,6 +188,7 @@ static void cart_look_restore(const CartLook* look) {
     drawstate = look->draw;
     draw_target = look->target;
     memcpy(pal_map, look->pal_map, sizeof(pal_map));
+    draw_colors_changes++;
     for (uint8_t i = 0; i < 16; i++) screen_color_set(i, look->screen_palette[i]);
 }
 

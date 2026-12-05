@@ -30,6 +30,7 @@ static FramePace frame_pace = FRAME_ON_TIME;
 void reset_transparency() {
     memset(drawstate.transparent, 0, sizeof(drawstate.transparent));
     drawstate.transparent[0] = 1;
+    draw_colors_changes++;
 }
 
 static DrawState_t drawstate_at_boot;
@@ -44,6 +45,7 @@ void secondary_palette_reset(void) {
 
 void palettes_reset(void) {
     memcpy(pal_map, orig_pal_map, sizeof(pal_map));
+    draw_colors_changes++;
     for (uint8_t i = 0; i < 16; i++) screen_color_set(i, i);
     secondary_palette_reset();
     reset_transparency();

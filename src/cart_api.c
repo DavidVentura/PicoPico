@@ -487,6 +487,7 @@ void p8_color(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
 static void remap_color(int16_t color, int16_t to, uint8_t mode) {
     if (mode == 0) {
         pal_map[color & 0xF] = to & 0xF;
+        draw_colors_changes++;
         return;
     }
     if (mode == 1) screen_color_set(color, to);
@@ -495,7 +496,10 @@ static void remap_color(int16_t color, int16_t to, uint8_t mode) {
 
 // pal(p): resets one of the palettes, as pico-8 does for 0, 1 and 2
 static void reset_one_palette(int16_t which) {
-    if (which == 0) memcpy(pal_map, orig_pal_map, sizeof(pal_map));
+    if (which == 0) {
+        memcpy(pal_map, orig_pal_map, sizeof(pal_map));
+        draw_colors_changes++;
+    }
     if (which == 1) for (uint8_t i = 0; i < 16; i++) screen_color_set(i, i);
     if (which == 2) secondary_palette_reset();
 }
@@ -554,10 +558,12 @@ void p8_palt(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
         for (uint8_t idx = 0; idx < 16; idx++) {
             drawstate.transparent[15 - idx] = (bits >> idx) & 1;
         }
+        draw_colors_changes++;
         ret_none(out, nout);
         return;
     }
     drawstate.transparent[rt_arg_int(args, nargs, 0, "palt") & 0xF] = rt_arg_opt_bool(args, nargs, 1, false);
+    draw_colors_changes++;
     ret_none(out, nout);
 }
 

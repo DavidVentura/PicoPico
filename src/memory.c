@@ -163,6 +163,7 @@ static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
         uint8_t c = addr - DRAW_PALETTE;
         pal_map[c] = value & 0x0f;
         drawstate.transparent[c] = (value & 0x10) != 0;
+        draw_colors_changes++;
         return;
     }
     if (addr >= SCREEN_PALETTE && addr < SCREEN_PALETTE + 16) {

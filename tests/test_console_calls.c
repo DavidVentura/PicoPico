@@ -644,8 +644,34 @@ static void check_cart_clock(void) {
     assert(t.tag == RT_NUM && t.num.bits == 0x0ccc);
 }
 
+// the color table sprites and tline keep follows every way the draw palette and transparency change
+static void check_draw_colors(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    assert(draw_colors()[0] == SPRITE_TRANSPARENT && draw_colors()[3] == 3);
+    remap_color(3, 8, 0);
+    assert(draw_colors()[3] == 8);
+    // one argument is every color's bit, color 0 the highest
+    rt_value bits[1] = {RT_INT(1 << (15 - 3))};
+    p8_palt(NULL, 0, bits, 1);
+    assert(draw_colors()[3] == SPRITE_TRANSPARENT && draw_colors()[0] == 0);
+    rt_value color_on[2] = {RT_INT(3), RT_FALSE_V};
+    p8_palt(NULL, 0, color_on, 2);
+    assert(draw_colors()[3] == 8);
+    mem_write(0x5f05, 0x12);
+    assert(draw_colors()[5] == SPRITE_TRANSPARENT);
+    mem_write(0x5f05, 0x02);
+    assert(draw_colors()[5] == 2);
+    reset_one_palette(0);
+    assert(draw_colors()[3] == 3);
+    remap_color(4, 9, 0);
+    draw_state_reset();
+    assert(draw_colors()[4] == 4 && draw_colors()[0] == SPRITE_TRANSPARENT);
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
 int main(void) {
     engine_init();
+    check_draw_colors();
     check_cart_clock();
     check_frame_schedule();
     check_tline_rows();

@@ -38,7 +38,8 @@
 //                             perf: update U us, draw D us, idle I us per frame; free internal B, psram B
 //                           and the runtime's memory placement
 //   heap                    print the used heap blocks by size class, internal and PSRAM, with the largest of each,
-//                           then the runtime's pool and table placement (rt_debug_pool), then "heap end"
+//                           then the runtime's pool and table placement (rt_debug_pool) and what its pools and the
+//                           heap handed out since the cart started (rt_debug_heap_use), then "heap end"
 //   tasks                   print each task: "task NAME core C prio P stack-free B", then "tasks end"
 //   ping                    answers "pong": scripts/esp_console.py sends it after changing the baud rate, until the
 //                           console answers at the new rate
@@ -709,6 +710,7 @@ static void console_command(char* line) {
         heap_histogram(MALLOC_CAP_INTERNAL, "internal");
         heap_histogram(MALLOC_CAP_SPIRAM, "psram");
         rt_debug_pool();
+        rt_debug_heap_use();
         printf("heap end\n");
         return;
     }

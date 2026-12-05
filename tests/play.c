@@ -10,13 +10,14 @@
 // Plays one statically linked cart headless, as scripted on the command line, and saves screenshots.
 //
 //   play_<cart> [--frames N] [--press FRAME:BUTTONS[:HOLD]]... [--shot FRAME:FILE.png]... [--scale S] [--random]
-//               [--wav FILE.wav] [--launcher]
+//               [--wav FILE.wav] [--launcher] [--heap-use]
 //
 // A frame is one flip(), whether from the harness loop or a cart's own flip() loop. BUTTONS is any of
 // l r u d (d-pad), o (O / z) and x (X / x); they are held for HOLD frames, 1 by default. --random adds the
 // input test_native_cart plays with, to look at what it runs into. --wav records the sound, as mixed for the
 // backends, 16-bit mono at SAMPLE_RATE. --launcher starts at the console's menu, listing every cart the harness
-// has, and plays the one picked there.
+// has, and plays the one picked there. --heap-use
+// prints what the runtime's pools and the heap handed out (rt_debug_heap_use) after each cart's _init and at the end.
 
 #define MAX_EVENTS 256
 static const char BUTTON_KEYS[BUTTON_COUNT] = {'l', 'r', 'u', 'd', 'o', 'x', 'p'};
@@ -43,6 +44,7 @@ typedef struct {
     Shot shots[MAX_EVENTS];
     uint16_t shot_count;
     bool random;
+    bool heap_use;
     const char* wav;
 } Script;
 
@@ -50,7 +52,7 @@ static Script script = {.frames = 300, .scale = 4};
 static uint32_t frame;
 
 static void usage_error(const char* what, const char* arg) {
-    fprintf(stderr, "%s: %s\nusage: play [--frames N] [--press FRAME:BUTTONS[:HOLD]]... [--shot FRAME:FILE.png]... [--scale S] [--random] [--wav FILE] [--launcher]\n", what, arg);
+    fprintf(stderr, "%s: %s\nusage: play [--frames N] [--press FRAME:BUTTONS[:HOLD]]... [--shot FRAME:FILE.png]... [--scale S] [--random] [--wav FILE] [--launcher] [--heap-use]\n", what, arg);
     exit(2);
 }
 
@@ -92,6 +94,10 @@ static void parse_args(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--random") == 0) {
             script.random = true;
+            continue;
+        }
+        if (strcmp(argv[i], "--heap-use") == 0) {
+            script.heap_use = true;
             continue;
         }
         if (strcmp(argv[i], "--launcher") == 0) {
@@ -199,6 +205,10 @@ bool handle_input() {
     frame++;
     // carts with their own flip() loops end here too
     if (frame > script.frames) {
+        if (script.heap_use) {
+            printf("heap use at the end:\n");
+            rt_debug_heap_use();
+        }
         printf("played %u frames\n", script.frames);
         exit(0);
     }
@@ -233,6 +243,10 @@ int main(int argc, char** argv) {
     fps = 30;
     ms_delay = 1000 / fps;
     assert(cart_start().started);
+    if (script.heap_use) {
+        printf("heap use after %s's _init:\n", handoff.cart->id);
+        rt_debug_heap_use();
+    }
 
     bool update = native_cart_has(CART_UPDATE), update60 = native_cart_has(CART_UPDATE60);
     fps = update60 ? 60 : 30;

@@ -40,8 +40,9 @@
 //   heap                    print the used heap blocks by size class, internal and PSRAM, with the largest of each,
 //                           then the runtime's pool and table placement (rt_debug_pool), then "heap end"
 //   tasks                   print each task: "task NAME core C prio P stack-free B", then "tasks end"
-//   prof init               prof on, until the next cart's _init returns: what it records stops there, and prof off
-//                           prints it. For a game's start, before running it; for a load(), before the cart loads.
+//   prof init               prof on for the next cart's start only: recording begins as the cart before it stops
+//                           and ends when its _init returns, and prof off prints it. For a game's start, before
+//                           running it; for a load(), before the cart loads.
 //   prof on|off             sample where the game's core spends its time; off prints "prof cart GEN ID OFFSET" for each
 //                           cart that ran, mapped OFFSET into its page, then "prof ADDR COUNT GEN" per sampled
 //                           instruction, then the sampled call stacks, then "prof end" (scripts/esp_console.py names
@@ -145,8 +146,8 @@ typedef struct {
 } ProfBucket;
 static ProfBucket* prof_buckets;
 static volatile bool prof_running;
-// what's recorded: everything, or up to the end of the next cart's _init, after which nothing is
-typedef enum { PROF_ALL, PROF_UNTIL_STARTED, PROF_FROZEN } ProfWindow;
+// what's recorded: everything, or only the next cart's start, before and after which nothing is
+typedef enum { PROF_ALL, PROF_BEFORE_START, PROF_STARTING, PROF_FROZEN } ProfWindow;
 static volatile ProfWindow prof_window;
 // the task that stopped the sampler, waiting for its last samples
 static TaskHandle_t prof_stopper;
@@ -228,7 +229,7 @@ static void IRAM_ATTR prof_stack_tick(void* arg) {
     // else that runs off the same clock; writing CCOMPARE1 also acknowledges the interrupt
     uint32_t next = esp_cpu_get_cycle_count() + prof_stack_period / 2 + (uint32_t)(((uint64_t)r * prof_stack_period) >> 32);
     __asm__ volatile("wsr %0, %1\n rsync" ::"r"(next), "i"(CCOMPARE_1));
-    if (prof_window == PROF_FROZEN) return;
+    if (prof_window == PROF_FROZEN || prof_window == PROF_BEFORE_START) return;
     uint32_t head = prof_ring_head;
     if (head - prof_ring_tail + 1 + PROF_STACK_DEPTH > PROF_RING_WORDS) {
         prof_ring_lost++;
@@ -292,7 +293,7 @@ static void prof_stack_drain() {
 
 static void prof_task(void* arg) {
     while (prof_running) {
-        for (int i = 0; i < 200 && prof_window != PROF_FROZEN; i++) {
+        for (int i = 0; i < 200 && (prof_window == PROF_ALL || prof_window == PROF_STARTING); i++) {
             prof_record(DPORT_REG_READ(DPORT_APP_CPU_RECORD_PDEBUGPC_REG), native_cart_generation);
             prof_samples++;
             esp_rom_delay_us(50);
@@ -427,8 +428,12 @@ static void prof_stop() {
     prof_ring = NULL;
 }
 
+void profile_cart_starting(void) {
+    if (prof_window == PROF_BEFORE_START) prof_window = PROF_STARTING;
+}
+
 void profile_cart_started(void) {
-    if (prof_window != PROF_UNTIL_STARTED) return;
+    if (prof_window != PROF_STARTING) return;
     prof_window = PROF_FROZEN;
     printf("prof: stopped recording at the end of _init\n");
 }
@@ -694,7 +699,7 @@ static void console_command(char* line) {
     if (strcmp(line, "prof on") == 0 || strcmp(line, "prof init") == 0) {
         // one already running keeps its window: esp_console.py's profile sends prof on before prof off
         if (prof_running) return;
-        prof_window = line[5] == 'i' ? PROF_UNTIL_STARTED : PROF_ALL;
+        prof_window = line[5] == 'i' ? PROF_BEFORE_START : PROF_ALL;
         prof_start();
         return;
     }

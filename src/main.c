@@ -208,6 +208,9 @@ int pico8_main() {
         // run(), load() and leaving through the pause menu come back here
         CartEnd end = (CartEnd)setjmp(cart_end_jump);
         if (end == CART_LOAD) loading_badge_show();
+#if defined(ESP_BACKEND)
+        profile_cart_starting();
+#endif
         uint32_t stop_started = now();
         if (end != CART_RUNNING) cart_stop();
         if (end == CART_EXIT) continue;

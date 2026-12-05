@@ -45,7 +45,9 @@ typedef struct {
 } TaskTime;
 TaskTime task_time(void);
 #if defined(ESP_BACKEND)
-// a cart's _init has returned: the debug console's profiler, armed with "prof init", stops recording there
+// a cart's start, from stopping the cart before it to its _init returning: the debug console's profiler, armed with
+// "prof init", records only that
+void profile_cart_starting(void);
 void profile_cart_started(void);
 #endif
 // whether the main loop times its frames for the report (the ESP's console "perf on", PICOPICO_PERF=1 on the PC)

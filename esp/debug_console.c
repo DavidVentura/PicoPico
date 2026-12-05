@@ -8,7 +8,7 @@
 #include "soc/soc.h"
 #include "esp_rom_sys.h"
 #include "xtensa_context.h"
-#include "xtensa/specreg.h"
+#include "xtensa/xt_specreg.h"
 #include "soc/dport_reg.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -230,7 +230,7 @@ static void IRAM_ATTR prof_stack_tick(void* arg) {
     // a period spread around its mean keeps the samples from locking onto the tick, the frame pacing or anything
     // else that runs off the same clock; writing CCOMPARE1 also acknowledges the interrupt
     uint32_t next = esp_cpu_get_cycle_count() + prof_stack_period / 2 + (uint32_t)(((uint64_t)r * prof_stack_period) >> 32);
-    __asm__ volatile("wsr %0, %1\n rsync" ::"r"(next), "i"(CCOMPARE_1));
+    __asm__ volatile("wsr %0, %1\n rsync" ::"r"(next), "i"(XT_REG_CCOMPARE_1));
     if (prof_window == PROF_FROZEN || prof_window == PROF_BEFORE_START) return;
     uint32_t head = prof_ring_head;
     if (head - prof_ring_tail + 1 + PROF_STACK_DEPTH > PROF_RING_WORDS) {
@@ -240,7 +240,7 @@ static void IRAM_ATTR prof_stack_tick(void* arg) {
     // the level-3 vector leaves the interrupted context's frame here, on that context's own stack, after
     // spilling its register windows there, so every caller's return address and stack pointer is in memory
     const XtExcFrame* frame;
-    __asm__ volatile("rsr %0, %1" : "=r"(frame) : "i"(EXCSAVE_3));
+    __asm__ volatile("rsr %0, %1" : "=r"(frame) : "i"(XT_REG_EXCSAVE_3));
     prof_ring[(head + 1) % PROF_RING_WORDS] = frame->pc;
     uint32_t depth = 1, end = 0;
     // the walk esp_backtrace_get_next_frame makes, without its call and out-of-line esp_ptr_executable per frame,
@@ -314,7 +314,7 @@ static void prof_task(void* arg) {
 
 // the interrupt is allocated on, and freed from, the core that calls these
 static void prof_stack_attach(void* arg) {
-    __asm__ volatile("wsr %0, %1\n rsync" ::"r"(esp_cpu_get_cycle_count() + prof_stack_period), "i"(CCOMPARE_1));
+    __asm__ volatile("wsr %0, %1\n rsync" ::"r"(esp_cpu_get_cycle_count() + prof_stack_period), "i"(XT_REG_CCOMPARE_1));
     ESP_ERROR_CHECK(esp_intr_alloc(ETS_INTERNAL_TIMER1_INTR_SOURCE, ESP_INTR_FLAG_LEVEL3, prof_stack_tick, NULL, &prof_stack_intr));
 }
 

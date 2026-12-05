@@ -7,7 +7,7 @@
 #include "driver/i2s_pdm.h"
 #include "driver/ledc.h"
 #include "esp_rom_gpio.h"
-#include "soc/i2s_periph.h"
+#include "hal/i2s_periph.h"
 #include "soc/gpio_sig_map.h"
 #include "data.h"
 #include "engine.c"

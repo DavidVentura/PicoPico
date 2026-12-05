@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-IDF_IMAGE = "espressif/idf:v5.5.1"
+IDF_IMAGE = "espressif/idf:v6.0.1"
 # what a snapshot leaves out: other builds, version control, and the user's board files
 EXCLUDES = ["build-test", "build-pc", "/build", ".git", "board", ".claude", "__pycache__", ".worktrees", ".venv"]
 

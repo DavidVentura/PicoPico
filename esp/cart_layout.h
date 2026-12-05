@@ -75,9 +75,9 @@ typedef struct {
 // A cart file: where it starts in the partition, on a CART_IMAGE_ALIGN boundary, and its whole length. Placing it
 // adjusts its addresses, so source_crc is the CRC-32 of the file as it was built, which catalogues list.
 typedef struct {
-    char id[CART_ID_LEN];
+    char id[CART_ID_LEN] __attribute__((nonstring));
     // the id of the cart its game starts from
-    char game[CART_ID_LEN];
+    char game[CART_ID_LEN] __attribute__((nonstring));
     uint32_t offset;
     uint32_t size;
     uint32_t source_crc;

@@ -365,7 +365,7 @@ def main():
     build.add_argument('--warmup-frames', type=int, default=120)
     build.add_argument('--frames', type=int, default=60)
     build.add_argument('--nodes', type=int, default=256)
-    build.add_argument('--image', default='espressif/idf:v5.5.1')
+    build.add_argument('--image', default='espressif/idf:v6.0.1')
     capture = commands.add_parser('capture', help='receive a profiling cart capture and export it; select/restart the cart after connecting')
     capture.add_argument('--manifest', type=Path, required=True)
     capture.add_argument('--port', default='/dev/ttyUSB0')

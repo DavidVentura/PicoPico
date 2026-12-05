@@ -61,7 +61,7 @@ def detail(function: str, samples: dict[SampledPc, int], symbols: Symbols, elf: 
                            capture_output=True, text=True, check=True).stdout.split()
     # objdump for xtensa only comes with the ESP-IDF toolchain
     for (pc, count), line in zip(hot, lines):
-        asm = subprocess.run(["docker", "run", "--rm", "-v", f"{elf.parent.resolve()}:/e", "espressif/idf:v5.5.1",
+        asm = subprocess.run(["docker", "run", "--rm", "-v", f"{elf.parent.resolve()}:/e", "espressif/idf:v6.0.1",
                               "xtensa-esp32-elf-objdump", "-d", f"--start-address={hex(pc)}",
                               f"--stop-address={hex(pc + 1)}", f"/e/{elf.name}"],
                              capture_output=True, text=True).stdout

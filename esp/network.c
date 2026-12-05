@@ -1,11 +1,11 @@
 // Wi-Fi and HTTP for the console's own screens, which download carts from a catalogue. The radio is only up
 // while they use it: its buffers don't fit beside a running cart's tables, nor its power bursts beside a game.
 #include "esp_event.h"
-#include "esp_http_client.h"
 #include "esp_http_server.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "freertos/event_groups.h"
+#include "http_get.c"
 #include "network.h"
 
 #define NETWORK_NAMESPACE "network"
@@ -224,49 +224,19 @@ NetworkState network_connect(uint32_t timeout_ms) {
     return state;
 }
 
-// GETs url into PSRAM, refusing bodies over limit; progress, when given, hears of each chunk
-FetchResult network_fetch(const char* url, uint32_t limit, HttpBody* out, void (*progress)(uint32_t got, uint32_t total)) {
-    *out = (HttpBody){0};
-    // a catalogue on the local network answers at once or not at all, and the screen waits on it
-    esp_http_client_config_t config = {.url = url, .timeout_ms = 5000};
-    esp_http_client_handle_t client = esp_http_client_init(&config);
-    if (esp_http_client_open(client, 0) != ESP_OK) {
-        esp_http_client_cleanup(client);
-        return FETCH_FAILED;
-    }
-    int64_t length = esp_http_client_fetch_headers(client);
-    int status = esp_http_client_get_status_code(client);
-    FetchResult result = FETCH_OK;
-    if (status == 404) result = FETCH_NOT_FOUND;
-    else if (status != 200 || length <= 0) result = FETCH_FAILED;
-    else if (length > limit) result = FETCH_TOO_LARGE;
-    uint8_t* data = NULL;
-    if (result == FETCH_OK) {
-        data = heap_caps_malloc(length + 1, MALLOC_CAP_SPIRAM);
-        if (data == NULL) result = FETCH_NO_MEMORY;
-    }
-    uint32_t got = 0;
-    while (result == FETCH_OK && got < length) {
-        int n = esp_http_client_read(client, (char*)data + got, MIN(length - got, 4096));
-        if (n <= 0) {
-            result = FETCH_FAILED;
-            break;
-        }
-        got += n;
-        if (progress) progress(got, length);
-    }
-    esp_http_client_close(client);
-    esp_http_client_cleanup(client);
-    if (result != FETCH_OK) {
-        free(data);
-        return result;
-    }
-    // text bodies can be read as strings
-    data[got] = 0;
-    *out = (HttpBody){data, got};
-    return FETCH_OK;
+typedef struct {
+    void (*progress)(uint32_t got, uint32_t total);
+} FetchProgress;
+
+static void fetch_progress(void* context, uint32_t got, uint32_t total) {
+    const FetchProgress* forward = context;
+    forward->progress(got, total);
 }
 
+FetchResult network_fetch(const char* url, uint32_t limit, HttpBody* out, void (*progress)(uint32_t got, uint32_t total)) {
+    FetchProgress forward = {progress};
+    return http_get(url, limit, out, progress ? fetch_progress : NULL, &forward);
+}
 
 // Setup: the console becomes an open access point serving a page where a phone picks the network to join and
 // the catalogue to download from. It scans once before anyone joins, since scanning hops channels under them.

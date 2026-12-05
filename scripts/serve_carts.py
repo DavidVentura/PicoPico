@@ -6,8 +6,8 @@ digits), since a cart only loads on firmware with the same one. It lists games, 
 listed by name, a page at a time; each page links to its neighbours, and the index to the first page and to the
 page each starting letter is on. Links are relative to the catalogue's directory. Integers are little-endian:
 
-    <abi>/index.bin     "PCI1"  u16 count  link first  u8 letters  {u8 letter  link page} * letters
-    <abi>/page-<n>.bin  "PCP3"  link prev  link next  u8 count
+    <abi>/index.bin     "PCI2"  u16 count  link first
+    <abi>/page-<n>.bin  "PCP4"  link prev  link next  u8 count
                         {id[32]  name[32]  u32 size  u16 cover_len  cover[cover_len]
                          u8 carts  {id[32]  u32 size  u32 image_size  u32 crc32} * carts} * count
     <abi>/<id>.cart     a cart file, as scripts/cart_file.py makes it
@@ -15,9 +15,8 @@ page each starting letter is on. Links are relative to the catalogue's directory
 where count is of games, a game's id is its entry's (the cart it starts from) and its size all its cart files'
 together, its carts are listed in the order they install, the parts first and the entry last, a cart's size is
 its file's and image_size the part of it the console maps (its header's), a link is u8 length and its characters
-(length 0 for none), ids and names are NUL-padded, and a cover is the entry's label at 96x96, sampled as the
-console's menu draws labels, two pixels to a byte (the left one in the low nibble), zlib-compressed; cover_len 0
-for a game without a label.
+(length 0 for none), ids and names are NUL-padded, and a cover is the entry's label, 128x128, two pixels to a byte
+(the left one in the low nibble), zlib-compressed; cover_len 0 for a game without a label.
 
 A build is the ESP's (its carts linked for the console's flash) or a PC's (cart_file.py --loaded, for that
 machine); --build can be given for several, and each gets its own directory.
@@ -62,21 +61,17 @@ def build_carts(build: Path) -> tuple[int, Path]:
 
 
 PAGE_SIZE = 10
-COVER_SIZE = 96
 LABEL_SIZE = 128
 FIELD_LEN = 32
 
 
-# the label as the console's menu shows it: render_stretched takes 127 of its pixels to 96 with a 16.16 step
+# the label as it is: the console's menu shows a cover as it shows an installed cart's label, the whole screen
 def cover(label_zlib: bytes) -> bytes:
     if not label_zlib:
         return b""
-    packed = zlib.decompress(label_zlib)
-    pixels = [packed[i // 2] >> (4 * (i % 2)) & 0xf for i in range(LABEL_SIZE * LABEL_SIZE)]
-    step = ((LABEL_SIZE - 1) << 16) // COVER_SIZE
-    sampled = [pixels[((y * step) >> 16) * LABEL_SIZE + ((x * step) >> 16)]
-               for y in range(COVER_SIZE) for x in range(COVER_SIZE)]
-    return zlib.compress(bytes(sampled[i] | sampled[i + 1] << 4 for i in range(0, len(sampled), 2)), 9)
+    if len(zlib.decompress(label_zlib)) != LABEL_SIZE * LABEL_SIZE // 2:
+        raise SystemExit(f"a label of {len(zlib.decompress(label_zlib))} bytes, not {LABEL_SIZE * LABEL_SIZE // 2}")
+    return label_zlib
 
 
 def page_name(n: int) -> str:
@@ -146,18 +141,13 @@ def catalogue(build: Path) -> tuple[str, dict[str, bytes], int]:
         games.append((entry.replace("_", " "), game, cover((labels / f"{entry}.label").read_bytes())))
     games.sort(key=lambda g: g[0].lower())
     pages = [games[i:i + PAGE_SIZE] for i in range(0, len(games), PAGE_SIZE)] or [[]]
-    letters: dict[str, str] = {}
     for n, page in enumerate(pages):
-        body = b"PCP3" + link(page_name(n - 1) if n > 0 else None) + link(page_name(n + 1) if n + 1 < len(pages) else None)
+        body = b"PCP4" + link(page_name(n - 1) if n > 0 else None) + link(page_name(n + 1) if n + 1 < len(pages) else None)
         body += bytes([len(page)])
         for name, game, image in page:
-            letters.setdefault(name[:1].lower(), page_name(n))
             body += game_entry(name, game, files, image)
         files[page_name(n)] = body
-    index = b"PCI1" + struct.pack("<H", len(games)) + link(page_name(0)) + bytes([len(letters)])
-    for letter, page in letters.items():
-        index += letter.encode()[:1] + link(page)
-    files["index.bin"] = index
+    files["index.bin"] = b"PCI2" + struct.pack("<H", len(games)) + link(page_name(0))
     return f"{abi:08x}", files, len(games)
 
 

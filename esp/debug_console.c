@@ -546,7 +546,6 @@ static bool console_network(char* line) {
         }
         if (listing) printf("catalogue end\n");
         else if (!found) printf("fetch: %s isn't in the catalogue\n", line + 6);
-        catalogue_index_free(&index);
         return true;
     }
     return false;

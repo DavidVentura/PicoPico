@@ -75,11 +75,10 @@ void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZ
 // which install and go together. Backends without one have nothing to offer (STORE_UNSUPPORTED).
 #define STORE_ID_MAX 32
 #define STORE_NAME_MAX 32
-// pages and letters are reached through links the catalogue gives, relative to its directory
+// pages are reached through links the catalogue gives, relative to its directory
 #define STORE_LINK_MAX 64
-#define STORE_LETTERS_MAX 40
 // a cover is the game's first cart's label at the size the menu shows it, two pixels to a byte
-#define STORE_COVER_SIZE 96
+#define STORE_COVER_SIZE 128
 #define STORE_COVER_BYTES (STORE_COVER_SIZE * STORE_COVER_SIZE / 2)
 typedef struct {
     char id[STORE_ID_MAX + 1];
@@ -116,16 +115,9 @@ typedef enum {
     STORE_FAILED
 } StoreState;
 typedef struct {
-    char letter;
-    char page[STORE_LINK_MAX + 1];
-} StoreLetter;
-typedef struct {
     StoreState state;
     uint16_t count;
     char first[STORE_LINK_MAX + 1];
-    // each starting letter, in order, and the page it begins on; freed with store_index_free
-    StoreLetter* letters;
-    uint8_t letter_count;
 } StoreIndex;
 typedef struct {
     StoreState state;
@@ -141,7 +133,6 @@ StoreState store_connect_begin(void);
 StoreState store_connect_poll(void);
 // these need the network joined
 StoreIndex store_index(void);
-void store_index_free(StoreIndex* index);
 // the games, their carts and covers are the caller's to free with store_page_free
 StorePage store_page(const char* link);
 void store_page_free(StorePage* page);

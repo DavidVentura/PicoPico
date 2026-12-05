@@ -1,8 +1,10 @@
-// The console's own menu: the games to play, under get carts, which joins the network to browse the catalogue and
-// sets it up when there's none to join. O picks and X goes back; in the catalogue, the pause button opens a game's
-// options (its size, delete).
+// The console's own menu, two tabs that left and right move between: the games to play, and the catalogue, which
+// joins the network when it's opened and offers setting it up when there's none to join. O picks; in the catalogue,
+// X goes back to the games and the pause button opens a game's options (its size, delete).
 
-#define LAUNCHER_VISIBLE 3
+#define LAUNCHER_VISIBLE 5
+// where the list starts: the picture fills the screen, and the list is drawn over its lower part
+#define LIST_TOP 80
 
 static Nav launcher_nav(void) {
     return nav_read(buttons_frame);
@@ -123,15 +125,15 @@ static void launcher_progress(uint32_t done, uint32_t total) {
     launcher_frame();
 }
 
-// a label in the menu's picture area, two pixels to a byte; NULL for a cart without one, shown dark blue
+// a label, or a catalogue game's cover, which is its label, as the menu's picture, the whole screen, two pixels to a
+// byte; NULL for a cart without one, shown dark blue
+_Static_assert(STORE_COVER_BYTES == sizeof(frontbuffer), "a cover fills the screen as it is");
 static void launcher_label(const uint8_t* packed) {
     if (packed == NULL) {
-        memset(graphics.label.sprite_data, 1, sizeof(graphics.label.sprite_data));
-    } else {
-        memcpy(graphics.label.sprite_data, packed, sizeof(graphics.label.sprite_data) / 2);
-        unpack_pixels_in_place(graphics.label.sprite_data, sizeof(graphics.label.sprite_data) / 2);
+        gfx_rectfill(0, 0, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1, 1);
+        return;
     }
-    render_stretched(&graphics.label, 0, 0, 127, 127, 16, 0, 96, 96, false, false);
+    memcpy(frontbuffer, packed, sizeof(frontbuffer));
 }
 
 static const char* store_state_text(StoreState state) {
@@ -153,27 +155,79 @@ static const char* store_state_text(StoreState state) {
     abort();
 }
 
+// ---- lists: the carts, and the catalogue's ----
+
+// A list shows its selected entry's picture above a few rows; the rows scroll to keep the selected one second when
+// there are entries above it.
+static uint16_t list_first(uint16_t pos, uint16_t count) {
+    return pos == 0 || count <= LAUNCHER_VISIBLE ? 0 : MIN(pos - 1, count - LAUNCHER_VISIBLE);
+}
+
+typedef enum { TAB_CARTS, TAB_CATALOGUE } LauncherTab;
+
+// The list's part of the screen: the picture shows through it two shades darker, as if behind smoked glass, under the
+// tab's heading, whose arrows say left and right move to the other tab.
+static void list_frame(LauncherTab tab) {
+    static const uint8_t darker[16] = {0, 0, 1, 1, 2, 1, 5, 6, 2, 4, 9, 3, 1, 1, 2, 4};
+    for (uint16_t i = LIST_TOP * SCREEN_WIDTH / 2; i < sizeof(frontbuffer); i++) {
+        uint8_t pair = frontbuffer[i];
+        frontbuffer[i] = darker[darker[pair & 0x0f]] | darker[darker[pair >> 4]] << 4;
+    }
+    // P8SCII 0x16 and 0x17 are the left- and right-pointing triangles, 0x92 a star and 0x88 a globe
+    _print("\x16", 1, 1, LIST_TOP + 2, 6);
+    if (tab == TAB_CARTS) _print("\x92", 1, 8, LIST_TOP + 2, 10);
+    else _print("\x88", 1, 8, LIST_TOP + 2, 12);
+    launcher_text(tab == TAB_CARTS ? "carts" : "catalogue", 17, LIST_TOP + 2, 7);
+    _print("\x17", 1, SCREEN_WIDTH - 5, LIST_TOP + 2, 6);
+    gfx_line(0, LIST_TOP + 9, SCREEN_WIDTH - 1, LIST_TOP + 9, 6);
+}
+
+// a row: a cart's icon and the entry's name, and on the right what state it's in, if any; dim for an entry that
+// can't be picked. The selected row is a bar, with its state in a box at the end.
+// a line of text across the picture, centered, for a tab without a picture to show
+static void picture_text(const char* text, int16_t y, uint8_t color) {
+    launcher_text(text, (SCREEN_WIDTH - 4 * (int16_t)strlen(text)) / 2, y, color);
+}
+
+// the presses that leave the catalogue tab: either arrow moves to the games, as does going back
+static bool nav_leaves_catalogue(Nav nav) {
+    return nav == NAV_LEFT || nav == NAV_RIGHT || nav == NAV_BACK;
+}
+
+static void list_row(uint8_t slot, const char* name, const char* state, bool selected, bool dim) {
+    int16_t y = LIST_TOP + 12 + slot * 7;
+    int16_t state_x = SCREEN_WIDTH - 2 - 4 * (int16_t)strlen(state);
+    if (selected) {
+        gfx_rectfill(8, y - 1, SCREEN_WIDTH - 1, y + 5, dim ? 5 : 14);
+        if (state[0]) gfx_rectfill(state_x - 2, y - 1, SCREEN_WIDTH - 1, y + 5, 15);
+    }
+    gfx_rectfill(2, y, 5, y + 4, 6);
+    gfx_rectfill(3, y, 4, y + 1, 7);
+    launcher_text(name, 10, y, selected ? (dim ? 6 : 2) : dim ? 5 : 7);
+    launcher_text(state, state_x, y, selected ? 4 : 5);
+}
+
 // ---- network ----
 
-// Joins the saved network with the screen alive: it says which network, and X gives up. STORE_READY once joined,
-// STORE_CANCELLED for X, else why it couldn't.
+// Joins the saved network with the catalogue tab alive: it says which network, and leaving the tab gives up.
+// STORE_READY once joined, STORE_CANCELLED for leaving, else why it couldn't.
 static StoreState launcher_connect(void) {
     StoreState state = store_connect_begin();
-    ConsoleLine lines[2] = {console_line("connecting to", 6), console_line(store_network_name(), 7)};
     Nav nav = NAV_NONE;
     for (uint32_t frame = 0; state == STORE_CONNECTING; frame++) {
-        if (wants_to_quit || nav == NAV_BACK) {
+        if (wants_to_quit || nav_leaves_catalogue(nav)) {
             store_offline();
             return STORE_CANCELLED;
         }
-        // dots that come and go, so a long wait doesn't look like a hang
+        // dots that come and go, so a long wait doesn't look like a hang; padded, so the text doesn't shift with them
         int dots = frame / 8 % 4;
-        // padded to the same width, so the box doesn't change size with them
-        snprintf(lines[0].text, sizeof(lines[0].text), "connecting to%.*s%.*s", dots, "...", 3 - dots, "   ");
-        lines[0].len = strlen(lines[0].text);
+        char connecting[20];
+        snprintf(connecting, sizeof(connecting), "connecting to%.*s%.*s", dots, "...", 3 - dots, "   ");
         gfx_cls(0);
-        console_box(lines, 2, -1);
-        launcher_text("x: cancel", 46, 112, 5);
+        launcher_label(NULL);
+        picture_text(connecting, 32, 6);
+        picture_text(store_network_name(), 42, 7);
+        list_frame(TAB_CATALOGUE);
         launcher_frame();
         nav = launcher_nav();
         state = store_connect_poll();
@@ -181,21 +235,20 @@ static StoreState launcher_connect(void) {
     return state;
 }
 
-// Why the catalogue can't be had, with the only way on: setting up the network, and the catalogue with it. Whether
-// that was picked; X goes back instead.
+// The catalogue tab when the catalogue can't be had: why, over a list of the only way on, setting up the network
+// and the catalogue with it. Whether that was picked; leaving the tab instead.
 static bool launcher_offline(StoreState why) {
     launcher_enter();
     const char* network = store_network_name();
-    ConsoleLine lines[4] = {console_line(store_state_text(why), 7)};
-    uint8_t count = 1;
-    if (network != NULL) lines[count++] = console_line(network, 6);
-    lines[count++] = console_line("", 7);
-    lines[count++] = console_line("wi-fi settings", 7);
     Nav nav = NAV_NONE;
-    while (!wants_to_quit && nav != NAV_BACK) {
+    while (!wants_to_quit && !nav_leaves_catalogue(nav)) {
         if (nav == NAV_PICK) return true;
         gfx_cls(0);
-        console_box(lines, count, count - 1);
+        launcher_label(NULL);
+        picture_text(store_state_text(why), 32, 7);
+        if (network != NULL) picture_text(network, 42, 6);
+        list_frame(TAB_CATALOGUE);
+        list_row(0, "wi-fi settings", "", true, false);
         launcher_frame();
         nav = launcher_nav();
     }
@@ -223,22 +276,6 @@ static bool launcher_setup(void) {
     return saved;
 }
 
-// ---- lists: the carts, and the catalogue's ----
-
-// A list shows its selected entry's picture above a few rows; the rows scroll to keep the selected one second when
-// there are entries above it.
-static uint16_t list_first(uint16_t pos, uint16_t count) {
-    return pos == 0 || count <= LAUNCHER_VISIBLE ? 0 : MIN(pos - 1, count - LAUNCHER_VISIBLE);
-}
-
-// a row: the entry's name, and on the right what state it's in, if any; dim for an entry that can't be picked,
-// which stays grey when selected so it doesn't look like it could be
-static void list_row(uint8_t slot, const char* name, const char* state, bool selected, bool dim) {
-    int16_t y = 100 + slot * 7;
-    launcher_text(name, 10, y, dim ? (selected ? 6 : 5) : selected ? 9 : 7);
-    launcher_text(state, 118 - 4 * strlen(state), y, selected && !dim ? 9 : 5);
-}
-
 // ---- downloading games ----
 
 // a catalogue game as the console stands with it
@@ -251,21 +288,6 @@ typedef struct {
 static ListedGame listed_state(const StoreGame* game) {
     InstalledState installed = store_installed(game);
     return (ListedGame){installed, installed == INSTALLED_CURRENT || store_fits(game)};
-}
-
-// a catalogue cover in the menu's picture area, as packed at its size; NULL for a cart without a label, shown dark blue
-static void launcher_cover(const uint8_t* packed) {
-    const int16_t x0 = (SCREEN_WIDTH - STORE_COVER_SIZE) / 2;
-    if (packed == NULL) {
-        gfx_rectfill(x0, 0, x0 + STORE_COVER_SIZE - 1, STORE_COVER_SIZE - 1, 1);
-        return;
-    }
-    for (int16_t y = 0; y < STORE_COVER_SIZE; y++) {
-        for (int16_t x = 0; x < STORE_COVER_SIZE; x++) {
-            uint8_t pair = packed[(y * STORE_COVER_SIZE + x) / 2];
-            put_pixel(x0 + x, y, x & 1 ? pair >> 4 : pair & 0x0f);
-        }
-    }
 }
 
 // The pages browsed so far, as fetched by their links: the one shown and its neighbours, so scrolling across a
@@ -369,38 +391,23 @@ static bool launcher_store_options(const Backdrop* backdrop, const StoreGame* ga
     return false;
 }
 
-// where a letter jump lands on the page the index gives: the first game there with the letter
-static uint8_t letter_start(const StorePage* page, char letter) {
-    for (uint8_t i = 0; i < page->count; i++) {
-        if (nav_lowered(page->games[i].name[0]) == letter) return i;
-    }
-    return 0;
-}
-
-// The catalogue, once the network is joined, until X. STORE_READY after browsing it, else why it couldn't be shown,
-// which the catalogue's address in the network's settings may be behind.
+// The catalogue, once the network is joined, until the tab is left. STORE_READY after browsing it, else why it
+// couldn't be shown, which the catalogue's address in the network's settings may be behind.
 static StoreState launcher_catalogue(void) {
     launcher_enter();
     launcher_busy("loading the catalogue...");
     StoreIndex index = store_index();
     if (index.state != STORE_READY) return index.state;
     if (index.count == 0) {
-        store_index_free(&index);
         launcher_message(NULL, "the catalogue is empty", NULL);
         return STORE_READY;
     }
     PageCache cache = {0};
     CachedPage* shown = page_load(&cache, index.first);
-    if (shown == NULL) {
-        store_index_free(&index);
-        return STORE_FAILED;
-    }
-    // the index's letters, lowercase, for jumping by them
-    char letters[STORE_LETTERS_MAX];
-    for (uint8_t i = 0; i < index.letter_count; i++) letters[i] = nav_lowered(index.letters[i].letter);
+    if (shown == NULL) return STORE_FAILED;
     uint8_t pos = 0;
     Nav nav = NAV_NONE;
-    while (!wants_to_quit && nav != NAV_BACK) {
+    while (!wants_to_quit && !nav_leaves_catalogue(nav)) {
         CachedPage* moved = NULL;
         uint8_t moved_pos = 0;
         if (nav == NAV_DOWN) {
@@ -410,12 +417,6 @@ static StoreState launcher_catalogue(void) {
         if (nav == NAV_UP) {
             if (pos > 0) pos--;
             else if (shown->page.prev[0] && (moved = page_load(&cache, shown->page.prev)) != NULL) moved_pos = moved->page.count - 1;
-        }
-        if (nav == NAV_LEFT || nav == NAV_RIGHT) {
-            int16_t target = nav_letter(letters, index.letter_count, nav_lowered(shown->page.games[pos].name[0]), nav);
-            if (target >= 0 && (moved = page_load(&cache, index.letters[target].page)) != NULL) {
-                moved_pos = letter_start(&moved->page, letters[target]);
-            }
         }
         if (moved != NULL) {
             shown = moved;
@@ -450,7 +451,8 @@ static StoreState launcher_catalogue(void) {
             input_ignore_held();
         }
         gfx_cls(0);
-        launcher_cover(game->cover);
+        launcher_label(game->cover);
+        list_frame(TAB_CATALOGUE);
         uint16_t first = list_first(pos, page->count);
         for (uint8_t i = 0; i < LAUNCHER_VISIBLE && first + i < page->count; i++) {
             uint8_t at = first + i;
@@ -476,15 +478,25 @@ static StoreState launcher_catalogue(void) {
         nav = launcher_nav();
     }
     page_cache_free(&cache);
-    store_index_free(&index);
     return STORE_READY;
 }
 
-// Get carts: joins the saved network, as the console was set up, and shows the catalogue. With no network set up,
-// or one that can't be joined (the console taken somewhere else), there's only setting one up, then joining again.
-static void launcher_get_carts(void) {
+// The catalogue tab: joins the saved network, as the console was set up, and shows the catalogue. With no network
+// set up, or one that can't be joined (the console taken somewhere else), there's only setting one up, then joining
+// again.
+static void launcher_catalogue_tab(void) {
     if (!store_supported()) {
-        launcher_message(NULL, store_state_text(STORE_UNSUPPORTED), NULL);
+        // nothing to offer: the tab only says why
+        launcher_enter();
+        Nav nav = NAV_NONE;
+        while (!wants_to_quit && !nav_leaves_catalogue(nav)) {
+            gfx_cls(0);
+            launcher_label(NULL);
+            picture_text(store_state_text(STORE_UNSUPPORTED), 36, 7);
+            list_frame(TAB_CATALOGUE);
+            launcher_frame();
+            nav = launcher_nav();
+        }
         return;
     }
     StoreState state = launcher_connect();
@@ -509,82 +521,63 @@ static int compare_cart_names(const void* a, const void* b) {
     return (unsigned char)nav_lowered(*x) - (unsigned char)nav_lowered(*y);
 }
 
-// the games as listed, each by the cart it starts from, by name like the catalogue, so left and right jump by letter
-// alike in both
+// the games as listed, each by the cart it starts from, by name like the catalogue
 typedef struct {
     // indices of cart_at
     uint16_t* order;
     uint16_t count;
-    char* letters;
-    uint8_t letter_count;
 } CartList;
 
 static CartList cart_list(void) {
-    CartList list = {.order = malloc(MAX(cart_count(), 1) * sizeof(uint16_t)), .letters = malloc(MAX(cart_count(), 1))};
-    assert(list.order != NULL && list.letters != NULL);
+    CartList list = {.order = malloc(MAX(cart_count(), 1) * sizeof(uint16_t))};
+    assert(list.order != NULL);
     for (uint16_t i = 0; i < cart_count(); i++) {
         if (strcmp(cart_at(i)->id, cart_at(i)->game) == 0) list.order[list.count++] = i;
     }
     qsort(list.order, list.count, sizeof(uint16_t), compare_cart_names);
-    for (uint16_t i = 0; i < list.count; i++) {
-        char letter = nav_lowered(cart_at(list.order[i])->name[0]);
-        if (list.letter_count == 0 || list.letters[list.letter_count - 1] != letter) list.letters[list.letter_count++] = letter;
-    }
     return list;
 }
 
 static void cart_list_free(CartList* list) {
     free(list->order);
-    free(list->letters);
     *list = (CartList){0};
 }
 
 static const GameCart* listed_cart(const CartList* list, uint16_t entry) {
-    return cart_at(list->order[entry - 1]);
-}
-
-// where a letter jump lands in the carts: the first with it, after settings
-static uint16_t cart_letter_start(const CartList* list, char letter) {
-    for (uint16_t i = 0; i < list->count; i++) {
-        if (nav_lowered(cart_at(list->order[i])->name[0]) == letter) return i + 1;
-    }
-    assert(false);
+    return cart_at(list->order[entry]);
 }
 
 static void launcher_carts_draw(const CartList* list, uint16_t highlighted) {
-    uint16_t entries = list->count + 1;
     gfx_cls(0);
-    if (highlighted == 0) {
-        launcher_label(NULL);
-        launcher_text("get carts", 46, 46, 7);
+    if (list->count == 0) {
         // a new console has nothing to play until carts are downloaded
-        if (list->count == 0) launcher_text("no carts yet", 40, 60, 6);
-    } else {
-        const GameCart* shown = listed_cart(list, highlighted);
-        if (shown->section_len[CART_LABEL] > 0) {
-            uint8_t* packed = malloc(8192);
-            assert(packed != NULL);
-            cart_section_read(shown, CART_LABEL, 0, packed, 8192);
-            launcher_label(packed);
-            free(packed);
-        } else {
-            launcher_label(NULL);
-        }
+        launcher_label(NULL);
+        picture_text("no carts yet", 32, 7);
+        picture_text("they're in the catalogue \x17", 42, 6);
+        list_frame(TAB_CARTS);
+        return;
     }
-    uint16_t first = list_first(highlighted, entries);
-    for (uint16_t i = 0; i < LAUNCHER_VISIBLE && first + i < entries; i++) {
-        uint16_t entry = first + i;
-        if (entry == 0) {
-            list_row(i, "get carts", "", highlighted == 0, false);
-            continue;
-        }
-        const GameCart* cart = listed_cart(list, entry);
-        // carts built for another firmware's console API are listed greyed out, and don't start; get carts updates them
-        list_row(i, cart->name, cart->runnable ? "" : "outdated", highlighted == entry, !cart->runnable);
+    const GameCart* shown = listed_cart(list, highlighted);
+    if (shown->section_len[CART_LABEL] > 0) {
+        uint8_t* packed = malloc(8192);
+        assert(packed != NULL);
+        cart_section_read(shown, CART_LABEL, 0, packed, 8192);
+        launcher_label(packed);
+        free(packed);
+    } else {
+        launcher_label(NULL);
+    }
+    list_frame(TAB_CARTS);
+    uint16_t first = list_first(highlighted, list->count);
+    for (uint16_t i = 0; i < LAUNCHER_VISIBLE && first + i < list->count; i++) {
+        const GameCart* cart = listed_cart(list, first + i);
+        // carts built for another firmware's console API are listed greyed out, and don't start; the catalogue
+        // updates them
+        list_row(i, cart->name, cart->runnable ? "" : "outdated", highlighted == first + i, !cart->runnable);
     }
 }
 
-// entry 0 is get carts, then the games by name; returns the cart to start, or -1 when quitting
+// the games by name; returns the cart to start, or -1 when quitting
 int16_t launcher_run(void) {
     CartList list = cart_list();
     uint16_t highlighted = 0;
@@ -598,18 +591,12 @@ int16_t launcher_run(void) {
             highlighted = 0;
             changed = true;
         }
-        uint16_t entries = list.count + 1;
         uint16_t was = highlighted;
-        if (nav == NAV_DOWN && highlighted + 1 < entries) highlighted++;
+        if (nav == NAV_DOWN && highlighted + 1 < list.count) highlighted++;
         if (nav == NAV_UP && highlighted > 0) highlighted--;
-        if (nav == NAV_LEFT || nav == NAV_RIGHT) {
-            char current = highlighted == 0 ? 0 : nav_lowered(listed_cart(&list, highlighted)->name[0]);
-            int16_t target = nav_letter(list.letters, list.letter_count, current, nav);
-            if (target >= 0) highlighted = cart_letter_start(&list, list.letters[target]);
-        }
         changed |= highlighted != was;
-        if (highlighted == 0 && nav == NAV_PICK) {
-            launcher_get_carts();
+        if (nav == NAV_LEFT || nav == NAV_RIGHT) {
+            launcher_catalogue_tab();
             // the radio is only for the network screens; it's off before anything runs
             store_offline();
             input_ignore_held();
@@ -618,8 +605,8 @@ int16_t launcher_run(void) {
             nav = NAV_NONE;
             continue;
         }
-        if (highlighted > 0 && nav == NAV_PICK && listed_cart(&list, highlighted)->runnable) {
-            int16_t start = list.order[highlighted - 1];
+        if (list.count > 0 && nav == NAV_PICK && listed_cart(&list, highlighted)->runnable) {
+            int16_t start = list.order[highlighted];
             cart_list_free(&list);
             return start;
         }

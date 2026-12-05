@@ -15,10 +15,6 @@ StoreIndex store_index(void) {
     return (StoreIndex){.state = STORE_UNSUPPORTED};
 }
 
-void store_index_free(StoreIndex* index) {
-    *index = (StoreIndex){.state = STORE_UNSUPPORTED};
-}
-
 StorePage store_page(const char* link) {
     return (StorePage){.state = STORE_UNSUPPORTED};
 }

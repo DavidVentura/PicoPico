@@ -35,10 +35,6 @@ StoreIndex store_index(void) {
     return catalogue_index();
 }
 
-void store_index_free(StoreIndex* index) {
-    catalogue_index_free(index);
-}
-
 StorePage store_page(const char* link) {
     if (network_status() != NETWORK_CONNECTED) return (StorePage){.state = STORE_UNREACHABLE};
     return catalogue_page(link);

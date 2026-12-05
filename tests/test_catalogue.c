@@ -170,20 +170,20 @@ static StoreState page_state(const char* magic, const char* game, uint32_t size,
 
 static void pages_that_dont_read(void) {
     PageCart whole[] = {{"part", 100, 80}, {"game", 50, 40}};
-    assert(page_state("PCP3", "game", 150, whole, 2) == STORE_READY);
+    assert(page_state("PCP4", "game", 150, whole, 2) == STORE_READY);
     // a page of the format before games
     assert(page_state("PCP2", "game", 150, whole, 2) == STORE_FAILED);
     // sizes that don't add up to the game's
-    assert(page_state("PCP3", "game", 151, whole, 2) == STORE_FAILED);
+    assert(page_state("PCP4", "game", 151, whole, 2) == STORE_FAILED);
     // the entry, which goes in last, isn't last
     PageCart entry_first[] = {{"game", 50, 40}, {"part", 100, 80}};
-    assert(page_state("PCP3", "game", 150, entry_first, 2) == STORE_FAILED);
+    assert(page_state("PCP4", "game", 150, entry_first, 2) == STORE_FAILED);
     // no carts, a cart twice, a cart mapping more than its file
-    assert(page_state("PCP3", "game", 0, NULL, 0) == STORE_FAILED);
+    assert(page_state("PCP4", "game", 0, NULL, 0) == STORE_FAILED);
     PageCart twice[] = {{"game", 50, 40}, {"game", 50, 40}};
-    assert(page_state("PCP3", "game", 100, twice, 2) == STORE_FAILED);
+    assert(page_state("PCP4", "game", 100, twice, 2) == STORE_FAILED);
     PageCart too_big[] = {{"game", 50, 60}};
-    assert(page_state("PCP3", "game", 50, too_big, 1) == STORE_FAILED);
+    assert(page_state("PCP4", "game", 50, too_big, 1) == STORE_FAILED);
 }
 
 int main(void) {
@@ -197,7 +197,7 @@ int main(void) {
     uint32_t size;
     uint8_t* data = read_file(dir, "index.bin", &size);
     StoreIndex index = catalogue_index_read(data, size);
-    assert(index.state == STORE_READY && index.count > 0 && index.letter_count > 0);
+    assert(index.state == STORE_READY && index.count > 0);
     // an index cut short is refused, not read as far as it goes
     assert(catalogue_index_read(data, size - 1).state == STORE_FAILED);
     free(data);
@@ -234,14 +234,6 @@ int main(void) {
     }
     assert(seen == index.count && several > 0);
     assert(cart_catalogue_init() && cart_count() == carts);
-    // each letter's page has a game starting with it
-    for (uint8_t i = 0; i < index.letter_count; i++) {
-        StorePage page = read_page(dir, index.letters[i].page);
-        bool found = false;
-        for (uint8_t k = 0; k < page.count; k++) found |= tolower(page.games[k].name[0]) == tolower(index.letters[i].letter);
-        assert(found);
-        store_page_free(&page);
-    }
 
     // a game asked for by a host starts from its entry, found by the game's exact id; a part's id is no game's
     StorePage first = read_page(dir, index.first);
@@ -303,7 +295,6 @@ int main(void) {
         assert(store_installed(downloaded) == INSTALLED_CURRENT && menu_lists(downloaded->id));
     }
     store_page_free(&page);
-    store_index_free(&served);
     kill(server, SIGTERM);
     waitpid(server, NULL, 0);
     store_offline();
@@ -324,7 +315,6 @@ int main(void) {
     unsetenv("PICOPICO_STORE_KB");
 
     store_page_free(&first);
-    store_index_free(&index);
     printf("ok: %u games, %u of several carts\n", seen, several);
     return 0;
 }

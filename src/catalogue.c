@@ -105,26 +105,12 @@ static bool catalogue_file(const char* file, uint32_t limit, HttpBody* body, Sto
 StoreIndex catalogue_index_read(const uint8_t* data, uint32_t size) {
     StoreIndex index = {0};
     Reader r = {.data = data, .size = size};
-    if (read_magic(&r, "PCI1")) {
+    if (read_magic(&r, "PCI2")) {
         index.count = read_uint(&r, 2);
         read_link(&r, index.first);
-        index.letter_count = read_uint(&r, 1);
-        if (index.letter_count > STORE_LETTERS_MAX || index.first[0] == 0) r.bad = true;
+        if (index.first[0] == 0) r.bad = true;
     }
-    index.letters = calloc(MAX(index.letter_count, 1), sizeof(StoreLetter));
-    assert(index.letters != NULL);
-    if (!r.bad) {
-        for (uint8_t i = 0; !r.bad && i < index.letter_count; i++) {
-            const uint8_t* letter = read_bytes(&r, 1);
-            index.letters[i].letter = letter ? (char)*letter : 0;
-            read_link(&r, index.letters[i].page);
-            if (index.letters[i].page[0] == 0) r.bad = true;
-        }
-    }
-    if (r.bad) {
-        free(index.letters);
-        return (StoreIndex){.state = STORE_FAILED};
-    }
+    if (r.bad) return (StoreIndex){.state = STORE_FAILED};
     index.state = STORE_READY;
     return index;
 }
@@ -138,10 +124,6 @@ StoreIndex catalogue_index(void) {
     return index;
 }
 
-void catalogue_index_free(StoreIndex* index) {
-    free(index->letters);
-    *index = (StoreIndex){.state = STORE_FAILED};
-}
 
 void catalogue_page_free(StorePage* page) {
     for (uint8_t i = 0; i < page->count; i++) {
@@ -195,7 +177,7 @@ StorePage catalogue_page_read(const uint8_t* data, uint32_t size) {
     StorePage page = {0};
     Reader r = {.data = data, .size = size};
     uint8_t count = 0;
-    if (read_magic(&r, "PCP3")) {
+    if (read_magic(&r, "PCP4")) {
         read_link(&r, page.prev);
         read_link(&r, page.next);
         count = read_uint(&r, 1);

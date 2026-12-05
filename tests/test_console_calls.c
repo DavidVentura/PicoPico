@@ -354,13 +354,6 @@ static void check_console_nav(void) {
     pressed[BTN_IDX_B] = 1;
     assert(nav_read(pressed) == NAV_BACK);
     assert(nav_menu_move(0, 3, NAV_UP) == 2 && nav_menu_move(2, 3, NAV_DOWN) == 0 && nav_menu_move(1, 3, NAV_PICK) == 1);
-    const char letters[] = {'0', 'a', 'c', 'm'};
-    assert(nav_letter(letters, 4, 'c', NAV_RIGHT) == 3 && nav_letter(letters, 4, 'c', NAV_LEFT) == 1);
-    // from a letter between those listed, and past either end
-    assert(nav_letter(letters, 4, 'b', NAV_RIGHT) == 2 && nav_letter(letters, 4, 'b', NAV_LEFT) == 1);
-    assert(nav_letter(letters, 4, 'm', NAV_RIGHT) == -1 && nav_letter(letters, 4, '0', NAV_LEFT) == -1);
-    // above every letter, as settings is above the carts
-    assert(nav_letter(letters, 4, 0, NAV_RIGHT) == 0 && nav_letter(letters, 4, 0, NAV_LEFT) == -1);
 
     MenuItem items[MENU_ITEM_SLOTS] = {[1] = {.used = true}};
     MenuEntries main = menu_entries(items, false, PAGE_MAIN);

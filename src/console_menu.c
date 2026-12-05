@@ -26,17 +26,6 @@ static char nav_lowered(char c) {
     return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
 }
 
-// The letter a left or right press jumps to, as its index in letters (ascending, lowercase), or -1 for none: right
-// is the first letter after the current one, left the last before it. current is 0 above every letter.
-static int16_t nav_letter(const char* letters, uint8_t count, char current, Nav nav) {
-    int16_t target = -1;
-    for (uint8_t i = 0; i < count; i++) {
-        if (nav == NAV_RIGHT && letters[i] > current) return i;
-        if (nav == NAV_LEFT && letters[i] < current && current != 0) target = i;
-    }
-    return target;
-}
-
 #define CONSOLE_LINE_MAX 32
 
 // a line of a box; its text may hold any P8SCII, NULs included, hence the length

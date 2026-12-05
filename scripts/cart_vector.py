@@ -45,9 +45,8 @@ def vector_asm(syms: list[str], abi: int) -> str:
         # Read-only data, though carts run its stubs: the loader maps the page into the cart's code window by its
         # flash address. In the firmware's code section its 64KB alignment is a gap that linker relaxation keeps
         # resizing, which pushes l32r literals out of reach once that section passes 256KB.
+        # Aligned to its page by esp/linker.lf: a .balign here would align the whole read-only section with it.
         '    .section .rodata.cart_vector, "a"',
-        "    // the page is mapped on its own in front of every cart",
-        f"    .balign {0x10000}",
         "    .global cart_vector",
         "cart_vector:",
         f"    .word 0x{abi:08x}",

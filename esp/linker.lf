@@ -8,3 +8,12 @@ entries:
     fix32 (noflash)
     # internal RAM is what carts' tables run short of; atan2 reads one entry a call, so a cache miss there is cheap
     fix32:atan_octant (default)
+
+# The vector's page is mapped on its own in front of every cart, so the vector starts one. Aligning just before it
+# leaves the rest of the read-only data unaligned: an aligned input section would align the whole output section,
+# and with it a page-sized gap after the app description at its start.
+[mapping:cart_vector]
+archive: libesp.a
+entries:
+    cart_vector (default);
+        rodata -> flash_rodata ALIGN(65536)

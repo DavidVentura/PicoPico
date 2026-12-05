@@ -6,8 +6,8 @@ it over the serial port, plays each scenario and reads what the console reports,
 
   uv run scripts/bench_board.py --variant NAME=DIR [--variant ...] [--scenario NAME ...] [--runs N]
 
-DIR is a variant scripts/esp_build.py built. The variants take turns run by run, so whatever drifts on the board
-over the session falls on all of them alike. Scenarios: """
+DIR is a variant scripts/esp_build.py built. Each variant is flashed once and its games installed once, then played
+for all its runs, as switching firmware is most of a benchmark's time. Scenarios: """
 import argparse
 import contextlib
 import io
@@ -205,13 +205,13 @@ def main():
     scenarios = args.scenario or list(SCENARIOS)
     frames: dict[tuple[str, str], list[FrameReport]] = {}
     starts: dict[tuple[str, str], list[StartReport]] = {}
-    for run in range(args.runs):
-        for name, variant in variants.items():
-            print(f"run {run + 1}: {name}", flush=True)
-            flash(variant)
-            wait_ready()
-            for game in dict.fromkeys(SCENARIOS[s].game for s in scenarios):
-                install(variant, game)
+    for name, variant in variants.items():
+        flash(variant)
+        wait_ready()
+        for game in dict.fromkeys(SCENARIOS[s].game for s in scenarios):
+            install(variant, game)
+        for run in range(args.runs):
+            print(f"{name}: run {run + 1}", flush=True)
             for s in scenarios:
                 result = measure(SCENARIOS[s], play(SCENARIOS[s]))
                 if isinstance(result, StartReport):

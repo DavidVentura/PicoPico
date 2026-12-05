@@ -1,7 +1,14 @@
 #include <string.h>
 #include "driver/uart.h"
+#include "esp_cpu.h"
 #include "esp_heap_caps.h"
+#include "esp_intr_alloc.h"
+#include "esp_ipc.h"
+#include "esp_memory_utils.h"
+#include "soc/soc.h"
 #include "esp_rom_sys.h"
+#include "xtensa_context.h"
+#include "xtensa/specreg.h"
 #include "soc/dport_reg.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -34,7 +41,15 @@
 //                           then the runtime's pool and table placement (rt_debug_pool), then "heap end"
 //   tasks                   print each task: "task NAME core C prio P stack-free B", then "tasks end"
 //   prof on|off             sample where the game's core spends its time; off prints "prof ADDR COUNT" per
-//                           sampled instruction, then "prof end" (scripts/esp_console.py names the functions)
+//                           sampled instruction, then the sampled call stacks, then "prof end"
+//                           (scripts/esp_console.py names the functions):
+//                             prof stacks N lost L
+//                             prof stack COUNT END KEEP ADDR...
+//                           one line per distinct stack, sorted from the root: the first KEEP frames are the
+//                           previous line's first KEEP, then ADDR... the rest towards the interrupted instruction,
+//                           which is last; every other ADDR is a call instruction. END is c when the walk reached
+//                           the task's first frame, t when it stopped at the depth limit, b when a frame didn't
+//                           look like one
 //   shot                    print the screen: "shot:" and the palette's 16 rgb565 colors, then one line of hex
 //                           per row (two pixels per byte, low nibble first), then "shot end"
 //   speaker tone HZ         a pure sine instead of the cart's sound; 0 returns to the cart
@@ -125,6 +140,8 @@ typedef struct {
 } ProfBucket;
 static ProfBucket* prof_buckets;
 static volatile bool prof_running;
+// the task that stopped the sampler, waiting for its last samples
+static TaskHandle_t prof_stopper;
 static uint32_t prof_samples, prof_lost;
 
 static void prof_record(uint32_t pc) {
@@ -140,6 +157,111 @@ static void prof_record(uint32_t pc) {
     prof_lost++;
 }
 
+// The game core's call stacks, from a timer interrupt on that core: its PC read from the other core can't say who
+// called what. The interrupt runs at level 3, above the tick and the other level-1 interrupts, so it also catches
+// their handlers; critical sections mask it, and those samples land just after the section. Level 3 still runs C
+// handlers, where 4 and up would need assembly. It isn't an IRAM interrupt, so it stays masked while the flash
+// cache is off, which is also when its PSRAM buffer can't be reached.
+#if !CONFIG_FREERTOS_INTERRUPT_BACKTRACE
+#error "the stack sampler finds the interrupted context in EXCSAVE_3, which the vectors only keep for interrupt backtraces"
+#endif
+#if CONFIG_FREERTOS_CORETIMER_1
+#error "the stack sampler's timer is CCOMPARE1, which FreeRTOS takes for its tick"
+#endif
+#define PROF_STACK_HZ 1000
+#define PROF_STACK_DEPTH 32
+// a record per sample: a header word, then the stack's PCs from the interrupted instruction outwards; 1 MB holds
+// about ten seconds of the deepest stacks
+#define PROF_STACK_WORDS (256 * 1024)
+#define PROF_STACK_DEPTH_MASK 0xff
+#define PROF_STACK_TRUNCATED 0x100
+#define PROF_STACK_BROKEN 0x200
+// The interrupt writes its records to a ring in internal RAM, which the sampler task on the other core moves to
+// PSRAM: written straight to PSRAM, each record's cache misses were the larger part of the interrupt's time. The
+// sampler task drains it every batch and tick, about every 20 ms, which at 1 kHz is 20 records of at most
+// 1 + PROF_STACK_DEPTH words.
+#define PROF_RING_WORDS 2048
+_Static_assert((PROF_RING_WORDS & (PROF_RING_WORDS - 1)) == 0, "ring positions wrap by masking");
+static uint32_t* prof_ring;
+// free-running word counts: the interrupt only moves the head, the sampler task only the tail
+static volatile uint32_t prof_ring_head, prof_ring_tail;
+static uint32_t prof_ring_lost;
+static uint32_t* prof_stacks;
+static uint32_t prof_stack_used, prof_stack_samples, prof_stack_lost;
+static uint32_t prof_stack_period, prof_stack_rng;
+static intr_handle_t prof_stack_intr;
+
+static void IRAM_ATTR prof_stack_tick(void* arg) {
+    uint32_t r = prof_stack_rng;
+    r ^= r << 13;
+    r ^= r >> 17;
+    r ^= r << 5;
+    prof_stack_rng = r;
+    // a period spread around its mean keeps the samples from locking onto the tick, the frame pacing or anything
+    // else that runs off the same clock; writing CCOMPARE1 also acknowledges the interrupt
+    uint32_t next = esp_cpu_get_cycle_count() + prof_stack_period / 2 + (uint32_t)(((uint64_t)r * prof_stack_period) >> 32);
+    __asm__ volatile("wsr %0, %1\n rsync" ::"r"(next), "i"(CCOMPARE_1));
+    uint32_t head = prof_ring_head;
+    if (head - prof_ring_tail + 1 + PROF_STACK_DEPTH > PROF_RING_WORDS) {
+        prof_ring_lost++;
+        return;
+    }
+    // the level-3 vector leaves the interrupted context's frame here, on that context's own stack, after
+    // spilling its register windows there, so every caller's return address and stack pointer is in memory
+    const XtExcFrame* frame;
+    __asm__ volatile("rsr %0, %1" : "=r"(frame) : "i"(EXCSAVE_3));
+    prof_ring[(head + 1) % PROF_RING_WORDS] = frame->pc;
+    uint32_t depth = 1, end = 0;
+    // the walk esp_backtrace_get_next_frame makes, without its call and out-of-line esp_ptr_executable per frame,
+    // which cost more than the walk itself. Below each stack pointer, the spilled base save area holds the
+    // caller's return address and stack pointer. A task's first frame returns to 0; an interrupted handler's
+    // chain goes on through its dispatcher, which the vectors make look like a call from the instruction the
+    // interrupt stopped, into that stack.
+    uint32_t sp = frame->a1, ret = frame->a0;
+    while (ret != 0) {
+        if (depth == PROF_STACK_DEPTH) {
+            end = PROF_STACK_TRUNCATED;
+            break;
+        }
+        // the top two bits are the caller's window size; the call instruction ends just before the return address
+        uint32_t pc = ((ret & 0x3fffffff) | 0x40000000) - 3;
+        bool code = (pc >= SOC_IROM_LOW && pc < SOC_IROM_HIGH) || (pc >= SOC_IRAM_LOW && pc < SOC_IRAM_HIGH) ||
+                    (pc >= SOC_IROM_MASK_LOW && pc < SOC_IROM_MASK_HIGH);
+        // reading only below a stack pointer that is in internal RAM keeps a bad frame from faulting
+        if (!code || !esp_stack_ptr_is_sane(sp)) {
+            end = PROF_STACK_BROKEN;
+            break;
+        }
+        prof_ring[(head + 1 + depth++) % PROF_RING_WORDS] = pc;
+        ret = ((const uint32_t*)sp)[-4];
+        sp = ((const uint32_t*)sp)[-3];
+    }
+    prof_ring[head % PROF_RING_WORDS] = depth | end;
+    // the record is in memory before the sampler task can see it
+    __asm__ volatile("memw" ::: "memory");
+    prof_ring_head = head + 1 + depth;
+}
+
+static void prof_stack_drain() {
+    uint32_t tail = prof_ring_tail;
+    uint32_t head = prof_ring_head;
+    __asm__ volatile("memw" ::: "memory");
+    while (tail != head) {
+        uint32_t words = 1 + (prof_ring[tail % PROF_RING_WORDS] & PROF_STACK_DEPTH_MASK);
+        if (prof_stack_used + words > PROF_STACK_WORDS) {
+            prof_stack_lost++;
+        } else {
+            for (uint32_t k = 0; k < words; k++) prof_stacks[prof_stack_used + k] = prof_ring[(tail + k) % PROF_RING_WORDS];
+            prof_stack_used += words;
+            prof_stack_samples++;
+        }
+        tail += words;
+    }
+    // the records are copied before the interrupt can write over them
+    __asm__ volatile("memw" ::: "memory");
+    prof_ring_tail = tail;
+}
+
 static void prof_task(void* arg) {
     while (prof_running) {
         for (int i = 0; i < 200; i++) {
@@ -147,31 +269,109 @@ static void prof_task(void* arg) {
             prof_samples++;
             esp_rom_delay_us(50);
         }
+        prof_stack_drain();
         // the other tasks on this core, and its idle task, get their turn
         vTaskDelay(1);
     }
+    // prof_stop has taken the interrupt off the game core by now
+    prof_stack_drain();
+    xTaskNotifyGive(prof_stopper);
     vTaskDelete(NULL);
+}
+
+
+// the interrupt is allocated on, and freed from, the core that calls these
+static void prof_stack_attach(void* arg) {
+    __asm__ volatile("wsr %0, %1\n rsync" ::"r"(esp_cpu_get_cycle_count() + prof_stack_period), "i"(CCOMPARE_1));
+    ESP_ERROR_CHECK(esp_intr_alloc(ETS_INTERNAL_TIMER1_INTR_SOURCE, ESP_INTR_FLAG_LEVEL3, prof_stack_tick, NULL, &prof_stack_intr));
+}
+
+static void prof_stack_detach(void* arg) {
+    ESP_ERROR_CHECK(esp_intr_free(prof_stack_intr));
+}
+
+// root first, so that stacks sharing callers sort together and each line repeats little of the one before it
+static int prof_stack_compare(const void* a, const void* b) {
+    const uint32_t* x = &prof_stacks[*(const uint32_t*)a];
+    const uint32_t* y = &prof_stacks[*(const uint32_t*)b];
+    uint32_t dx = x[0] & PROF_STACK_DEPTH_MASK, dy = y[0] & PROF_STACK_DEPTH_MASK;
+    for (uint32_t i = 0; i < dx && i < dy; i++) {
+        if (x[dx - i] != y[dy - i]) return x[dx - i] < y[dy - i] ? -1 : 1;
+    }
+    if (x[0] != y[0]) return x[0] < y[0] ? -1 : 1;
+    return 0;
+}
+
+static void prof_stack_print() {
+    printf("prof stacks %lu lost %lu\n", (unsigned long)prof_stack_samples, (unsigned long)(prof_ring_lost + prof_stack_lost));
+    if (prof_stack_samples == 0) return;
+    uint32_t* order = heap_caps_malloc(prof_stack_samples * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
+    if (order == NULL) {
+        printf("console: no memory to sort the stacks\n");
+        return;
+    }
+    for (uint32_t i = 0, offset = 0; i < prof_stack_samples; i++) {
+        order[i] = offset;
+        offset += 1 + (prof_stacks[offset] & PROF_STACK_DEPTH_MASK);
+    }
+    qsort(order, prof_stack_samples, sizeof(uint32_t), prof_stack_compare);
+    // static: the console task's stack is small
+    static char line[32 + 9 * PROF_STACK_DEPTH];
+    const uint32_t* previous = NULL;
+    for (uint32_t i = 0; i < prof_stack_samples;) {
+        uint32_t run = 1;
+        while (i + run < prof_stack_samples && prof_stack_compare(&order[i], &order[i + run]) == 0) run++;
+        const uint32_t* stack = &prof_stacks[order[i]];
+        uint32_t depth = stack[0] & PROF_STACK_DEPTH_MASK;
+        uint32_t keep = 0;
+        if (previous != NULL) {
+            uint32_t previous_depth = previous[0] & PROF_STACK_DEPTH_MASK;
+            while (keep < depth && keep < previous_depth && stack[depth - keep] == previous[previous_depth - keep]) keep++;
+        }
+        char end = stack[0] & PROF_STACK_TRUNCATED ? 't' : stack[0] & PROF_STACK_BROKEN ? 'b' : 'c';
+        int n = sprintf(line, "prof stack %lu %c %lu", (unsigned long)run, end, (unsigned long)keep);
+        for (uint32_t k = depth - keep; k >= 1; k--) n += sprintf(line + n, " %08lx", (unsigned long)stack[k]);
+        printf("%s\n", line);
+        previous = stack;
+        i += run;
+    }
+    free(order);
 }
 
 static void prof_start() {
     if (prof_running) return;
     // samples go to PSRAM: they are written far less often than the game touches internal RAM
     prof_buckets = heap_caps_calloc(PROF_SLOTS, sizeof(ProfBucket), MALLOC_CAP_SPIRAM);
-    if (prof_buckets == NULL) {
+    prof_stacks = heap_caps_malloc(PROF_STACK_WORDS * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
+    prof_ring = heap_caps_malloc(PROF_RING_WORDS * sizeof(uint32_t), MALLOC_CAP_INTERNAL);
+    if (prof_buckets == NULL || prof_stacks == NULL || prof_ring == NULL) {
         printf("console: no memory for profiling\n");
+        free(prof_buckets);
+        free(prof_stacks);
+        free(prof_ring);
+        prof_buckets = NULL;
+        prof_stacks = NULL;
+        prof_ring = NULL;
         return;
     }
     prof_samples = prof_lost = 0;
+    prof_stack_used = prof_stack_samples = prof_stack_lost = 0;
+    prof_ring_head = prof_ring_tail = prof_ring_lost = 0;
+    prof_stack_period = esp_rom_get_cpu_ticks_per_us() * (1000000 / PROF_STACK_HZ);
+    prof_stack_rng = esp_cpu_get_cycle_count() | 1;
     DPORT_REG_SET_BIT(DPORT_APP_CPU_RECORD_CTRL_REG, DPORT_APP_CPU_PDEBUG_ENABLE | DPORT_APP_CPU_RECORD_ENABLE);
     prof_running = true;
     xTaskCreatePinnedToCore(prof_task, "prof", 2048, NULL, 1, NULL, SYSTEM_CORE);
+    ESP_ERROR_CHECK(esp_ipc_call_blocking(GAME_CORE, prof_stack_attach, NULL));
 }
 
 static void prof_stop() {
     if (!prof_running) return;
+    ESP_ERROR_CHECK(esp_ipc_call_blocking(GAME_CORE, prof_stack_detach, NULL));
+    prof_stopper = xTaskGetCurrentTaskHandle();
     prof_running = false;
     // the sampler finishes its batch and exits
-    vTaskDelay(pdMS_TO_TICKS(50));
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     DPORT_REG_CLR_BIT(DPORT_APP_CPU_RECORD_CTRL_REG, DPORT_APP_CPU_RECORD_ENABLE);
     printf("prof samples %lu lost %lu\n", (unsigned long)prof_samples, (unsigned long)prof_lost);
     // the cart's symbols are in its own ELF, which scripts/esp_console.py needs named and placed
@@ -180,9 +380,14 @@ static void prof_stop() {
     for (uint32_t i = 0; i < PROF_SLOTS; i++) {
         if (prof_buckets[i].count) printf("prof %08lx %lu\n", (unsigned long)prof_buckets[i].pc, (unsigned long)prof_buckets[i].count);
     }
+    prof_stack_print();
     printf("prof end\n");
     free(prof_buckets);
     prof_buckets = NULL;
+    free(prof_stacks);
+    prof_stacks = NULL;
+    free(prof_ring);
+    prof_ring = NULL;
 }
 
 static void console_install(char* args) {

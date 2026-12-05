@@ -3,7 +3,9 @@
 Each argument is a command sent as one line, except:
   sleep SECONDS     waits while showing the output
   shot FILE.png     asks for the screen and saves it
-  profile SECONDS   samples the game's core for that long, then prints where the time went by function;
+  profile SECONDS   samples the game's core for that long, then prints where the time went by function, then
+                    from the sampled call stacks, each function's time with and without its callees, the call tree
+                    and the hottest call chains;
                     with --detail FUNCTION, also that function's hot source lines and instructions
   install FILE [GAME]
                     sends a cart file (scripts/cart_file.py) to the console's cart store, named after the file, as
@@ -20,6 +22,16 @@ from pathlib import Path
 
 import serial
 
+from profile_stacks import (
+    ProfileDump,
+    StackEnd,
+    call_tree,
+    inclusive_time,
+    name_stacks,
+    parse_dump,
+    self_time,
+    tree_lines,
+)
 from profile_symbols import MappedCart, Symbols, by_function
 
 
@@ -58,10 +70,7 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
     port.write(b"prof on\n")
     pump(port, seconds, log)
     port.write(b"prof off\n")
-    samples: dict[int, int] = {}
-    total = 0
-    cart_id: str | None = None
-    page_offset = 0
+    lines: list[str] = []
     # a line per sampled instruction at 115200 baud outlasts any fixed wait, so only a silent console gives up
     deadline = time.time() + 5
     while time.time() < deadline:
@@ -69,27 +78,48 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
         if raw:
             deadline = time.time() + 5
         line = raw.decode("utf-8", "replace").strip()
-        m = re.match(r"prof ([0-9a-f]{8}) (\d+)$", line)
-        if m:
-            samples[int(m.group(1), 16)] = int(m.group(2))
-            continue
-        if line.startswith("prof samples"):
-            total = int(line.split()[2])
-        m = re.match(r"prof cart (\w+) ([0-9a-f]+)$", line)
-        if m:
-            cart_id, page_offset = m.group(1), int(m.group(2), 16)
         if line == "prof end":
             break
-    # the cart's ELF is linked at the start of its window, and the cart runs this far into it
+        # other tasks keep logging while the profile prints
+        if line.startswith("prof "):
+            lines.append(line)
+    else:
+        raise SystemExit("profile: the console stopped before \"prof end\"")
+    dump = parse_dump(lines)
     firmware = Symbols.read(build / "my_project.elf")
-    cart = MappedCart(Symbols.read(build / "esp-idf" / "esp" / f"{cart_id}.elf"), page_offset) if cart_id else None
-    functions = by_function(samples, firmware, cart)
+    # the cart's ELF is linked at the start of its window, and the cart runs this far into it
+    cart = MappedCart(Symbols.read(build / "esp-idf" / "esp" / f"{dump.cart.id}.elf"), dump.cart.page_offset) \
+        if dump.cart else None
+    functions = by_function(dump.pcs, firmware, cart)
     counted = sum(functions.values())
-    print(f"\nprofile: {counted} samples of {total}" + (f", cart {cart_id}" if cart_id else ""))
+    print(f"\nprofile: {counted} samples of {dump.samples}" + (f", cart {dump.cart.id}" if dump.cart else ""))
     for name, count in sorted(functions.items(), key=lambda kv: -kv[1])[:30]:
         print(f"{100 * count / counted:6.2f}%  {name}")
+    print_stacks(dump, firmware, cart)
     for function in details:
-        detail(function, samples, firmware, build / "my_project.elf", counted)
+        detail(function, dump.pcs, firmware, build / "my_project.elf", counted)
+
+
+def print_stacks(dump: ProfileDump, firmware: Symbols, cart: MappedCart | None):
+    total = dump.stack_samples
+    if total == 0:
+        print("\nstacks: no samples")
+        return
+    chains = name_stacks(dump.stacks, firmware, cart)
+    ends = {end: sum(s.count for s in dump.stacks if s.end == end) for end in StackEnd}
+    print(f"\nstacks: {total} samples, {dump.stack_lost} lost; {ends[StackEnd.TRUNCATED]} deeper than the walk, "
+          f"{ends[StackEnd.BROKEN]} ending on an unreadable frame")
+    inclusive = inclusive_time(chains)
+    own = self_time(chains)
+    print("  total    self")
+    for name, count in inclusive.most_common(40):
+        print(f"{100 * count / total:6.2f}%  {100 * own[name] / total:6.2f}%  {name}")
+    print("\ncall tree, callers above callees (functions with at least 1%):")
+    for line in tree_lines(call_tree(chains), total, 0.01):
+        print(line)
+    print("\nhottest call chains:")
+    for chain, count in chains.most_common(15):
+        print(f"{100 * count / total:6.2f}%  {' > '.join(chain)}")
 
 
 def wait_line(port: serial.Serial, prefix: str, seconds: float, log: list[str]) -> str | None:

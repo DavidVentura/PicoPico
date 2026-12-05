@@ -1,0 +1,154 @@
+"""Reads what esp/debug_console.c's profiler prints on `prof off`, and folds its sampled call stacks into time per
+function and per call chain."""
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from enum import Enum
+
+from profile_symbols import MappedCart, Symbols, function_at
+
+
+class StackEnd(Enum):
+    COMPLETE = "c"
+    TRUNCATED = "t"
+    BROKEN = "b"
+
+
+@dataclass(frozen=True)
+class SampledStack:
+    count: int
+    end: StackEnd
+    # root first; the last is the interrupted instruction, every other one a call instruction
+    frames: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class CartPlacement:
+    id: str
+    page_offset: int
+
+
+@dataclass(frozen=True)
+class ProfileDump:
+    pcs: dict[int, int]
+    samples: int
+    lost: int
+    cart: CartPlacement | None
+    stacks: list[SampledStack]
+    stack_samples: int
+    stack_lost: int
+
+
+SAMPLES = re.compile(r"prof samples (\d+) lost (\d+)$")
+CART = re.compile(r"prof cart (\w+) ([0-9a-f]+)$")
+PC = re.compile(r"prof ([0-9a-f]{8}) (\d+)$")
+STACKS = re.compile(r"prof stacks (\d+) lost (\d+)$")
+STACK = re.compile(r"prof stack (\d+) ([ctb]) (\d+)((?: [0-9a-f]{8})*)$")
+
+
+def parse_dump(lines: list[str]) -> ProfileDump:
+    """The dump's "prof ..." lines, up to but not including "prof end"."""
+    pcs: dict[int, int] = {}
+    samples = lost = stack_samples = stack_lost = None
+    cart = None
+    stacks: list[SampledStack] = []
+    previous: tuple[int, ...] = ()
+    for line in lines:
+        if m := PC.match(line):
+            pcs[int(m.group(1), 16)] = int(m.group(2))
+        elif m := STACK.match(line):
+            keep = int(m.group(3))
+            if keep > len(previous):
+                raise ValueError(f"'{line}' keeps more frames than the stack before it has")
+            frames = previous[:keep] + tuple(int(a, 16) for a in m.group(4).split())
+            if not frames:
+                raise ValueError(f"'{line}' has no frames")
+            stacks.append(SampledStack(int(m.group(1)), StackEnd(m.group(2)), frames))
+            previous = frames
+        elif m := SAMPLES.match(line):
+            samples, lost = int(m.group(1)), int(m.group(2))
+        elif m := STACKS.match(line):
+            stack_samples, stack_lost = int(m.group(1)), int(m.group(2))
+        elif m := CART.match(line):
+            cart = CartPlacement(m.group(1), int(m.group(2), 16))
+        else:
+            raise ValueError(f"not a profiler line: '{line}'")
+    if samples is None or stack_samples is None:
+        raise ValueError("the dump lacks its sample counts")
+    if sum(s.count for s in stacks) != stack_samples:
+        raise ValueError(f"the stacks add up to {sum(s.count for s in stacks)} samples, not {stack_samples}")
+    return ProfileDump(pcs, samples, lost, cart, stacks, stack_samples, stack_lost)
+
+
+# stands in for the callers a stack doesn't reach, so that it doesn't pass for one that starts where it stops
+END_MARKERS = {StackEnd.TRUNCATED: "[deeper]", StackEnd.BROKEN: "[unreadable frame]"}
+
+Chain = tuple[str, ...]
+
+
+def name_stacks(stacks: list[SampledStack], firmware: Symbols, cart: MappedCart | None) -> Counter[Chain]:
+    """Samples per call chain of function names, root first."""
+    chains: Counter[Chain] = Counter()
+    for stack in stacks:
+        names = tuple(function_at(pc, firmware, cart) for pc in stack.frames)
+        marker = END_MARKERS.get(stack.end)
+        chains[(marker,) + names if marker else names] += stack.count
+    return chains
+
+
+def self_time(chains: Counter[Chain]) -> Counter[str]:
+    """Samples per function that was running when sampled."""
+    leaves: Counter[str] = Counter()
+    for chain, count in chains.items():
+        leaves[chain[-1]] += count
+    return leaves
+
+
+def inclusive_time(chains: Counter[Chain]) -> Counter[str]:
+    """Samples with each function anywhere on the stack; a recursive function counts once per sample."""
+    totals: Counter[str] = Counter()
+    for chain, count in chains.items():
+        for name in set(chain) - set(END_MARKERS.values()):
+            totals[name] += count
+    return totals
+
+
+@dataclass
+class CallTree:
+    count: int = 0
+    children: dict[str, "CallTree"] = field(default_factory=dict)
+
+
+def call_tree(chains: Counter[Chain]) -> CallTree:
+    """The chains merged from their roots: each node's count is the samples that passed through it."""
+    root = CallTree()
+    for chain, count in chains.items():
+        root.count += count
+        node = root
+        for name in chain:
+            node = node.children.setdefault(name, CallTree())
+            node.count += count
+    return root
+
+
+def tree_lines(tree: CallTree, total: int, threshold: float) -> list[str]:
+    """The tree's nodes holding at least threshold of all samples, indented under their callers. A chain of nodes
+    that each have one such child stays on one line, so a deep but unbranching path doesn't run off the screen."""
+    lines: list[str] = []
+
+    def visit(name: str, node: CallTree, depth: int):
+        path = [name]
+        while True:
+            kept = [(n, c) for n, c in node.children.items() if c.count >= threshold * total]
+            if len(kept) != 1 or kept[0][1].count != node.count:
+                break
+            name, node = kept[0]
+            path.append(name)
+        lines.append(f"{100 * node.count / total:6.2f}%  {'  ' * depth}{' > '.join(path)}")
+        for child_name, child in sorted(kept, key=lambda kv: -kv[1].count):
+            visit(child_name, child, depth + 1)
+
+    for name, node in sorted(tree.children.items(), key=lambda kv: -kv[1].count):
+        if node.count >= threshold * total:
+            visit(name, node, 0)
+    return lines

@@ -665,7 +665,7 @@ static void check_draw_colors(void) {
 // camera, clip, cursor, pal and palt give what they replace, as pico-8's do; carts save and restore with them
 static void check_previous_state_results(void) {
     engine_boot_look();
-    rt_value out[4];
+    rt_value out[4] = {0};
     rt_value camera_args[] = {RT_INT(-3), RT_INT(2)};
     p8_camera(NULL, 0, camera_args, 2);
     p8_camera(out, 2, NULL, 0);

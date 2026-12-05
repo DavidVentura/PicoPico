@@ -705,6 +705,24 @@ static void check_previous_state_results(void) {
     engine_boot_look();
 }
 
+// where pico-8's print puts a tab: at multiples of the tab width from x 0, whatever x the print began at
+static void check_tab_stops(void) {
+    engine_boot_look();
+    const struct {
+        const char* text;
+        int16_t x, right;
+    } cases[] = {{"\ta", -1, 4},    {"\ta", -31, 4},  {"\ta", -32, -12}, {"\ta", -60, -28}, {"\ta", 0, 20},
+                 {"\ta", 15, 20},   {"\ta", 16, 36},  {"ab\tc", 3, 20},  {"\ta\tb", 1, 36},
+                 {"\x06s3\tc", 2, 16}};
+    for (uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        rt_value args[] = {rt_str_new((const uint8_t*)cases[i].text, strlen(cases[i].text)), RT_INT(cases[i].x),
+                           RT_INT(0), RT_INT(7)};
+        assert(p8_print_at(args, 4) == RT_INT(cases[i].right).num.bits);
+        rt_release(&args[0]);
+    }
+    engine_boot_look();
+}
+
 // a custom font's per-glyph adjustments, as pico-8 draws them: glyph a (width 6) is 2 narrower, b 1 wider and a
 // pixel higher, and \^x's width is adjusted too
 static void check_custom_font_adjustments(void) {
@@ -763,6 +781,7 @@ int main(void) {
     check_cart_clock();
     check_previous_state_results();
     check_custom_font_adjustments();
+    check_tab_stops();
     check_shape_default_color_keeps_secondary();
     check_frame_schedule();
     check_tline_rows();

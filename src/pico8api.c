@@ -709,7 +709,9 @@ PrintEnd _print(const char* text, uint16_t len, int16_t x, int16_t y, int16_t pa
                 while (i < len && s[i] != ' ') i++;
                 break;
             case 8: ps.x -= glyph_width(&ps, ' ') * ps.scale_x; break;           // \b
-            case 9: ps.x = ps.home_x + ((ps.x - ps.home_x) / ps.tab_w + 1) * ps.tab_w; break;
+            // \t: the stops are multiples of the tab width from x 0, not from where the print began, and the
+            // division truncates, so every x from -2 widths up to 0 goes to 0
+            case 9: ps.x = (ps.x + ps.tab_w) / ps.tab_w * ps.tab_w; break;
             case 10: ps.x = ps.home_x; ps.y += line_height(&ps); break;
             case 11: {                                                             // \v: decorates the last glyph
                 if (i + 1 >= len) return print_end(&ps);

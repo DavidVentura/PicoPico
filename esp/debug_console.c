@@ -40,6 +40,8 @@
 //   heap                    print the used heap blocks by size class, internal and PSRAM, with the largest of each,
 //                           then the runtime's pool and table placement (rt_debug_pool), then "heap end"
 //   tasks                   print each task: "task NAME core C prio P stack-free B", then "tasks end"
+//   ping                    answers "pong": scripts/esp_console.py sends it after changing the baud rate, until the
+//                           console answers at the new rate
 //   prof init               prof on for the next cart's start only: recording begins as the cart before it stops
 //                           and ends when its _init returns, and prof off prints it. For a game's start, before
 //                           running it; for a load(), before the cart loads.
@@ -438,6 +440,10 @@ void profile_cart_started(void) {
     printf("prof: stopped recording at the end of _init\n");
 }
 
+// what install receives before it acknowledges; scripts/esp_console.py sends the same
+#define INSTALL_CHUNK 4096
+_Static_assert(INSTALL_CHUNK <= 8192, "a chunk fits in the UART driver's receive buffer");
+
 static void console_install(char* args) {
     char* id = strtok(args, " ");
     char* game = strtok(NULL, " ");
@@ -456,11 +462,18 @@ static void console_install(char* args) {
     }
     // the sender waits for this, so no byte arrives before there's somewhere to put it
     printf("install: ready\n");
+    // A chunk at a time, each acknowledged before the sender goes on, so the driver's buffer never holds more than
+    // one: there's no flow control on the wires, and a stream that outran this task would lose bytes.
     uint32_t got = 0;
     while (got < size) {
-        int n = uart_read_bytes(CONSOLE_UART, file + got, size - got, pdMS_TO_TICKS(3000));
-        if (n <= 0) break;
-        got += n;
+        uint32_t chunk_end = MIN(got + INSTALL_CHUNK, size);
+        while (got < chunk_end) {
+            int n = uart_read_bytes(CONSOLE_UART, file + got, chunk_end - got, pdMS_TO_TICKS(3000));
+            if (n <= 0) break;
+            got += n;
+        }
+        if (got < chunk_end) break;
+        printf("install: have %lu\n", (unsigned long)got);
     }
     if (got < size) {
         printf("install: got %lu of %lu bytes\n", (unsigned long)got, (unsigned long)size);
@@ -624,6 +637,10 @@ static void console_command(char* line) {
         console_install(line + 8);
         return;
     }
+    if (strcmp(line, "ping") == 0) {
+        printf("pong\n");
+        return;
+    }
     if (strncmp(line, "baud ", 5) == 0) {
         uint32_t rate = strtoul(line + 5, NULL, 10);
         if (rate < 9600 || rate > 2000000) {
@@ -635,6 +652,9 @@ static void console_command(char* line) {
         fflush(stdout);
         uart_wait_tx_done(CONSOLE_UART, pdMS_TO_TICKS(100));
         ESP_ERROR_CHECK(uart_set_baudrate(CONSOLE_UART, rate));
+        // what arrived while the two ends were at different rates is garbage; the sender pings at the new rate
+        // until it's answered, which is when both have switched
+        uart_flush_input(CONSOLE_UART);
         return;
     }
     if (strncmp(line, "remove ", 7) == 0) {
@@ -770,8 +790,10 @@ static void console_task(void* arg) {
 
 void debug_console_start() {
     // the driver makes reads block; output keeps going through the same UART
-    // room for a cart file's bytes to wait while the console is busy
-    ESP_ERROR_CHECK(uart_driver_install(CONSOLE_UART, 8192, 0, 0, NULL, 0));
+    // room for a cart file's bytes to wait while the console is busy. The interrupt runs from IRAM, so flash
+    // operations, which turn the flash cache off, don't hold it off: at 921600 baud the UART's 128-byte FIFO
+    // overflows within 1.4 ms, and a cart sent while the menu reads a label from flash would lose bytes.
+    ESP_ERROR_CHECK(uart_driver_install(CONSOLE_UART, 8192, 0, 0, NULL, ESP_INTR_FLAG_IRAM));
     // downloads run here, and the HTTP client and the catalogue's parser need the room
     xTaskCreatePinnedToCore(console_task, "console", 6144, NULL, 1, NULL, SYSTEM_CORE);
 }

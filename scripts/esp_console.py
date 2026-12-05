@@ -142,15 +142,25 @@ def wait_line(port: serial.Serial, prefix: str, seconds: float, log: list[str]) 
 
 # what cart transfers switch to; the console talks at 115200 otherwise
 TRANSFER_BAUD = 921600
+# what the console's install receives before it acknowledges (esp/debug_console.c)
+INSTALL_CHUNK = 4096
 
 
 def set_baud(port: serial.Serial, rate: int, log: list[str]) -> bool:
     port.write(f"baud {rate}\n".encode())
-    if wait_line(port, "baud:", 5, log) is None:
+    if wait_line(port, f"baud: {rate}", 5, log) is None:
         print(f"baud: the console didn't switch to {rate}")
         return False
     port.baudrate = rate
-    return True
+    # The two ends switch at different moments, and the console drops what arrives in between, so a ping at the new
+    # rate is repeated until it's answered; a newline first ends any garbage the console took for a command.
+    for _ in range(20):
+        port.write(b"\nping\n")
+        if wait_line(port, "pong", 0.1, log):
+            port.reset_input_buffer()
+            return True
+    print(f"baud: no answer from the console at {rate}")
+    return False
 
 
 def install(port: serial.Serial, carts: list[tuple[Path, str]], log: list[str]) -> bool:
@@ -171,9 +181,16 @@ def send_cart(port: serial.Serial, path: Path, game: str, log: list[str]) -> boo
         print("install: the console didn't get ready")
         return False
     start = time.time()
-    port.write(data)
-    port.flush()
-    # what the console says once it's placed the cart: sending takes about 1s per 90KB
+    # a chunk at a time, as the console acknowledges them: there's no flow control on the wires
+    for sent in range(0, len(data), INSTALL_CHUNK):
+        chunk = data[sent:sent + INSTALL_CHUNK]
+        port.write(chunk)
+        have = f"install: have {sent + len(chunk)}"
+        reply = wait_line(port, "install:", 5, log)
+        if reply != have:
+            print(f"install: {reply or 'no answer'} after sending {sent + len(chunk)} of {len(data)} bytes")
+            return False
+    # what the console says once it's placed the cart
     result = wait_line(port, "install:", 30, log)
     if result is None:
         print("install: no answer from the console")

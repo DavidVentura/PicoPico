@@ -75,7 +75,7 @@ static void convert_strip(uint8_t* strip, uint8_t first_line, ConvertPath path) 
         for (uint8_t y = 0; y < STRIP_LINES; y++) {
             uint8_t* out = &strip[y * SCREEN_WIDTH * 2];
             for (uint8_t x = 0; x < SCREEN_WIDTH; x++) {
-                color_t c = palette_snapshot[shown_pixel(frame_snapshot, presentation_snapshot, x, first_line + y)];
+                color_t c = shown_color(frame_snapshot, presentation_snapshot, palette_snapshot, x, first_line + y);
                 out[x * 2] = c >> 8;
                 out[x * 2 + 1] = c & 0xFF;
             }
@@ -525,7 +525,9 @@ void put_buffer(void *pvParameters)
         // uint64_t frame_start_time = now();
 
         int64_t frame_start = esp_timer_get_time();
-        ConvertPath path = presentation_snapshot.screen_mode != 0 || presentation_snapshot.pointer ? CONVERT_PER_PIXEL : CONVERT_PACKED;
+        const ConsoleArea console = presentation_snapshot.console;
+        bool plain = presentation_snapshot.screen_mode == 0 && !presentation_snapshot.pointer && console.x0 >= console.x1;
+        ConvertPath path = plain ? CONVERT_PACKED : CONVERT_PER_PIXEL;
         int64_t convert_us = 0, spi_wait_us = 0;
         xSemaphoreTake(display_lock, portMAX_DELAY);
         send_frame_begin(&dev);

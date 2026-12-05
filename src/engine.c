@@ -55,6 +55,14 @@ void engine_boot_look(void) {
     palettes_reset();
 }
 
+// for the console drawing over a cart's frame: it draws as at boot, while the frame keeps the cart's screen palette
+void engine_console_look(void) {
+    uint8_t shown[16];
+    memcpy(shown, screen_palette, sizeof(shown));
+    engine_boot_look();
+    for (uint8_t i = 0; i < 16; i++) screen_color_set(i, shown[i]);
+}
+
 // the registers at 0x5f20-0x5f7f this engine keeps in memory, as pico-8 boots with them: zero but for where the
 // sprite sheet, screen and map are placed, the map's width and the bitplane mask
 static void memory_registers_boot(void) {
@@ -166,8 +174,14 @@ Mouse mouse_read(void) {
     return (Mouse){pointer.x2 / 2, pointer.y2 / 2, pointer.buttons};
 }
 
+static ConsoleArea console_area;
+
+void console_area_set(ConsoleArea area) {
+    console_area = area;
+}
+
 Presentation presentation_now(void) {
-    return (Presentation){drawstate.screen_mode, pointer_active(), pointer.x2 / 2, pointer.y2 / 2};
+    return (Presentation){drawstate.screen_mode, pointer_active(), pointer.x2 / 2, pointer.y2 / 2, console_area};
 }
 
 static void pointer_move(void) {

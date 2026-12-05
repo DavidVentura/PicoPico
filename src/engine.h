@@ -32,11 +32,20 @@ Mouse mouse_read(void);
 typedef enum { INPUT_CART, INPUT_CONSOLE } InputOwner;
 void input_owner_set(InputOwner owner);
 
-// what turns the screen into what's shown: pico-8's screen mode, and the mouse pointer when the d-pad drives one
+// The part of the screen the console drew over the cart's frame, like the pause menu's box, which shows in pico-8's
+// own colors while the frame around it keeps the cart's screen palette. Empty when x0 >= x1.
+typedef struct {
+    uint8_t x0, y0, x1, y1;
+} ConsoleArea;
+void console_area_set(ConsoleArea area);
+
+// what turns the screen into what's shown: pico-8's screen mode, the mouse pointer when the d-pad drives one, and
+// what the console drew over the frame
 typedef struct {
     uint8_t screen_mode;
     bool pointer;
     uint8_t pointer_x, pointer_y;
+    ConsoleArea console;
 } Presentation;
 Presentation presentation_now(void);
 void draw_state_reset(void);
@@ -57,6 +66,7 @@ typedef enum { MEMORY_CLEARED, MEMORY_KEPT } StartingMemory;
 void engine_reset_cart(StartingMemory memory);
 // drawing state, palettes and transparency as at boot, for the console's own screens
 void engine_boot_look(void);
+void engine_console_look(void);
 // hides the buttons held now from everything that reads input, until each is released
 void input_ignore_held(void);
 //static inline void put_pixel(uint8_t x, uint8_t y, const color_t p);

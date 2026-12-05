@@ -163,10 +163,10 @@ static ConsoleLine menu_entry_line(const MenuEntry* entry) {
     assert(false);
 }
 
-static void menu_draw(const MenuEntries* e, uint8_t selected) {
+static ConsoleBox menu_draw(const MenuEntries* e, uint8_t selected) {
     ConsoleLine lines[MENU_ITEM_SLOTS + 6];
     for (uint8_t i = 0; i < e->count; i++) lines[i] = menu_entry_line(&e->entries[i]);
-    console_box(lines, e->count, selected);
+    return console_box(lines, e->count, selected);
 }
 
 // the cart's drawing state, which the menu sets aside to draw as the console does at boot
@@ -224,9 +224,13 @@ static void pause_menu_run(void) {
         MenuEntries entries = menu_entries(menu_items, handoff.breadcrumb_cart != NULL, page);
         selected = MIN(selected, entries.count - 1);
         memcpy(frontbuffer, frozen, sizeof(frontbuffer));
-        engine_boot_look();
-        menu_draw(&entries, selected);
+        // the frame behind the menu keeps the cart's colors; the box shows in pico-8's own, as it does there
+        engine_console_look();
+        ConsoleBox box = menu_draw(&entries, selected);
+        console_area_set((ConsoleArea){box.x, box.y, box.x + box.width, box.y + box.height});
         frame_present();
+        // only the frame just presented has the box; anything the cart's callbacks show doesn't
+        console_area_set((ConsoleArea){0});
         MenuStep step = menu_step(&entries, page, selected, nav_read(buttons_frame));
         selected = step.selected;
         outcome = step.outcome;

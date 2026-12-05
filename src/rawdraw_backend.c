@@ -153,8 +153,7 @@ void gfx_flip() {
             uint8_t sx = x/UPSCALE_FACTOR;
             uint8_t sy = y/UPSCALE_FACTOR;
 
-            palidx_t idx = shown_pixel(frontbuffer, presentation_now(), sx, sy);
-            color_t color = palette[idx];
+            color_t color = shown_color(frontbuffer, presentation_now(), palette, sx, sy);
 
             r = (color >> 11) << 3;
             g = ((color >> 5) & 0x3f) << 2;

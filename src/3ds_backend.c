@@ -155,8 +155,7 @@ void gfx_flip() {
 	//write pixel data to to texture
     for(uint8_t y=0; y<SCREEN_HEIGHT; y++) {
         for(uint8_t x=0; x<SCREEN_WIDTH; x++){
-            palidx_t idx = shown_pixel(frontbuffer, presentation_now(), x, y);
-	    	color_t color = palette[idx];
+            color_t color = shown_color(frontbuffer, presentation_now(), palette, x, y);
 			pico_pixel_buffer[y*SCREEN_WIDTH+x] = color;
         }
 	}

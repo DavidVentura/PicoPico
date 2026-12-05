@@ -66,7 +66,7 @@ int main() {
     // time() would stand still. Top-level code that loops on flip() runs at 30fps, like pico-8.
     fps = 30;
     ms_delay = 1000 / fps;
-    assert(cart_start());
+    assert(cart_start().started);
     fps = native_cart_has(CART_UPDATE60) ? 60 : 30;
     ms_delay = 1000 / fps;
 

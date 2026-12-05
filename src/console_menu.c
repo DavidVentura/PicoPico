@@ -43,8 +43,16 @@ static ConsoleLine console_line(const char* text, uint8_t color) {
 
 // where a box went, for drawing more in it: line i's text is at x + 12, y + 4 + 8 * i
 typedef struct {
-    int16_t x, y, width;
+    int16_t x, y, width, height;
 } ConsoleBox;
+
+// a word in a small box in the top-left corner, for a moment the console is busy over a cart's frame
+static ConsoleBox console_badge(const char* text) {
+    const int16_t width = 4 * (int16_t)strlen(text) + 5, height = 9;
+    gfx_rectfill(1, 1, width, height, 0);
+    _print(text, strlen(text), 3, 3, 7);
+    return (ConsoleBox){1, 1, width, height};
+}
 
 // a box of lines in the middle of the screen, as wide as its longest, with a marker at the selected one (-1 for none)
 static ConsoleBox console_box(const ConsoleLine* lines, uint8_t count, int8_t selected) {
@@ -60,5 +68,5 @@ static ConsoleBox console_box(const ConsoleLine* lines, uint8_t count, int8_t se
         if (i == selected) _print("\x17", 1, x0 + 4, y, 7);
         _print(lines[i].text, lines[i].len, x0 + 12, y, lines[i].color);
     }
-    return (ConsoleBox){x0, y0, width};
+    return (ConsoleBox){x0, y0, width, height};
 }

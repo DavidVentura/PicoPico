@@ -347,15 +347,28 @@ static const uint8_t POINTER_FILL[] = {0x00, 0x00, 0x02, 0x06, 0x0e, 0x02, 0x00}
 
 static palidx_t screen_pixel(const palidx_t* screen, uint8_t mode, uint8_t x, uint8_t y);
 
+// whether the pointer covers the pixel
+static bool pointer_at(Presentation shown, uint8_t x, uint8_t y) {
+    int16_t px = x - shown.pointer_x, py = y - shown.pointer_y;
+    if (px < 0 || px >= 8 || py < 0 || py >= (int16_t)sizeof(POINTER_OUTLINE)) return false;
+    return ((POINTER_FILL[py] | POINTER_OUTLINE[py]) >> px & 1) != 0;
+}
+
 palidx_t shown_pixel(const palidx_t* screen, Presentation shown, uint8_t x, uint8_t y) {
-    if (shown.pointer) {
+    if (shown.pointer && pointer_at(shown, x, y)) {
         int16_t px = x - shown.pointer_x, py = y - shown.pointer_y;
-        if (px >= 0 && px < 8 && py >= 0 && py < (int16_t)sizeof(POINTER_OUTLINE)) {
-            if (POINTER_FILL[py] >> px & 1) return 7;
-            if (POINTER_OUTLINE[py] >> px & 1) return 0;
-        }
+        return POINTER_FILL[py] >> px & 1 ? 7 : 0;
     }
     return screen_pixel(screen, shown.screen_mode, x, y);
+}
+
+color_t shown_color(const palidx_t* screen, Presentation shown, const color_t screen_colors[16], uint8_t x, uint8_t y) {
+    palidx_t p = shown_pixel(screen, shown, x, y);
+    // the pointer and what the console drew are the console's, which a cart's screen palette doesn't recolor
+    const ConsoleArea a = shown.console;
+    bool console = x >= a.x0 && x < a.x1 && y >= a.y0 && y < a.y1;
+    if (console || (shown.pointer && pointer_at(shown, x, y))) return original_palette[p];
+    return screen_colors[p];
 }
 
 static palidx_t screen_pixel(const palidx_t* screen, uint8_t mode, uint8_t x, uint8_t y) {

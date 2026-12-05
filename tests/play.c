@@ -232,7 +232,7 @@ int main(int argc, char** argv) {
     // that loops on flip() runs at 30fps, like pico-8.
     fps = 30;
     ms_delay = 1000 / fps;
-    assert(cart_start());
+    assert(cart_start().started);
 
     bool update = native_cart_has(CART_UPDATE), update60 = native_cart_has(CART_UPDATE60);
     fps = update60 ? 60 : 30;

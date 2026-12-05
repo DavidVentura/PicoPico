@@ -49,18 +49,37 @@ _Noreturn void cart_end(CartEnd how) {
 
 // the cart the handoff names, from scratch as pico-8 starts one: a clean machine, the cart's data, its
 // top-level code and _init
-static bool cart_start(void) {
+// how long starting took, in ms, by step; loading a cart from another freezes the screen for all of it
+typedef struct {
+    bool started;
+    uint32_t data_ms, code_ms, init_ms;
+} CartStart;
+
+static CartStart cart_start(void) {
     const GameCart* cart = handoff.cart;
+    uint32_t t0 = now();
     engine_reset_cart(handoff.memory);
     // the press that picked the cart
     input_ignore_held();
     printf("Parsing cart %s\n", cart->name);
     cartParser(cart);
     audio_set_active(true);
-    if (!native_cart_load(cart)) return false;
+    uint32_t t1 = now();
+    // mapping its code runs its top-level code too
+    if (!native_cart_load(cart)) return (CartStart){.started = false};
+    uint32_t t2 = now();
     // call _init first, in case _update / _draw are defined then
     if (native_cart_has(CART_INIT)) native_cart_call(CART_INIT);
-    return true;
+    return (CartStart){.started = true, .data_ms = t1 - t0, .code_ms = t2 - t1, .init_ms = now() - t2};
+}
+
+// Loading a cart freezes the screen for a moment, which pico-8 marks with a word in the corner over the last frame.
+static void loading_badge_show(void) {
+    engine_console_look();
+    ConsoleBox badge = console_badge("loading");
+    console_area_set((ConsoleArea){badge.x, badge.y, badge.x + badge.width, badge.y + badge.height});
+    gfx_flip();
+    console_area_set((ConsoleArea){0});
 }
 
 static void cart_stop(void) {
@@ -183,14 +202,20 @@ int pico8_main() {
         handoff_select(cart_at(game));
         // run(), load() and leaving through the pause menu come back here
         CartEnd end = (CartEnd)setjmp(cart_end_jump);
+        if (end == CART_LOAD) loading_badge_show();
+        uint32_t stop_started = now();
         if (end != CART_RUNNING) cart_stop();
         if (end == CART_EXIT) continue;
+        uint32_t stop_ms = now() - stop_started;
         bootup_time = now();
-        if (!cart_start()) {
+        CartStart start = cart_start();
+        if (!start.started) {
             printf("Failed to load the cart!\n");
             return 1;
         }
-        printf("Starting took %" PRIu32 "ms\n", now() - bootup_time);
+        printf("Starting took %" PRIu32 "ms: stopping the last cart %" PRIu32 ", its data %" PRIu32
+               ", code and top-level %" PRIu32 ", _init %" PRIu32 "\n",
+               now() - bootup_time + stop_ms, stop_ms, start.data_ms, start.code_ms, start.init_ms);
         play_frames();
     }
     video_close();

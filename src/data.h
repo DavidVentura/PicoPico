@@ -3,6 +3,15 @@
 #include <assert.h>
 #include <stdint.h>
 #include "fix32.h"
+// On the ESP32 code runs from flash through a 32 KB cache, which a cart's code and the drawing it calls keep
+// filling; a small function a cart calls between them misses it on nearly every branch. This keeps such a function
+// in internal RAM, which doesn't miss.
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#define CACHE_PROOF IRAM_ATTR
+#else
+#define CACHE_PROOF
+#endif
 // this does not include the "General use / extended map" 32KB chunk
 // general use memory, cart data at 0x5e00, and the draw state and hardware registers from 0x5f00, which are
 // kept for peek but mostly not acted on

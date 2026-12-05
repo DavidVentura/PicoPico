@@ -39,6 +39,13 @@ static bool draw_state_held(uint16_t addr) {
            (addr >= 0x5f31 && addr <= 0x5f33) || (addr >= 0x5f3c && addr <= 0x5f3f);
 }
 
+// A byte pico-8 keeps in plain memory, such as a register, for the engine reading or setting it as itself; peek
+// and poke are a cart's, and go through checks for every kind of memory that the engine knows it doesn't need.
+static inline uint8_t* ram_byte(uint16_t addr) {
+    assert(addr >= 0x4300 && addr < 0x6000 && !draw_state_held(addr));
+    return &ram[addr - 0x4300];
+}
+
 static uint8_t draw_state_read(uint16_t addr) {
     uint16_t fraction = (uint16_t)drawstate.fill_value;
     switch (addr) {
@@ -94,7 +101,7 @@ static void draw_state_write(uint16_t addr, uint8_t value) {
     drawstate.fill_transparent = (fraction & 0x8000) != 0;
 }
 
-static uint8_t mem_read(uint16_t addr) {
+static CACHE_PROOF uint8_t mem_read(uint16_t addr) {
     if (addr < 0x2000) {
         // sprite sheet: two pixels per byte, low nibble on the left
         uint16_t pixel = addr * 2;
@@ -131,7 +138,7 @@ static uint8_t mem_read(uint16_t addr) {
     return 0;
 }
 
-static void mem_write(uint16_t addr, uint8_t value) {
+static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
     if (addr < 0x2000) {
         uint16_t pixel = addr * 2;
         graphics.game.sprite_data[pixel] = value & 0x0f;

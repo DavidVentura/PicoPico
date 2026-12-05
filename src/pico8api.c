@@ -95,6 +95,22 @@ static void sprite_colors(uint8_t lut[16], int paletteIdx) {
     }
 }
 
+// The table sprite_colors makes for the draw palette and transparency as they are. Carts draw many sprites and tline
+// pieces between changes to either, so it's made again only when they differ from what it was made from; that's
+// checked rather than counted, as the palette has many writers to keep a count in step with.
+static const uint8_t* draw_colors(void) {
+    static uint8_t made_from_pal[16], made_from_transparent[16] = {SPRITE_TRANSPARENT};
+    static uint8_t lut[16];
+    if (memcmp(made_from_pal, pal_map, sizeof(made_from_pal)) == 0 &&
+        memcmp(made_from_transparent, drawstate.transparent, sizeof(made_from_transparent)) == 0) {
+        return lut;
+    }
+    memcpy(made_from_pal, pal_map, sizeof(made_from_pal));
+    memcpy(made_from_transparent, drawstate.transparent, sizeof(made_from_transparent));
+    sprite_colors(lut, -1);
+    return lut;
+}
+
 void guarded_put_pixel(int16_t x, int16_t y, palidx_t p){
 	if (!clipped(x, y)) put_pixel(x, y, p);
 }
@@ -447,14 +463,14 @@ static uint16_t print_hex(const uint8_t* s, uint16_t len, uint16_t* i, uint8_t d
 static int16_t glyph_width(const PrintState* ps, uint8_t c) {
     if (c >= 128 && ps->char_w2) return ps->char_w2;
     if (ps->char_w) return ps->char_w;
-    if (ps->custom_font) return mem_read(c < 128 ? 0x5600 : 0x5601);
+    if (ps->custom_font) return *ram_byte(c < 128 ? 0x5600 : 0x5601);
     // the built-in font's glyphs from 0x80 on are twice as wide
     return c < 128 ? 4 : 8;
 }
 
 static int16_t line_height(const PrintState* ps) {
     if (ps->char_h) return ps->char_h * ps->scale_y;
-    return (ps->custom_font ? mem_read(0x5602) : 6) * ps->scale_y;
+    return (ps->custom_font ? *ram_byte(0x5602) : 6) * ps->scale_y;
 }
 
 // whether a glyph covers a pixel, given relative to where it's drawn and after scaling
@@ -541,10 +557,10 @@ static void print_glyph(PrintState* ps, uint8_t c) {
     int16_t x = ps->x + ps->offset_x, y = ps->y + ps->offset_y;
     if (ps->custom_font) {
         uint8_t rows[8];
-        for (uint8_t r = 0; r < 8; r++) rows[r] = mem_read(0x5600 + c * 8 + r);
-        int16_t ox = (int8_t)mem_read(0x5603), oy = (int8_t)mem_read(0x5604);
+        memcpy(rows, ram_byte(0x5600 + c * 8), sizeof(rows));
+        int16_t ox = (int8_t)*ram_byte(0x5603), oy = (int8_t)*ram_byte(0x5604);
         // only the font's height of rows is drawn, and at most 8 columns
-        print_bits(ps, x + ox * ps->scale_x, y + oy * ps->scale_y, rows, MIN(glyph_width(ps, c), 8), mem_read(0x5602));
+        print_bits(ps, x + ox * ps->scale_x, y + oy * ps->scale_y, rows, MIN(glyph_width(ps, c), 8), *ram_byte(0x5602));
     } else {
         // the built-in font is a sprite sheet with one 8x8 cell per code; a glyph covers its width, which invert
         // fills around it
@@ -639,14 +655,14 @@ PrintEnd _print(const char* text, uint16_t len, int16_t x, int16_t y, int16_t pa
     PrintState ps = {.home_x = x, .home_y = y, .x = x, .y = y, .right = x, .fg = paletteIdx & 0xf,
                      .scale_x = 1, .scale_y = 1, .tab_w = 16, .outline = -1};
     // the attributes every print starts with, as poked at 0x5f58..0x5f5b; bit 0 turns them on
-    uint8_t attributes = mem_read(0x5f58);
+    uint8_t attributes = *ram_byte(0x5f58);
     if (attributes & 0x01) {
         ps.scale_x = attributes & 0x04 ? 2 : 1;
         ps.scale_y = attributes & 0x08 ? 2 : 1;
         ps.has_bg = attributes & 0x10;
         ps.invert = attributes & 0x20;
         ps.custom_font = attributes & 0x80;
-        uint8_t sizes = mem_read(0x5f59), widths = mem_read(0x5f5a), offsets = mem_read(0x5f5b);
+        uint8_t sizes = *ram_byte(0x5f59), widths = *ram_byte(0x5f5a), offsets = *ram_byte(0x5f5b);
         // a nibble of 0 keeps the font's own size
         if (sizes & 0x0f) ps.char_w = sizes & 0x0f;
         if (sizes >> 4) ps.char_h = sizes >> 4;
@@ -757,23 +773,21 @@ typedef struct {
     uint32_t wrap_x, wrap_y;
     int32_t offset_x, offset_y;
     uint8_t layer_flags;
-    uint8_t lut[16];
+    const uint8_t* lut;
 } TlineMap;
 
 static TlineMap tline_map(uint8_t layer_flags) {
     TlineMap map = {
-        .wrap_x = ((mem_read(TLINE_WRAP) ?: 256) << 16) - 1,
-        .wrap_y = ((mem_read(TLINE_WRAP + 1) ?: 256) << 16) - 1,
-        .offset_x = mem_read(TLINE_OFFSET) << 16,
-        .offset_y = mem_read(TLINE_OFFSET + 1) << 16,
+        .wrap_x = ((*ram_byte(TLINE_WRAP) ?: 256) << 16) - 1,
+        .wrap_y = ((*ram_byte(TLINE_WRAP + 1) ?: 256) << 16) - 1,
+        .offset_x = *ram_byte(TLINE_OFFSET) << 16,
+        .offset_y = *ram_byte(TLINE_OFFSET + 1) << 16,
         .layer_flags = layer_flags,
+        .lut = draw_colors(),
     };
-    sprite_colors(map.lut, -1);
     return map;
 }
 
-// the map pixel a position shows, a cell being 8 of them; false for nothing: outside the 128x64 map, sprite 0, or
-// a sprite without the layers asked for
 // Where a line is in the map: the cell it last sampled and that cell's sprite. A line steps through a cell over
 // several pixels, so the cell is looked up only when the line reaches another.
 typedef struct {
@@ -950,7 +964,7 @@ void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t m
 // draw a texture there and then sspr() it. NULL for the cart's own sheet, and for sheets that aren't the cart's.
 static const uint8_t* sprite_source_packed(const Spritesheet* s) {
     if (s != &graphics.game) return NULL;
-    uint8_t value = mem_read(0x5f54);
+    uint8_t value = *ram_byte(0x5f54);
     if (value == 0x00) return NULL;
     if (value == 0x60) return frontbuffer;
     if (value < 0x80 || value > 0xe0) rt_error("poke(0x5f54, 0x%02x): sprites come from the sprite sheet, the screen or upper memory only", value);
@@ -980,8 +994,7 @@ void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t 
     int16_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(8, clip.x1 - dx);
     int16_t ymin = MAX(0, clip.y0 - dy), ymax = MIN(8, clip.y1 - dy);
     if (xmin >= xmax || ymin >= ymax) return;
-    uint8_t lut[16];
-    sprite_colors(lut, -1);
+    const uint8_t* lut = draw_colors();
     const uint8_t* packed = sprite_source_packed(s);
     if (packed != NULL) fast_render_rows(NULL, packed, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax);
     else fast_render_rows(s->sprite_data, NULL, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax);
@@ -1044,8 +1057,7 @@ void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_
     int16_t xmin = MAX(0, clip.x0 - screen_x0), xmax = MIN(dw, clip.x1 - screen_x0);
     int16_t ymin = MAX(0, clip.y0 - screen_y0), ymax = MIN(dh, clip.y1 - screen_y0);
 
-    uint8_t lut[16];
-    sprite_colors(lut, -1);
+    const uint8_t* lut = draw_colors();
     // 16.16 steps through the source per screen pixel
     uint32_t ratio_x = ((uint32_t)sw << 16) / dw;
     uint32_t ratio_y = ((uint32_t)sh << 16) / dh;

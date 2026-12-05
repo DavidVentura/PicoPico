@@ -273,8 +273,8 @@ static void pause_menu_run(void) {
 // called after each frame's input poll
 void pause_menu_poll(void) {
     if (!buttons_frame[BTN_IDX_PAUSE]) return;
-    if (mem_read(MENU_SUPPRESS_ADDR)) {
-        mem_write(MENU_SUPPRESS_ADDR, 0);
+    if (*ram_byte(MENU_SUPPRESS_ADDR)) {
+        *ram_byte(MENU_SUPPRESS_ADDR) = 0;
         return;
     }
     pause_menu_run();

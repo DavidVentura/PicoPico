@@ -68,11 +68,12 @@ void engine_console_look(void) {
 static void memory_registers_boot(void) {
     memset(&ram[0x5f20 - 0x4300], 0, 0x60);
     secondary_palette_reset();
-    mem_write(0x5f54, 0x00);
-    mem_write(SCREEN_ADDR_REGISTER, 0x60);
-    mem_write(0x5f56, 0x20);
-    mem_write(0x5f57, 0x80);
-    mem_write(0x5f5e, 0xff);
+    *ram_byte(0x5f54) = 0x00;
+    *ram_byte(SCREEN_ADDR_REGISTER) = 0x60;
+    set_draw_target(0x60);
+    *ram_byte(0x5f56) = 0x20;
+    *ram_byte(0x5f57) = 0x80;
+    *ram_byte(0x5f5e) = 0xff;
 }
 
 // reset(): pico-8 sets its draw state back to how it boots, all but the print cursor and 0x5f24

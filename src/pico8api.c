@@ -736,8 +736,11 @@ PrintEnd _print(const char* text, uint16_t len, int16_t x, int16_t y, int16_t pa
     return print_end(&ps);
 }
 
-// Bresenham line algorithm
-// https://gist.github.com/bert/1085538
+// pico-8's line, read back from pico-8 drawing many: it walks the longer axis from the end where that's smaller, a
+// pixel a step, and on the other axis keeps a 16.16 position that starts half a pixel in. The step is the difference
+// over the length, its magnitude rounded down, except going up the screen along x where it's rounded up. A position
+// exactly on the clip's low edge on that axis isn't drawn. Where the line passes halfway between two pixels all this
+// picks the one pico-8 does, which Bresenham's doesn't always.
 void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t color) {
     // nothing to draw when both ends are past the same screen edge, however long the line
     if ((x0 < 0 && x1 < 0) || (y0 < 0 && y1 < 0)) return;
@@ -746,17 +749,30 @@ void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t col
         return;
     }
     if ((x0 >= SCREEN_WIDTH && x1 >= SCREEN_WIDTH) || (y0 >= SCREEN_HEIGHT && y1 >= SCREEN_HEIGHT)) return;
-    // ends can be a full int16 range apart, which the differences and the error term must hold
-    int32_t dx =  abs ((int32_t)x1 - x0), sx = x0 < x1 ? 1 : -1;
-    int32_t dy = -abs ((int32_t)y1 - y0), sy = y0 < y1 ? 1 : -1;
-    int32_t err = dx + dy, e2; /* error value e_xy */
-
-    for (;;){  /* loop */
-        shape_pixel(x0,y0, color);
-        if (x0 == x1 && y0 == y1) break;
-        e2 = 2 * err;
-        if (e2 >= dy) { err += dy; x0 += sx; } /* e_xy+e_x > 0 */
-        if (e2 <= dx) { err += dx; y0 += sy; } /* e_xy+e_y < 0 */
+    // ends can be a full int16 range apart, which the differences must hold
+    int32_t dx = (int32_t)x1 - x0, dy = (int32_t)y1 - y0;
+    bool x_major = abs(dx) >= abs(dy);
+    bool reversed = x_major ? dx < 0 : dy < 0;
+    int32_t major0 = x_major ? (reversed ? x1 : x0) : (reversed ? y1 : y0);
+    int32_t minor0 = x_major ? (reversed ? y1 : y0) : (reversed ? x1 : x0);
+    int32_t length = abs(x_major ? dx : dy);
+    int32_t minor_d = (x_major ? dy : dx) * (reversed ? -1 : 1);
+    int64_t scaled = (int64_t)abs(minor_d) << 16;
+    int64_t magnitude = scaled / length + (x_major && minor_d < 0 && scaled % length != 0);
+    int64_t step = minor_d < 0 ? -magnitude : magnitude;
+    int64_t start = ((int64_t)minor0 << 16) + 0x8000;
+    // only the steps whose pixel is inside the clip along the longer axis are walked
+    ClipBounds clip = clip_bounds();
+    int32_t first = MAX((x_major ? clip.x0 : clip.y0) - major0, 0);
+    int32_t last = MIN((x_major ? clip.x1 : clip.y1) - 1 - major0, length);
+    int64_t minor_low = (int64_t)(x_major ? clip.y0 : clip.x0) << 16;
+    for (int32_t t = first; t <= last; t++) {
+        int64_t position = start + t * step;
+        if (position <= minor_low) continue;
+        int16_t major = (int16_t)(major0 + t);
+        int16_t minor = (int16_t)(position >> 16);
+        if (x_major) shape_pixel(major, minor, color);
+        else shape_pixel(minor, major, color);
     }
 }
 

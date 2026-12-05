@@ -746,6 +746,32 @@ static void check_stretched_sprites(void) {
     engine_boot_look();
 }
 
+// lines as pico-8 draws them where they pass halfway between pixels, and where they leave through the left edge:
+// each case's pixel count and one pixel it has where Bresenham's would have another
+static void check_line_pixels(void) {
+    engine_boot_look();
+    const struct {
+        int16_t x0, y0, x1, y1;
+        uint16_t count;
+        int16_t x, y;
+        bool lit;
+    } cases[] = {
+        {0, 0, 10, 3, 11, 5, 1, true},       {5, 10, 0, 0, 11, 1, 1, true},     {10, 100, 3, 130, 28, 7, 115, true},
+        {100, 10, 130, 3, 28, 115, 6, true}, {20, 5, -20, 6, 21, 0, 5, true},   {10, 100, -5, 130, 21, 0, 121, false},
+    };
+    for (uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        gfx_cls(0);
+        gfx_line(cases[i].x0, cases[i].y0, cases[i].x1, cases[i].y1, 7);
+        uint16_t count = 0;
+        for (int16_t y = 0; y < SCREEN_HEIGHT; y++) {
+            for (int16_t x = 0; x < SCREEN_WIDTH; x++) count += get_pixel(x, y) == 7;
+        }
+        assert(count == cases[i].count);
+        assert((get_pixel(cases[i].x, cases[i].y) == 7) == cases[i].lit);
+    }
+    engine_boot_look();
+}
+
 // where pico-8's print puts a tab: at multiples of the tab width from x 0, whatever x the print began at
 static void check_tab_stops(void) {
     engine_boot_look();
@@ -824,6 +850,7 @@ int main(void) {
     check_custom_font_adjustments();
     check_tab_stops();
     check_stretched_sprites();
+    check_line_pixels();
     check_shape_default_color_keeps_secondary();
     check_frame_schedule();
     check_tline_rows();

@@ -71,6 +71,9 @@ static CartStart cart_start(void) {
     uint32_t t2 = now();
     // call _init first, in case _update / _draw are defined then
     if (native_cart_has(CART_INIT)) native_cart_call(CART_INIT);
+#if defined(ESP_BACKEND)
+    profile_cart_started();
+#endif
     return (CartStart){.started = true, .data_ms = t1 - t0, .code_ms = t2 - t1, .init_ms = now() - t2};
 }
 

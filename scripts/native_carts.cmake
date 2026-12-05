@@ -142,15 +142,15 @@ function(loaded_carts files_var imports_var carts)
 	set(${imports_var} ${imports} PARENT_SCOPE)
 endfunction()
 
-# The games the listed carts make (scripts/games.py scan): in out_var every cart to build, the listed ones, which
-# are the games' entries, then the parts found next to them. Given a plan file, games_manifest can list the games
-# once the carts are compiled.
-function(cart_games out_var plan)
+# The games the listed carts make (scripts/games.py scan): in out_var every cart to build, the entries of the games
+# named, then the parts found next to them. games is all, or the games' ids separated by commas. Given a plan file,
+# games_manifest can list the games once the carts are compiled.
+function(cart_games out_var plan games)
 	set(plan_args)
 	if(plan)
 		set(plan_args --plan ${plan})
 	endif()
-	execute_process(COMMAND ${PYTHON3} scripts/games.py scan ${plan_args} ${ARGN}
+	execute_process(COMMAND ${PYTHON3} scripts/games.py scan ${plan_args} --games ${games} ${ARGN}
 		WORKING_DIRECTORY ${PICOPICO_DIR} OUTPUT_VARIABLE carts COMMAND_ERROR_IS_FATAL ANY)
 	# a cart naming another, or a part put next to it, changes what there is to build
 	set(watched ${PICOPICO_DIR}/scripts/games.py)

@@ -57,6 +57,7 @@ SCENARIOS = {
     "airpico-title": Scenario("mot_airpico", (Wait(10), FrameWindow(4.2))),
     "airpico-flight": Scenario("mot_airpico", (Wait(10), Press("d"), Wait(1), Press("x"), Wait(1.5), Press("x"),
                                                Wait(10), FrameWindow(4.2))),
+    "airpico-load": Scenario("mot_airpico", (Wait(4), StartOf("mot_airpicogame-3"))),
     "libryinth-load": Scenario("libryinth", (Wait(8), Press("o"), Wait(10), StartOf("libryinth_3-2"))),
     "libryinth-tutorial": Scenario("libryinth", (Wait(8), Press("o"), Wait(14), FrameWindow(4.2))),
     "terranova-title": Scenario("terranova", (Wait(8), FrameWindow(4.2))),

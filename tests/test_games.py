@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import games  # noqa: E402
 import serve_carts  # noqa: E402
 from to_c import cart_identifier  # noqa: E402
-from games import Game, GamesError, Loads, cart_name_stem  # noqa: E402
+from games import Game, GamesError, Loads, cart_name_stem, select_games  # noqa: E402
 
 
 def write_cart(directory: Path, name: str, lua: str) -> Path:
@@ -42,6 +42,21 @@ class Identifiers(unittest.TestCase):
         self.assertEqual(cart_identifier(Path("carts/hello-world.p8")), "hello_world")
         with self.assertRaises(ValueError):
             cart_identifier(Path("carts/a_name_longer_than_thirty_one_chars.p8"))
+
+
+class Selection(unittest.TestCase):
+    ENTRIES = [Path("carts/celeste.p8"), Path("extra/libryinth-10.p8"), Path("extra/mot_airpico-1.p8")]
+
+    def test_all_keeps_every_entry(self):
+        self.assertEqual(select_games(self.ENTRIES, "all"), self.ENTRIES)
+
+    def test_games_are_named_by_their_ids(self):
+        self.assertEqual(select_games(self.ENTRIES, "mot_airpico,libryinth"),
+                         [Path("extra/mot_airpico-1.p8"), Path("extra/libryinth-10.p8")])
+
+    def test_a_game_with_no_entry_is_an_error(self):
+        with self.assertRaises(GamesError):
+            select_games(self.ENTRIES, "celeste,terranova")
 
 
 class Scan(unittest.TestCase):

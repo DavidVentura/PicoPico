@@ -88,6 +88,18 @@ class GamesError(Exception):
     pass
 
 
+def select_games(entries: list[Path], games: str) -> list[Path]:
+    """The entries of the games named, by id separated by commas, or every entry for "all"."""
+    if games == "all":
+        return entries
+    wanted = games.split(",")
+    by_id = {cart_identifier(entry): entry for entry in entries}
+    missing = [game for game in wanted if game not in by_id]
+    if missing:
+        raise GamesError(f"no entry for {', '.join(missing)}; the entries are {', '.join(sorted(by_id))}")
+    return [by_id[game] for game in wanted]
+
+
 def carts_to_build(entries: list[Path], games: list[Game]) -> list[Path]:
     """The listed carts, then each part once."""
     out = list(entries)
@@ -189,6 +201,8 @@ def main():
     commands = p.add_subparsers(dest="command", required=True)
     scanning = commands.add_parser("scan")
     scanning.add_argument("--plan", type=Path)
+    # required, as leaving it out would build every game: all says so
+    scanning.add_argument("--games", required=True, help="all, or the ids of the games to build, separated by commas")
     scanning.add_argument("carts", nargs="*", type=Path)
     manifesting = commands.add_parser("manifest")
     manifesting.add_argument("--plan", type=Path, required=True)
@@ -198,11 +212,12 @@ def main():
 
     if args.command == "scan":
         try:
-            carts = carts_to_build(args.carts, scan(args.carts))
+            entries = select_games(args.carts, args.games)
+            carts = carts_to_build(entries, scan(entries))
         except GamesError as problems:
             sys.exit(f"games.py: {problems}")
         if args.plan:
-            args.plan.write_text(json.dumps({"entries": [str(c) for c in args.carts], "carts": [str(c) for c in carts]},
+            args.plan.write_text(json.dumps({"entries": [str(c) for c in entries], "carts": [str(c) for c in carts]},
                                             indent=1) + "\n")
         print(";".join(str(c) for c in carts), end="")
         return

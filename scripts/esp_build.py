@@ -1,13 +1,15 @@
 """Builds the ESP firmware from a snapshot of the working tree, kept on disk, optionally with a patch applied: one
 variant of the firmware for scripts/bench_board.py to compare.
 
-  esp_build.py --out DIR [--ref COMMIT] [--patch FILE] --carts CARTS --entry CART.p8...
+  esp_build.py --out DIR [--ref COMMIT] [--patch FILE] --carts CARTS --entry CART.p8... --games GAMES --ccache CACHE
 
 DIR/project is the snapshot and DIR/project/build the build: the working tree as it is, lua-but-worse's included, or
 with --ref the repository at COMMIT and lua-but-worse at the commit it records there. Later runs with the same DIR
 rebuild incrementally. FILE is a patch against the repository, as git diff writes
 it, applied to the snapshot only. CARTS is a directory of .p8 carts, copied in; each --entry is one of them that
-starts a game, built in with the parts it loads (EXTRA_CARTS). It prints the build's CART_ABI.
+starts a game, built in with the parts it loads (EXTRA_CARTS). GAMES is all, or the ids of the games to build carts
+for separated by commas (ESP_GAMES); CACHE is the compiler's cache, kept on disk across builds and variants. Both
+are required, as leaving either out makes a build slow. It prints the build's CART_ABI.
 """
 import argparse
 import re
@@ -21,8 +23,10 @@ IDF_IMAGE = "espressif/idf:v6.0.1"
 EXCLUDES = ["build-test", "build-pc", "/build", ".git", "board", ".claude", "__pycache__", ".worktrees", ".venv"]
 
 
-def docker(project: Path, *command: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["docker", "run", "--rm", "-e", "PYTHONDONTWRITEBYTECODE=1", "-v", f"{project}:/project",
+def docker(project: Path, ccache: Path, *command: str) -> subprocess.CompletedProcess:
+    # every variant's snapshot is /project in the container, so the compiler's cache hits across variants
+    return subprocess.run(["docker", "run", "--rm", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "IDF_CCACHE_ENABLE=1",
+                           "-e", "CCACHE_DIR=/ccache", "-v", f"{ccache}:/ccache", "-v", f"{project}:/project",
                            "-w", "/project", IDF_IMAGE, *command], capture_output=True, text=True)
 
 
@@ -59,11 +63,12 @@ def snapshot(project: Path, ref: str | None, carts: Path, patch: Path | None):
         subprocess.run(["patch", "-p1", "--forward", "-d", str(project), "-i", str(patch.resolve())], check=True)
 
 
-def build(project: Path, entries: list[str]) -> str:
+def build(project: Path, entries: list[str], games: str, ccache: Path) -> str:
     extra = ";".join(f"/project/extra/{entry}" for entry in entries)
-    result = docker(project, "idf.py", "-DBACKEND=ESP32", f"-DEXTRA_CARTS={extra}", "build")
-    # the container builds as root; the snapshot stays the user's
-    docker(project, "chown", "-R", f"{_uid()}", "/project")
+    result = docker(project, ccache, "idf.py", "-DBACKEND=ESP32", f"-DEXTRA_CARTS={extra}", f"-DESP_GAMES={games}",
+                    "build")
+    # the container builds as root; the snapshot and the cache stay the user's
+    docker(project, ccache, "chown", "-R", f"{_uid()}", "/project", "/ccache")
     if result.returncode != 0:
         errors = [line for line in result.stdout.splitlines() if re.search(r"error|FAILED|undefined", line)]
         raise SystemExit("esp_build: the build failed\n" + "\n".join(errors[:20]))
@@ -83,13 +88,16 @@ def main():
     p.add_argument("--patch", type=Path, help="a patch to apply to the snapshot")
     p.add_argument("--carts", type=Path, required=True, help="a directory of .p8 carts to build in")
     p.add_argument("--entry", action="append", required=True, help="a cart in --carts that starts a game")
+    p.add_argument("--games", required=True, help="all, or the ids of the games to build carts for, comma-separated")
+    p.add_argument("--ccache", type=Path, required=True, help="the compiler's cache directory, on disk")
     args = p.parse_args()
     for entry in args.entry:
         if not (args.carts / entry).is_file():
             raise SystemExit(f"esp_build: {args.carts / entry} doesn't exist")
     project = args.out.resolve() / "project"
     snapshot(project, args.ref, args.carts, args.patch)
-    print(f"{args.out}: CART_ABI {build(project, args.entry)}")
+    args.ccache.mkdir(parents=True, exist_ok=True)
+    print(f"{args.out}: CART_ABI {build(project, args.entry, args.games, args.ccache.resolve())}")
 
 
 if __name__ == "__main__":

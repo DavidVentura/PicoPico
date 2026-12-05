@@ -66,7 +66,7 @@ if(BACKEND STREQUAL "PC")
 	# than linked in, and downloads games from a catalogue of this build's own (scripts/serve_carts.py --build), or
 	# has them put there by scripts/install_game.py --store. The store starts empty, like a new console's.
 	set(pc_games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
-	cart_games(pc_carts ${pc_games_plan} ${PC_CARTS} ${EXTRA_CARTS})
+	cart_games(pc_carts ${pc_games_plan} all ${PC_CARTS} ${EXTRA_CARTS})
 	loaded_carts(host_carts cart_imports "${pc_carts}")
 	games_manifest(pc_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${pc_games_plan} ${pc_carts})
 	add_custom_target(host_carts ALL DEPENDS ${host_carts} ${pc_games_txt})
@@ -295,7 +295,7 @@ elseif(BACKEND STREQUAL "TEST")
 		list(APPEND TEST_CARTS ${EXTRA_CARTS})
 	endif()
 	# the parts the carts' load() calls find, linked in beside them
-	cart_games(test_linked_carts "" ${TEST_CARTS})
+	cart_games(test_linked_carts "" all ${TEST_CARTS})
 	static_game_data(game_data)
 	# sanitizers make the carts' generated C slow to compile, so they're for a thorough run, not every one
 	option(PICOPICO_SANITIZE "Build the tests with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -317,7 +317,7 @@ elseif(BACKEND STREQUAL "TEST")
 	# is a game of several carts
 	set(LOADED_TEST_CARTS carts/hello-world.p8 carts/celeste.p8 carts/terranova.p8 tests/carts/mc_title.p8)
 	set(loaded_games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
-	cart_games(loaded_test_all ${loaded_games_plan} ${LOADED_TEST_CARTS})
+	cart_games(loaded_test_all ${loaded_games_plan} all ${LOADED_TEST_CARTS})
 	loaded_carts(loaded_test_carts loaded_test_imports "${loaded_test_all}")
 	games_manifest(loaded_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${loaded_games_plan} ${loaded_test_all})
 	set(loaded_test_store ${CMAKE_CURRENT_BINARY_DIR}/loaded_store)

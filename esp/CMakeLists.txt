@@ -14,7 +14,12 @@ set(ESP_CARTS carts/aalpaca.p8 carts/awake.p8 carts/btnp.p8 carts/cartdata.p8 ca
     carts/square_jump.p8 carts/tennis.p8 carts/terranova.p8 carts/valdi.p8)
 static_game_data(game_data)
 set(games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
-cart_games(esp_carts ${games_plan} ${ESP_CARTS} ${EXTRA_CARTS})
+# Required, as leaving it out would build every game, which is slow when only a few are wanted: all says so.
+set(ESP_GAMES "" CACHE STRING "the games to build carts for: all, or their ids separated by commas")
+if(NOT ESP_GAMES)
+    message(FATAL_ERROR "set ESP_GAMES to all, or to the ids of the games to build separated by commas")
+endif()
+cart_games(esp_carts ${games_plan} ${ESP_GAMES} ${ESP_CARTS} ${EXTRA_CARTS})
 
 file(GLOB cart_headers ${PICOPICO_DIR}/lua-but-worse/rt/*.h ${PICOPICO_DIR}/src/console_api.h)
 set(cart_vector_asm ${CMAKE_CURRENT_BINARY_DIR}/cart_vector.S)

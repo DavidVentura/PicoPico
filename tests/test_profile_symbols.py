@@ -59,11 +59,17 @@ class FunctionAt(unittest.TestCase):
 
 class ByFunction(unittest.TestCase):
     def test_samples_sum_by_function(self):
-        samples = {0x4008e092: 3, 0x4008e098: 5, 0x4008e0a1: 7, 0x4008fa9f: 100, 0x4008fa95: 1, 0x40390044: 2,
-                   0x40390052: 4}
-        self.assertEqual(by_function(samples, FIRMWARE, CART), {
+        samples = {(0x4008e092, 1): 3, (0x4008e098, 1): 5, (0x4008e0a1, 1): 7, (0x4008fa9f, 1): 100,
+                   (0x4008fa95, 1): 1, (0x40390044, 1): 2, (0x40390052, 1): 4}
+        self.assertEqual(by_function(samples, FIRMWARE, {1: CART}), {
             "rt_register_sites": 3, "rt_get_field": 12, "esp_cpu_wait_for_intr": 100, "esp_cpu_unstall": 1,
             "cart:f76_anon": 2, "cart:rt_truthy": 4})
+
+    def test_a_cart_address_is_named_from_the_cart_of_its_generation(self):
+        other = MappedCart(Symbols("00000000 T title\n"), 0x40390000)
+        samples = {(0x40390044, 1): 2, (0x40390044, 2): 5, (0x4008e098, 2): 1}
+        self.assertEqual(by_function(samples, FIRMWARE, {1: CART, 2: other}),
+                         {"cart:f76_anon": 2, "cart:title": 5, "rt_get_field": 1})
 
 
 if __name__ == "__main__":

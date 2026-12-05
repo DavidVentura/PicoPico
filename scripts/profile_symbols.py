@@ -44,9 +44,14 @@ def function_at(pc: int, firmware: Symbols, cart: MappedCart | None) -> str:
     return firmware.name(pc)
 
 
-def by_function(samples: dict[int, int], firmware: Symbols, cart: MappedCart | None) -> dict[str, int]:
+# A sampled instruction and the generation of the cart mapped when it ran: load() maps another cart's code at the
+# same addresses, so a cart address is named from the cart of its generation.
+SampledPc = tuple[int, int]
+
+
+def by_function(samples: dict[SampledPc, int], firmware: Symbols, carts: dict[int, MappedCart]) -> dict[str, int]:
     counts: dict[str, int] = {}
-    for pc, count in samples.items():
-        name = function_at(pc, firmware, cart)
+    for (pc, generation), count in samples.items():
+        name = function_at(pc, firmware, carts.get(generation))
         counts[name] = counts.get(name, 0) + count
     return counts

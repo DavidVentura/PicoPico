@@ -53,8 +53,13 @@ void native_cart_call(CartEntry entry);
 typedef struct {
     char id[CART_ID_MAX + 1];
     uint32_t page_offset;
+    // which load since boot this is, as native_cart_generation counts them
+    uint32_t generation;
 } CartMapping;
 CartMapping native_cart_mapping(void);
+// carts loaded since boot: the profiler tags its samples with it, as a profile can span a load() that maps another
+// cart's code at the same addresses
+extern volatile uint32_t native_cart_generation;
 #endif
 
 #endif

@@ -40,11 +40,13 @@
 //   heap                    print the used heap blocks by size class, internal and PSRAM, with the largest of each,
 //                           then the runtime's pool and table placement (rt_debug_pool), then "heap end"
 //   tasks                   print each task: "task NAME core C prio P stack-free B", then "tasks end"
-//   prof on|off             sample where the game's core spends its time; off prints "prof ADDR COUNT" per
-//                           sampled instruction, then the sampled call stacks, then "prof end"
-//                           (scripts/esp_console.py names the functions):
+//   prof on|off             sample where the game's core spends its time; off prints "prof cart GEN ID OFFSET" for each
+//                           cart that ran, mapped OFFSET into its page, then "prof ADDR COUNT GEN" per sampled
+//                           instruction, then the sampled call stacks, then "prof end" (scripts/esp_console.py names
+//                           the functions; GEN, the cart's load number modulo 256, says whose symbols a cart address
+//                           is, as load() maps another cart's code at the same addresses):
 //                             prof stacks N lost L
-//                             prof stack COUNT END KEEP ADDR...
+//                             prof stack COUNT END KEEP GEN ADDR...
 //                           one line per distinct stack, sorted from the root: the first KEEP frames are the
 //                           previous line's first KEEP, then ADDR... the rest towards the interrupted instruction,
 //                           which is last; every other ADDR is a call instruction. END is c when the walk reached
@@ -137,6 +139,7 @@ _Static_assert(GAME_CORE == 1, "the sampler reads the APP CPU's trace registers"
 typedef struct {
     uint32_t pc;
     uint32_t count;
+    uint8_t cart;
 } ProfBucket;
 static ProfBucket* prof_buckets;
 static volatile bool prof_running;
@@ -144,12 +147,29 @@ static volatile bool prof_running;
 static TaskHandle_t prof_stopper;
 static uint32_t prof_samples, prof_lost;
 
-static void prof_record(uint32_t pc) {
+// The carts that ran during the profile, as the sampler task saw them mapped; a sample's cart is its generation
+// modulo 256, which the dump pairs with these.
+#define PROF_CARTS 16
+static CartMapping prof_carts[PROF_CARTS];
+static uint8_t prof_cart_count;
+
+static void prof_note_cart(void) {
+    // the game core may be mapping another cart: a copy whose generation changed under it is left for the next look
+    uint32_t before = native_cart_generation;
+    CartMapping now = native_cart_mapping();
+    if (now.generation != before || now.id[0] == 0) return;
+    if (prof_cart_count > 0 && prof_carts[prof_cart_count - 1].generation == now.generation) return;
+    if (prof_cart_count == PROF_CARTS) return;
+    prof_carts[prof_cart_count++] = now;
+}
+
+static void prof_record(uint32_t pc, uint8_t cart) {
     // the product's top bits mix the whole address; its low bits would only see the address's low bits, which code
     // in IRAM, flash and the cart's window has in common
-    for (uint32_t i = (pc * 2654435761u) >> (32 - PROF_SLOT_BITS), n = 0; n < PROF_SLOTS; i = (i + 1) % PROF_SLOTS, n++) {
-        if (prof_buckets[i].pc == pc || prof_buckets[i].count == 0) {
+    for (uint32_t i = ((pc ^ cart) * 2654435761u) >> (32 - PROF_SLOT_BITS), n = 0; n < PROF_SLOTS; i = (i + 1) % PROF_SLOTS, n++) {
+        if ((prof_buckets[i].pc == pc && prof_buckets[i].cart == cart) || prof_buckets[i].count == 0) {
             prof_buckets[i].pc = pc;
+            prof_buckets[i].cart = cart;
             prof_buckets[i].count++;
             return;
         }
@@ -176,6 +196,8 @@ static void prof_record(uint32_t pc) {
 #define PROF_STACK_DEPTH_MASK 0xff
 #define PROF_STACK_TRUNCATED 0x100
 #define PROF_STACK_BROKEN 0x200
+// the cart generation, modulo 256, in a record's header
+#define PROF_STACK_CART_SHIFT 16
 // The interrupt writes its records to a ring in internal RAM, which the sampler task on the other core moves to
 // PSRAM: written straight to PSRAM, each record's cache misses were the larger part of the interrupt's time. The
 // sampler task drains it every batch and tick, about every 20 ms, which at 1 kHz is 20 records of at most
@@ -236,7 +258,7 @@ static void IRAM_ATTR prof_stack_tick(void* arg) {
         ret = ((const uint32_t*)sp)[-4];
         sp = ((const uint32_t*)sp)[-3];
     }
-    prof_ring[head % PROF_RING_WORDS] = depth | end;
+    prof_ring[head % PROF_RING_WORDS] = depth | end | (native_cart_generation & 0xff) << PROF_STACK_CART_SHIFT;
     // the record is in memory before the sampler task can see it
     __asm__ volatile("memw" ::: "memory");
     prof_ring_head = head + 1 + depth;
@@ -265,11 +287,12 @@ static void prof_stack_drain() {
 static void prof_task(void* arg) {
     while (prof_running) {
         for (int i = 0; i < 200; i++) {
-            prof_record(DPORT_REG_READ(DPORT_APP_CPU_RECORD_PDEBUGPC_REG));
+            prof_record(DPORT_REG_READ(DPORT_APP_CPU_RECORD_PDEBUGPC_REG), native_cart_generation);
             prof_samples++;
             esp_rom_delay_us(50);
         }
         prof_stack_drain();
+        prof_note_cart();
         // the other tasks on this core, and its idle task, get their turn
         vTaskDelay(1);
     }
@@ -329,7 +352,8 @@ static void prof_stack_print() {
             while (keep < depth && keep < previous_depth && stack[depth - keep] == previous[previous_depth - keep]) keep++;
         }
         char end = stack[0] & PROF_STACK_TRUNCATED ? 't' : stack[0] & PROF_STACK_BROKEN ? 'b' : 'c';
-        int n = sprintf(line, "prof stack %lu %c %lu", (unsigned long)run, end, (unsigned long)keep);
+        int n = sprintf(line, "prof stack %lu %c %lu %lu", (unsigned long)run, end, (unsigned long)keep,
+                        (unsigned long)(stack[0] >> PROF_STACK_CART_SHIFT & 0xff));
         for (uint32_t k = depth - keep; k >= 1; k--) n += sprintf(line + n, " %08lx", (unsigned long)stack[k]);
         printf("%s\n", line);
         previous = stack;
@@ -357,6 +381,8 @@ static void prof_start() {
     prof_samples = prof_lost = 0;
     prof_stack_used = prof_stack_samples = prof_stack_lost = 0;
     prof_ring_head = prof_ring_tail = prof_ring_lost = 0;
+    prof_cart_count = 0;
+    prof_note_cart();
     prof_stack_period = esp_rom_get_cpu_ticks_per_us() * (1000000 / PROF_STACK_HZ);
     prof_stack_rng = esp_cpu_get_cycle_count() | 1;
     DPORT_REG_SET_BIT(DPORT_APP_CPU_RECORD_CTRL_REG, DPORT_APP_CPU_PDEBUG_ENABLE | DPORT_APP_CPU_RECORD_ENABLE);
@@ -374,11 +400,16 @@ static void prof_stop() {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     DPORT_REG_CLR_BIT(DPORT_APP_CPU_RECORD_CTRL_REG, DPORT_APP_CPU_RECORD_ENABLE);
     printf("prof samples %lu lost %lu\n", (unsigned long)prof_samples, (unsigned long)prof_lost);
-    // the cart's symbols are in its own ELF, which scripts/esp_console.py needs named and placed
-    CartMapping cart = native_cart_mapping();
-    if (cart.id[0]) printf("prof cart %s %lx\n", cart.id, (unsigned long)cart.page_offset);
+    // each cart's symbols are in its own ELF, which scripts/esp_console.py needs named and placed
+    for (uint8_t i = 0; i < prof_cart_count; i++) {
+        printf("prof cart %lu %s %lx\n", (unsigned long)(prof_carts[i].generation & 0xff), prof_carts[i].id,
+               (unsigned long)prof_carts[i].page_offset);
+    }
     for (uint32_t i = 0; i < PROF_SLOTS; i++) {
-        if (prof_buckets[i].count) printf("prof %08lx %lu\n", (unsigned long)prof_buckets[i].pc, (unsigned long)prof_buckets[i].count);
+        if (prof_buckets[i].count) {
+            printf("prof %08lx %lu %u\n", (unsigned long)prof_buckets[i].pc, (unsigned long)prof_buckets[i].count,
+                   prof_buckets[i].cart);
+        }
     }
     prof_stack_print();
     printf("prof end\n");

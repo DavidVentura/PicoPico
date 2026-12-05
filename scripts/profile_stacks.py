@@ -5,7 +5,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
 
-from profile_symbols import MappedCart, Symbols, function_at
+from profile_symbols import MappedCart, SampledPc, Symbols, function_at
 
 
 class StackEnd(Enum):
@@ -20,6 +20,8 @@ class SampledStack:
     end: StackEnd
     # root first; the last is the interrupted instruction, every other one a call instruction
     frames: tuple[int, ...]
+    # the generation of the cart mapped when it was sampled, which names its cart addresses
+    cart: int
 
 
 @dataclass(frozen=True)
@@ -30,54 +32,55 @@ class CartPlacement:
 
 @dataclass(frozen=True)
 class ProfileDump:
-    pcs: dict[int, int]
+    pcs: dict[SampledPc, int]
     samples: int
     lost: int
-    cart: CartPlacement | None
+    # by generation, modulo 256 as the console counts them
+    carts: dict[int, CartPlacement]
     stacks: list[SampledStack]
     stack_samples: int
     stack_lost: int
 
 
 SAMPLES = re.compile(r"prof samples (\d+) lost (\d+)$")
-CART = re.compile(r"prof cart (\w+) ([0-9a-f]+)$")
-PC = re.compile(r"prof ([0-9a-f]{8}) (\d+)$")
+CART = re.compile(r"prof cart (\d+) (\w+) ([0-9a-f]+)$")
+PC = re.compile(r"prof ([0-9a-f]{8}) (\d+) (\d+)$")
 STACKS = re.compile(r"prof stacks (\d+) lost (\d+)$")
-STACK = re.compile(r"prof stack (\d+) ([ctb]) (\d+)((?: [0-9a-f]{8})*)$")
+STACK = re.compile(r"prof stack (\d+) ([ctb]) (\d+) (\d+)((?: [0-9a-f]{8})*)$")
 
 
 def parse_dump(lines: list[str]) -> ProfileDump:
     """The dump's "prof ..." lines, up to but not including "prof end"."""
-    pcs: dict[int, int] = {}
+    pcs: dict[SampledPc, int] = {}
     samples = lost = stack_samples = stack_lost = None
-    cart = None
+    carts: dict[int, CartPlacement] = {}
     stacks: list[SampledStack] = []
     previous: tuple[int, ...] = ()
     for line in lines:
         if m := PC.match(line):
-            pcs[int(m.group(1), 16)] = int(m.group(2))
+            pcs[(int(m.group(1), 16), int(m.group(3)))] = int(m.group(2))
         elif m := STACK.match(line):
             keep = int(m.group(3))
             if keep > len(previous):
                 raise ValueError(f"'{line}' keeps more frames than the stack before it has")
-            frames = previous[:keep] + tuple(int(a, 16) for a in m.group(4).split())
+            frames = previous[:keep] + tuple(int(a, 16) for a in m.group(5).split())
             if not frames:
                 raise ValueError(f"'{line}' has no frames")
-            stacks.append(SampledStack(int(m.group(1)), StackEnd(m.group(2)), frames))
+            stacks.append(SampledStack(int(m.group(1)), StackEnd(m.group(2)), frames, int(m.group(4))))
             previous = frames
         elif m := SAMPLES.match(line):
             samples, lost = int(m.group(1)), int(m.group(2))
         elif m := STACKS.match(line):
             stack_samples, stack_lost = int(m.group(1)), int(m.group(2))
         elif m := CART.match(line):
-            cart = CartPlacement(m.group(1), int(m.group(2), 16))
+            carts[int(m.group(1))] = CartPlacement(m.group(2), int(m.group(3), 16))
         else:
             raise ValueError(f"not a profiler line: '{line}'")
     if samples is None or stack_samples is None:
         raise ValueError("the dump lacks its sample counts")
     if sum(s.count for s in stacks) != stack_samples:
         raise ValueError(f"the stacks add up to {sum(s.count for s in stacks)} samples, not {stack_samples}")
-    return ProfileDump(pcs, samples, lost, cart, stacks, stack_samples, stack_lost)
+    return ProfileDump(pcs, samples, lost, carts, stacks, stack_samples, stack_lost)
 
 
 # stands in for the callers a stack doesn't reach, so that it doesn't pass for one that starts where it stops
@@ -86,11 +89,11 @@ END_MARKERS = {StackEnd.TRUNCATED: "[deeper]", StackEnd.BROKEN: "[unreadable fra
 Chain = tuple[str, ...]
 
 
-def name_stacks(stacks: list[SampledStack], firmware: Symbols, cart: MappedCart | None) -> Counter[Chain]:
+def name_stacks(stacks: list[SampledStack], firmware: Symbols, carts: dict[int, MappedCart]) -> Counter[Chain]:
     """Samples per call chain of function names, root first."""
     chains: Counter[Chain] = Counter()
     for stack in stacks:
-        names = tuple(function_at(pc, firmware, cart) for pc in stack.frames)
+        names = tuple(function_at(pc, firmware, carts.get(stack.cart)) for pc in stack.frames)
         marker = END_MARKERS.get(stack.end)
         chains[(marker,) + names if marker else names] += stack.count
     return chains

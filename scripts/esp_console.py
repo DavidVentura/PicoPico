@@ -32,7 +32,7 @@ from profile_stacks import (
     self_time,
     tree_lines,
 )
-from profile_symbols import MappedCart, Symbols, by_function
+from profile_symbols import MappedCart, SampledPc, Symbols, by_function
 
 
 def pump(port: serial.Serial, seconds: float, log: list[str]):
@@ -46,9 +46,12 @@ def pump(port: serial.Serial, seconds: float, log: list[str]):
             sys.stdout.flush()
 
 
-def detail(function: str, samples: dict[int, int], symbols: Symbols, elf: Path, total: int):
-    """The function's sampled instructions: share, source line and disassembly."""
-    pcs = sorted(((pc, count) for pc, count in samples.items() if symbols.name(pc) == function), key=lambda x: -x[1])
+def detail(function: str, samples: dict[SampledPc, int], symbols: Symbols, elf: Path, total: int):
+    """The firmware function's sampled instructions: share, source line and disassembly."""
+    counts: dict[int, int] = {}
+    for (pc, _), count in samples.items():
+        counts[pc] = counts.get(pc, 0) + count
+    pcs = sorted(((pc, count) for pc, count in counts.items() if symbols.name(pc) == function), key=lambda x: -x[1])
     if not pcs:
         print(f"\n{function}: no samples")
         return
@@ -87,25 +90,26 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
         raise SystemExit("profile: the console stopped before \"prof end\"")
     dump = parse_dump(lines)
     firmware = Symbols.read(build / "my_project.elf")
-    # the cart's ELF is linked at the start of its window, and the cart runs this far into it
-    cart = MappedCart(Symbols.read(build / "esp-idf" / "esp" / f"{dump.cart.id}.elf"), dump.cart.page_offset) \
-        if dump.cart else None
-    functions = by_function(dump.pcs, firmware, cart)
+    # each cart's ELF is linked at the start of its window, and the cart runs this far into it
+    carts = {generation: MappedCart(Symbols.read(build / "esp-idf" / "esp" / f"{c.id}.elf"), c.page_offset)
+             for generation, c in dump.carts.items()}
+    functions = by_function(dump.pcs, firmware, carts)
     counted = sum(functions.values())
-    print(f"\nprofile: {counted} samples of {dump.samples}" + (f", cart {dump.cart.id}" if dump.cart else ""))
+    ran = ", ".join(c.id for _, c in sorted(dump.carts.items()))
+    print(f"\nprofile: {counted} samples of {dump.samples}" + (f", carts {ran}" if ran else ""))
     for name, count in sorted(functions.items(), key=lambda kv: -kv[1])[:30]:
         print(f"{100 * count / counted:6.2f}%  {name}")
-    print_stacks(dump, firmware, cart)
+    print_stacks(dump, firmware, carts)
     for function in details:
         detail(function, dump.pcs, firmware, build / "my_project.elf", counted)
 
 
-def print_stacks(dump: ProfileDump, firmware: Symbols, cart: MappedCart | None):
+def print_stacks(dump: ProfileDump, firmware: Symbols, carts: dict[int, MappedCart]):
     total = dump.stack_samples
     if total == 0:
         print("\nstacks: no samples")
         return
-    chains = name_stacks(dump.stacks, firmware, cart)
+    chains = name_stacks(dump.stacks, firmware, carts)
     ends = {end: sum(s.count for s in dump.stacks if s.end == end) for end in StackEnd}
     print(f"\nstacks: {total} samples, {dump.stack_lost} lost; {ends[StackEnd.TRUNCATED]} deeper than the walk, "
           f"{ends[StackEnd.BROKEN]} ending on an unreadable frame")

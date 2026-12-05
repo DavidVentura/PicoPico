@@ -214,6 +214,7 @@ void cart_section_read(const GameCart* cart, CartSectionKind kind, uint16_t offs
 }
 
 static CartMapping mapping;
+volatile uint32_t native_cart_generation;
 
 bool native_cart_load(const GameCart* c) {
     assert(cart == NULL);
@@ -236,7 +237,7 @@ bool native_cart_load(const GameCart* c) {
 
     memcpy((void*)CART_RAM_ADDR, (const uint8_t*)CART_RODATA_VADDR + in_page + header.data_offset, header.data_size);
     memset((void*)header.bss_start, 0, header.bss_size);
-    mapping = (CartMapping){.page_offset = in_page};
+    mapping = (CartMapping){.page_offset = in_page, .generation = ++native_cart_generation};
     strcpy(mapping.id, c->id);
     // printed whatever the log level, as it says which cart's symbols a crash's addresses are in
     printf("native_cart: cart %s: %lu bytes mapped at 0x%lx into its page, %lu bytes of RAM\n", c->id,

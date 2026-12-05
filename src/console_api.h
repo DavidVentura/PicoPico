@@ -5,66 +5,71 @@
 // The pico-8 console functions the engine provides to carts, each implemented as p8_<name> with the lbw
 // builtin calling convention. The compiler reads this list to resolve calls, and the firmware exports
 // every entry to the ELF loader, so it is the one place that defines the console API.
-// X(name, results, kinds): how many values a call gives (VARIES: it depends on the arguments, as peek's count
-// or print's position do) and the kinds they can be, NONE or NUMBER, BOOLEAN, STRING and TABLE joined by |.
+// X(name, results, kinds, effects): how many values a call gives (VARIES: it depends on the arguments, as peek's
+// count or print's position do), the kinds they can be, NONE or NUMBER, BOOLEAN, STRING and TABLE joined by |, and
+// what else a call does, NONE or these joined by |: RETAINS, it keeps an argument past the call or gives a table,
+// both of which the compiler must place on the heap; READS, it reads the contents of a table in its first argument;
+// CALLS, it can run the cart's code; SUSPENDS, it can pause the cart until a later frame; ALLOCATES, what it gives
+// can be objects it made. Every function here talks to the console, and none writes the contents of a table it is
+// passed.
 #define CONSOLE_API(X) \
-    X(btn, 1, NUMBER|BOOLEAN) \
-    X(btnp, 1, NUMBER|BOOLEAN) \
-    X(camera, 1, NUMBER) \
-    X(cartdata, 1, BOOLEAN) \
-    X(circ, 0, NONE) \
-    X(circfill, 0, NONE) \
-    X(clip, 0, NONE) \
-    X(cls, 0, NONE) \
-    X(color, 1, NUMBER) \
-    X(cstore, 0, NONE) \
-    X(cursor, 0, NONE) \
-    X(dget, 1, NUMBER) \
-    X(dset, 0, NONE) \
-    X(extcmd, 0, NONE) \
-    X(fget, 1, NUMBER|BOOLEAN) \
-    X(fillp, 1, NUMBER) \
-    X(flip, 0, NONE) \
-    X(fset, 0, NONE) \
-    X(line, 0, NONE) \
-    X(load, 1, BOOLEAN) \
-    X(ls, 1, TABLE) \
-    X(map, 0, NONE) \
-    X(memcpy, 0, NONE) \
-    X(memset, 0, NONE) \
-    X(menuitem, 0, NONE) \
-    X(mget, 1, NUMBER) \
-    X(mset, 0, NONE) \
-    X(music, 0, NONE) \
-    X(oval, 0, NONE) \
-    X(ovalfill, 0, NONE) \
-    X(pal, 0, NONE) \
-    X(palt, 0, NONE) \
-    X(peek, VARIES, NUMBER) \
-    X(peek2, VARIES, NUMBER) \
-    X(peek4, VARIES, NUMBER) \
-    X(pget, 1, NUMBER) \
-    X(poke, 0, NONE) \
-    X(poke2, 0, NONE) \
-    X(poke4, 0, NONE) \
-    X(print, 2, NUMBER) \
-    X(pset, 0, NONE) \
-    X(rect, 0, NONE) \
-    X(rectfill, 0, NONE) \
-    X(reload, 0, NONE) \
-    X(reset, 0, NONE) \
-    X(rrect, 0, NONE) \
-    X(rrectfill, 0, NONE) \
-    X(run, 0, NONE) \
-    X(sfx, 0, NONE) \
-    X(sget, 1, NUMBER) \
-    X(spr, 0, NONE) \
-    X(sset, 0, NONE) \
-    X(sspr, 0, NONE) \
-    X(stat, 1, NUMBER|BOOLEAN|STRING) \
-    X(tline, 0, NONE) \
-    X(t, 1, NUMBER) \
-    X(time, 1, NUMBER)
+    X(btn, 1, NUMBER|BOOLEAN, NONE) \
+    X(btnp, 1, NUMBER|BOOLEAN, NONE) \
+    X(camera, 1, NUMBER, NONE) \
+    X(cartdata, 1, BOOLEAN, NONE) \
+    X(circ, 0, NONE, NONE) \
+    X(circfill, 0, NONE, NONE) \
+    X(clip, 0, NONE, NONE) \
+    X(cls, 0, NONE, NONE) \
+    X(color, 1, NUMBER, NONE) \
+    X(cstore, 0, NONE, NONE) \
+    X(cursor, 0, NONE, NONE) \
+    X(dget, 1, NUMBER, NONE) \
+    X(dset, 0, NONE, NONE) \
+    X(extcmd, 0, NONE, NONE) \
+    X(fget, 1, NUMBER|BOOLEAN, NONE) \
+    X(fillp, 1, NUMBER, NONE) \
+    X(flip, 0, NONE, CALLS|SUSPENDS) \
+    X(fset, 0, NONE, NONE) \
+    X(line, 0, NONE, NONE) \
+    X(load, 1, BOOLEAN, NONE) \
+    X(ls, 1, TABLE, RETAINS|ALLOCATES) \
+    X(map, 0, NONE, NONE) \
+    X(memcpy, 0, NONE, NONE) \
+    X(memset, 0, NONE, NONE) \
+    X(menuitem, 0, NONE, RETAINS) \
+    X(mget, 1, NUMBER, NONE) \
+    X(mset, 0, NONE, NONE) \
+    X(music, 0, NONE, NONE) \
+    X(oval, 0, NONE, NONE) \
+    X(ovalfill, 0, NONE, NONE) \
+    X(pal, 0, NONE, READS) \
+    X(palt, 0, NONE, NONE) \
+    X(peek, VARIES, NUMBER, NONE) \
+    X(peek2, VARIES, NUMBER, NONE) \
+    X(peek4, VARIES, NUMBER, NONE) \
+    X(pget, 1, NUMBER, NONE) \
+    X(poke, 0, NONE, NONE) \
+    X(poke2, 0, NONE, NONE) \
+    X(poke4, 0, NONE, NONE) \
+    X(print, 2, NUMBER, NONE) \
+    X(pset, 0, NONE, NONE) \
+    X(rect, 0, NONE, NONE) \
+    X(rectfill, 0, NONE, NONE) \
+    X(reload, 0, NONE, NONE) \
+    X(reset, 0, NONE, NONE) \
+    X(rrect, 0, NONE, NONE) \
+    X(rrectfill, 0, NONE, NONE) \
+    X(run, 0, NONE, NONE) \
+    X(sfx, 0, NONE, NONE) \
+    X(sget, 1, NUMBER, NONE) \
+    X(spr, 0, NONE, NONE) \
+    X(sset, 0, NONE, NONE) \
+    X(sspr, 0, NONE, NONE) \
+    X(stat, 1, NUMBER|BOOLEAN|STRING, ALLOCATES) \
+    X(tline, 0, NONE, NONE) \
+    X(t, 1, NUMBER, NONE) \
+    X(time, 1, NUMBER, NONE)
 
 // Entries the compiler calls instead of the generic one when it can tell which fits a call, taking the first
 // that does: X(name, function, result, fewest, most, parameters...). A call fits when it passes between fewest
@@ -114,7 +119,7 @@ bool p8_btnp_value(rt_value idx, rt_value player);
 rt_value p8_btn_args(const rt_value* args, uint16_t nargs);
 rt_value p8_btnp_args(const rt_value* args, uint16_t nargs);
 
-#define CONSOLE_DECLARE(name, results, kinds) void p8_##name(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs);
+#define CONSOLE_DECLARE(name, results, kinds, effects) void p8_##name(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs);
 CONSOLE_API(CONSOLE_DECLARE)
 #undef CONSOLE_DECLARE
 

@@ -1045,15 +1045,22 @@ void _render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0, i
     else render_rows(s->sprite_data, NULL, lut, sx, sy, dx, dy, pw, ph, xmin, xmax, ymin, ymax, flip_x, flip_y);
 }
 
+// The source pixel pico-8's sspr draws at destination pixel i: the step, m source pixels over n, is truncated to 16.16,
+// and each pixel samples at its centre, so where (i + 1/2) * m / n is a whole number the truncation puts it one before
+static int16_t stretched_source(int32_t i, uint32_t step) {
+    return (int16_t)(((uint64_t)(2 * i + 1) * step) >> 17);
+}
+
 static inline __attribute__((always_inline)) void stretched_rows(const uint8_t* unpacked, const uint8_t* packed, const uint8_t lut[16],
-        int16_t sx, int16_t sy, int16_t screen_x0, int16_t screen_y0, int16_t dw, int16_t dh, int16_t xmin, int16_t xmax,
-        int16_t ymin, int16_t ymax, uint32_t ratio_x, uint32_t ratio_y, bool flip_x, bool flip_y) {
+        int16_t sy, int16_t sh, uint32_t step_y, int16_t screen_x0, int16_t screen_y0, int16_t xmin, int16_t xmax,
+        int16_t ymin, int16_t ymax, const int16_t* src_xs, bool flip_y) {
     for (int16_t y = ymin; y < ymax; y++) {
-        int16_t src_y = sy + (int16_t)(((uint32_t)(flip_y ? dh - 1 - y : y) * ratio_y) >> 16);
+        int16_t j = stretched_source(y, step_y);
+        int16_t src_y = sy + (flip_y ? sh - 1 - j : j);
         // pixels outside the sheet draw nothing
         if (src_y < 0 || src_y >= 128) continue;
         for (int16_t x = xmin; x < xmax; x++) {
-            int16_t src_x = sx + (int16_t)(((uint32_t)(flip_x ? dw - 1 - x : x) * ratio_x) >> 16);
+            int16_t src_x = src_xs[x - xmin];
             if (src_x < 0 || src_x >= 128) continue;
             uint8_t c = lut[sheet_pixel(unpacked, packed, src_x, src_y)];
             if (c != SPRITE_TRANSPARENT) sprite_plot(screen_x0 + x, screen_y0 + y, c);
@@ -1063,22 +1070,40 @@ static inline __attribute__((always_inline)) void stretched_rows(const uint8_t* 
 
 void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_t sh, int16_t dx, int16_t dy,
 		      int16_t dw, int16_t dh, bool flip_x, bool flip_y) {
-    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    // a negative destination size draws the other way from dx or dy, mirrored
+    if (dw < 0) {
+        dx += dw;
+        dw = -dw;
+        flip_x = !flip_x;
+    }
+    if (dh < 0) {
+        dy += dh;
+        dh = -dh;
+        flip_y = !flip_y;
+    }
+    if (sw <= 0 || sh <= 0 || dw == 0 || dh == 0) return;
     int16_t screen_x0 = dx - drawstate.camera_x;
     int16_t screen_y0 = dy - drawstate.camera_y;
     ClipBounds clip = clip_bounds();
     int16_t xmin = MAX(0, clip.x0 - screen_x0), xmax = MIN(dw, clip.x1 - screen_x0);
     int16_t ymin = MAX(0, clip.y0 - screen_y0), ymax = MIN(dh, clip.y1 - screen_y0);
+    if (xmin >= xmax || ymin >= ymax) return;
 
+    // the clip keeps the columns drawn within the screen's width, so each one's source is worked out once
+    uint32_t step_x = ((uint32_t)sw << 16) / dw;
+    uint32_t step_y = ((uint32_t)sh << 16) / dh;
+    int16_t src_xs[SCREEN_WIDTH];
+    // a flip mirrors the source, which isn't the same as mirroring where it lands once it's stretched
+    for (int16_t x = xmin; x < xmax; x++) {
+        int16_t j = stretched_source(x, step_x);
+        src_xs[x - xmin] = sx + (flip_x ? sw - 1 - j : j);
+    }
     const uint8_t* lut = draw_colors();
-    // 16.16 steps through the source per screen pixel
-    uint32_t ratio_x = ((uint32_t)sw << 16) / dw;
-    uint32_t ratio_y = ((uint32_t)sh << 16) / dh;
     const uint8_t* packed = sprite_source_packed(s);
     if (packed != NULL) {
-        stretched_rows(NULL, packed, lut, sx, sy, screen_x0, screen_y0, dw, dh, xmin, xmax, ymin, ymax, ratio_x, ratio_y, flip_x, flip_y);
+        stretched_rows(NULL, packed, lut, sy, sh, step_y, screen_x0, screen_y0, xmin, xmax, ymin, ymax, src_xs, flip_y);
     } else {
-        stretched_rows(s->sprite_data, NULL, lut, sx, sy, screen_x0, screen_y0, dw, dh, xmin, xmax, ymin, ymax, ratio_x, ratio_y, flip_x, flip_y);
+        stretched_rows(s->sprite_data, NULL, lut, sy, sh, step_y, screen_x0, screen_y0, xmin, xmax, ymin, ymax, src_xs, flip_y);
     }
 }
 

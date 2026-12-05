@@ -705,6 +705,47 @@ static void check_previous_state_results(void) {
     engine_boot_look();
 }
 
+// what pico-8's sspr draws when it stretches or flips, read back from pico-8 with this sheet: the top row's colors
+// are 0 to 15 and the left column's 0 to 9; '-' is a pixel left as it was
+static void check_stretched_sprites(void) {
+    engine_boot_look();
+    memset(graphics.game.sprite_data, 0, sizeof(graphics.game.sprite_data));
+    for (uint8_t i = 0; i < 16; i++) graphics.game.sprite_data[i] = i;
+    for (uint8_t i = 0; i < 10; i++) graphics.game.sprite_data[i * 128] = i;
+    rt_value opaque[] = {RT_INT(0), RT_FALSE_V};
+    p8_palt(NULL, 0, opaque, 2);
+    const struct {
+        int16_t sx, sy, sw, sh, dx, dy, dw, dh;
+        bool flip_x, flip_y;
+        bool vertical;
+        const char* drawn;
+    } cases[] = {
+        {0, 0, 7, 1, 2, 0, 15, 1, false, false, false, "--001122333445566--"},
+        {0, 0, 4, 1, 2, 0, 10, 1, false, false, false, "--0001122233--"},
+        {0, 0, 10, 1, 2, 0, 4, 1, false, false, false, "--1368--"},
+        {0, 0, 8, 1, 2, 0, -8, 1, false, false, false, "10----"},
+        {0, 0, 4, 1, 2, 0, 10, 1, true, false, false, "--3332211100--"},
+        {0, 0, 10, 1, 2, 0, 4, 1, true, false, false, "--8631--"},
+        {0, 0, 4, 1, 12, 0, -10, 1, true, false, false, "--0001122233--"},
+        {4, 0, -4, 1, 2, 0, 10, 1, false, false, false, "--------------"},
+        {124, 0, 8, 1, 2, 0, 8, 1, false, false, false, "--0000------"},
+        {0, 0, 1, 8, 0, 0, 1, 2, false, false, true, "26--"},
+        {0, 0, 1, 4, 2, 0, 1, 10, false, true, true, "3332211100--"},
+    };
+    for (uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        gfx_cls(15);
+        render_stretched(&graphics.game, cases[i].sx, cases[i].sy, cases[i].sw, cases[i].sh, cases[i].dx, cases[i].dy,
+                         cases[i].dw, cases[i].dh, cases[i].flip_x, cases[i].flip_y);
+        for (uint8_t k = 0; cases[i].drawn[k]; k++) {
+            char want = cases[i].drawn[k];
+            uint8_t got = cases[i].vertical ? get_pixel(cases[i].dx, k) : get_pixel(k, 0);
+            assert(got == (want == '-' ? 15 : (uint8_t)strtol((char[]){want, 0}, NULL, 16)));
+        }
+    }
+    memset(graphics.game.sprite_data, 0, sizeof(graphics.game.sprite_data));
+    engine_boot_look();
+}
+
 // where pico-8's print puts a tab: at multiples of the tab width from x 0, whatever x the print began at
 static void check_tab_stops(void) {
     engine_boot_look();
@@ -782,6 +823,7 @@ int main(void) {
     check_previous_state_results();
     check_custom_font_adjustments();
     check_tab_stops();
+    check_stretched_sprites();
     check_shape_default_color_keeps_secondary();
     check_frame_schedule();
     check_tline_rows();

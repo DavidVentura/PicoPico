@@ -8,7 +8,10 @@ set(LBW_RUNTIME
 set(LBW_INCLUDE_DIRS ${PICOPICO_DIR}/lua-but-worse/rt ${PICOPICO_DIR}/lua-but-worse ${PICOPICO_DIR}/src)
 # every compiler module: a hand-kept list misses new ones, and carts built from a stale compiler go unnoticed
 file(GLOB LBW_COMPILER_MODULES CONFIGURE_DEPENDS ${PICOPICO_DIR}/lua-but-worse/lbw/*.py)
-set(LBW_COMPILER_DEPS ${LBW_COMPILER_MODULES} ${PICOPICO_DIR}/lua-but-worse/rt/builtins.h ${PICOPICO_DIR}/src/console_api.h)
+# the compiler runs the runtime's builtins on constants, so what the runtime computes is in the carts' C too
+set(LBW_COMPILER_DEPS ${LBW_COMPILER_MODULES} ${LBW_RUNTIME} ${PICOPICO_DIR}/lua-but-worse/lbw/evaluate.c
+	${PICOPICO_DIR}/lua-but-worse/rt/rt.h ${PICOPICO_DIR}/lua-but-worse/rt/builtins.h ${PICOPICO_DIR}/lua-but-worse/fix32.h
+	${PICOPICO_DIR}/src/console_api.h)
 set(GENERATED_DIR ${CMAKE_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${GENERATED_DIR}/generated ${GENERATED_DIR}/native)
 find_program(PYTHON3 python3 REQUIRED)
@@ -31,7 +34,7 @@ function(native_cart_sources out_var cart)
 	set(cart_loads ${GENERATED_DIR}/native/${cart_id}.loads)
 	add_custom_command(
 		OUTPUT ${cart_c} ${cart_loads}
-		COMMAND ${PYTHON3} scripts/compile_native_carts.py --out-dir ${GENERATED_DIR}/native ${CHECKED_KINDS_FLAG} ${cart}
+		COMMAND ${PYTHON3} scripts/compile_native_carts.py --out-dir ${GENERATED_DIR}/native --cache ${CMAKE_BINARY_DIR}/lbw ${CHECKED_KINDS_FLAG} ${cart}
 		WORKING_DIRECTORY ${PICOPICO_DIR}
 		DEPENDS ${cart_path} ${PICOPICO_DIR}/scripts/compile_native_carts.py ${PICOPICO_DIR}/scripts/to_c.py
 			${PICOPICO_DIR}/scripts/games.py ${LBW_COMPILER_DEPS}

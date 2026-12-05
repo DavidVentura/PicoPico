@@ -11,6 +11,7 @@ PICOPICO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
 from lbw.c import KindChecks  # noqa: E402
 from lbw.compile import compile_cart  # noqa: E402
+from lbw.evaluate import load_evaluator  # noqa: E402
 
 CONSOLE_API = (PICOPICO / "src" / "console_api.h", "CONSOLE_API", "p8_", "CONSOLE_DIRECT_API")
 # carts compile in well under this; an analysis that blows up fails the build here instead of exhausting the
@@ -65,8 +66,11 @@ def main():
     p = argparse.ArgumentParser(description='Compile pico-8 carts to C with lbw, for native execution')
     p.add_argument('--out-dir', type=Path, required=True)
     p.add_argument('--checked-kinds', action='store_true', help='test at runtime every kind the compiler relies on')
+    p.add_argument('--cache', type=Path, required=True,
+                   help='where the runtime the compiler runs builtins in is built and kept')
     p.add_argument('carts', nargs='+', type=Path)
     args = p.parse_args()
+    evaluator = load_evaluator(args.cache)
 
     # only Linux enforces an address space limit
     if sys.platform == 'linux':
@@ -77,7 +81,7 @@ def main():
     for cart in args.carts:
         out = args.out_dir / f'{cart_identifier(cart)}.c'
         try:
-            compiled = compile_cart(cart_lua(cart), [CONSOLE_API], source_name=f"{cart.stem}.lua",
+            compiled = compile_cart(evaluator, cart_lua(cart), [CONSOLE_API], source_name=f"{cart.stem}.lua",
                                     kind_checks=KindChecks.CHECKED if args.checked_kinds else KindChecks.TRUSTED)
         except MemoryError:
             sys.exit(f'{cart}: compiling it needed more than {COMPILE_MEMORY_LIMIT >> 30}GB')

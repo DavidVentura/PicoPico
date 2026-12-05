@@ -1,10 +1,11 @@
 """Builds the ESP firmware from a snapshot of the working tree, kept on disk, optionally with a patch applied: one
 variant of the firmware for scripts/bench_board.py to compare.
 
-  esp_build.py --out DIR [--patch FILE] --carts CARTS --entry CART.p8...
+  esp_build.py --out DIR [--ref COMMIT] [--patch FILE] --carts CARTS --entry CART.p8...
 
-DIR/project is the snapshot (lua-but-worse with it, as it is in the working tree) and DIR/project/build the build,
-which later runs with the same DIR rebuild incrementally. FILE is a patch against the repository, as git diff writes
+DIR/project is the snapshot and DIR/project/build the build: the working tree as it is, lua-but-worse's included, or
+with --ref the repository at COMMIT and lua-but-worse at the commit it records there. Later runs with the same DIR
+rebuild incrementally. FILE is a patch against the repository, as git diff writes
 it, applied to the snapshot only. CARTS is a directory of .p8 carts, copied in; each --entry is one of them that
 starts a game, built in with the parts it loads (EXTRA_CARTS). It prints the build's CART_ABI.
 """
@@ -25,10 +26,31 @@ def docker(project: Path, *command: str) -> subprocess.CompletedProcess:
                            "-w", "/project", IDF_IMAGE, *command], capture_output=True, text=True)
 
 
-def snapshot(project: Path, carts: Path, patch: Path | None):
+def export(project: Path, ref: str):
+    """The repository at ref, and lua-but-worse at the commit ref records, over an emptied snapshot; the build
+    directory stays, so a variant rebuilds incrementally."""
+    for child in project.iterdir() if project.exists() else []:
+        if child.name != "build":
+            subprocess.run(["rm", "-rf", str(child)], check=True)
     project.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["rsync", "-a", "--delete", *(f"--exclude={e}" for e in EXCLUDES), f"{REPO}/", f"{project}/"],
-                   check=True)
+    archive = subprocess.run(["git", "-C", str(REPO), "archive", ref], capture_output=True, check=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(project)], input=archive, check=True)
+    submodule = subprocess.run(["git", "-C", str(REPO), "rev-parse", f"{ref}:lua-but-worse"], capture_output=True,
+                               text=True, check=True).stdout.strip()
+    lbw = project / "lua-but-worse"
+    lbw.mkdir(exist_ok=True)
+    archive = subprocess.run(["git", "-C", str(REPO / "lua-but-worse"), "archive", submodule], capture_output=True,
+                             check=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(lbw)], input=archive, check=True)
+
+
+def snapshot(project: Path, ref: str | None, carts: Path, patch: Path | None):
+    project.mkdir(parents=True, exist_ok=True)
+    if ref:
+        export(project, ref)
+    else:
+        subprocess.run(["rsync", "-a", "--delete", *(f"--exclude={e}" for e in EXCLUDES), f"{REPO}/", f"{project}/"],
+                       check=True)
     extra = project / "extra"
     extra.mkdir(exist_ok=True)
     for cart in carts.glob("*.p8"):
@@ -57,6 +79,7 @@ def _uid() -> str:
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, required=True, help="the variant's directory, on disk rather than in /tmp")
+    p.add_argument("--ref", help="a commit to build instead of the working tree")
     p.add_argument("--patch", type=Path, help="a patch to apply to the snapshot")
     p.add_argument("--carts", type=Path, required=True, help="a directory of .p8 carts to build in")
     p.add_argument("--entry", action="append", required=True, help="a cart in --carts that starts a game")
@@ -65,7 +88,7 @@ def main():
         if not (args.carts / entry).is_file():
             raise SystemExit(f"esp_build: {args.carts / entry} doesn't exist")
     project = args.out.resolve() / "project"
-    snapshot(project, args.carts, args.patch)
+    snapshot(project, args.ref, args.carts, args.patch)
     print(f"{args.out}: CART_ABI {build(project, args.entry)}")
 
 

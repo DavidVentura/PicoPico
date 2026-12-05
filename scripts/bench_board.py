@@ -14,7 +14,6 @@ import io
 import re
 import statistics
 import subprocess
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -134,6 +133,21 @@ def flash(variant: Path):
         raise SystemExit(f"bench_board: flashing {variant} failed\n{result.stdout[-2000:]}{result.stderr[-2000:]}")
 
 
+def wait_ready():
+    """Until the console answers: after a flash it boots, opens its store and starts its console task."""
+    from esp_console import open_port, wait_line
+    port = open_port("/dev/ttyUSB0", reset=False)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            for _ in range(20):
+                port.write(b"tasks\n")
+                if wait_line(port, "tasks end", 1, []):
+                    return
+    finally:
+        port.close()
+    raise SystemExit("bench_board: the console didn't answer after flashing")
+
+
 def install(variant: Path, game: str):
     from install_game import game_carts, install_over_serial
     install_over_serial("/dev/ttyUSB0", game, game_carts(variant / "project" / "build", game, layout_constant("CART_MAGIC")))
@@ -194,8 +208,7 @@ def main():
         for name, variant in variants.items():
             print(f"run {run + 1}: {name}", flush=True)
             flash(variant)
-            # the flash leaves the console booting; the install talks to it once it's up
-            time.sleep(4)
+            wait_ready()
             for game in dict.fromkeys(SCENARIOS[s].game for s in scenarios):
                 install(variant, game)
             for s in scenarios:

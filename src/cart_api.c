@@ -302,14 +302,16 @@ typedef struct {
 // 0x1800.0000 inverts circfill, ovalfill, rectfill and rrectfill.
 static Pen pen_arg(const rt_value* args, uint16_t nargs, uint8_t i) {
     uint8_t flags = ram[FILL_FLAGS_REGISTER - 0x4300];
+    // with no color given, both of 0x5f25's colors stay, the secondary as well as the pen
+    int16_t current = drawstate.pen_color | drawstate.fill_secondary << 4;
     // without the flags only the integer part matters, and every shape call reads one
     if (!(flags & 0x3)) {
-        int16_t raw = rt_arg_opt_int(args, nargs, i, drawstate.pen_color);
+        int16_t raw = rt_arg_opt_int(args, nargs, i, current);
         drawstate.fill_secondary = (raw >> 4) & 0x0f;
         drawstate.pen_color = raw & 0x0f;
         return (Pen){drawstate.pen_color, false};
     }
-    uint32_t bits = (uint32_t)rt_arg_num(args, nargs, i, (fix32_t){.bits = drawstate.pen_color << 16}).bits;
+    uint32_t bits = (uint32_t)rt_arg_num(args, nargs, i, (fix32_t){.bits = current << 16}).bits;
     if ((flags & 0x1) && (bits & 0x10000000)) {
         uint16_t pattern = bits & 0xffff;
         uint16_t fraction = (bits >> 24 & 1) << 15 | (bits >> 25 & 1) << 14 | (bits >> 26 & 1) << 13;

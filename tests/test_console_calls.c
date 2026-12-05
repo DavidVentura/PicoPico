@@ -742,12 +742,28 @@ static void check_custom_font_adjustments(void) {
     engine_boot_look();
 }
 
+// a shape with no color argument keeps both of color()'s colors, so a fill pattern's set bits draw the secondary
+static void check_shape_default_color_keeps_secondary(void) {
+    engine_boot_look();
+    gfx_cls(1);
+    rt_value pattern = RT_INT(0x5a5a);
+    p8_fillp(NULL, 0, &pattern, 1);
+    rt_value color = RT_INT(0x3b);
+    p8_color(NULL, 0, &color, 1);
+    rt_value corners[] = {RT_INT(0), RT_INT(0), RT_INT(3), RT_INT(0)};
+    p8_rectfill(NULL, 0, corners, 4);
+    assert(get_pixel(0, 0) == 0xb && get_pixel(1, 0) == 3 && get_pixel(2, 0) == 0xb && get_pixel(3, 0) == 3);
+    assert(mem_read(0x5f25) == 0x3b);
+    engine_boot_look();
+}
+
 int main(void) {
     engine_init();
     check_draw_colors();
     check_cart_clock();
     check_previous_state_results();
     check_custom_font_adjustments();
+    check_shape_default_color_keeps_secondary();
     check_frame_schedule();
     check_tline_rows();
     check_tline_lines();

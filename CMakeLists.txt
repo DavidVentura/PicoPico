@@ -370,6 +370,8 @@ elseif(BACKEND STREQUAL "TEST")
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
 	add_test(NAME test_profile_stacks COMMAND ${PYTHON3} -m unittest -q test_profile_stacks
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
+	add_test(NAME test_bench_board COMMAND ${PYTHON3} -m unittest -q test_bench_board
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
 	foreach(cart ${LOADED_TEST_CARTS})
 		native_cart_sources(cart_c ${cart})
 		get_filename_component(id ${cart_c} NAME_WE)

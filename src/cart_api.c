@@ -467,11 +467,13 @@ void p8_print(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
 }
 
 void p8_cursor(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    // what it was, as pico-8 gives it
+    rt_value previous[3] = {RT_INT(drawstate.cursor_x), RT_INT(drawstate.cursor_y), RT_INT(drawstate.pen_color)};
     drawstate.cursor_x = rt_arg_opt_int(args, nargs, 0, 0);
     ram[PRINT_MARGIN - 0x4300] = drawstate.cursor_x;
     drawstate.cursor_y = rt_arg_opt_int(args, nargs, 1, 0);
     drawstate.pen_color = color_arg(args, nargs, 2, drawstate.pen_color);
-    ret_none(out, nout);
+    rt_return(out, nout, previous, 3);
 }
 
 void p8_color(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -483,15 +485,24 @@ void p8_color(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
 }
 
 // pal's modes: 0 remaps what drawing writes, 1 what the screen shows for a color, where 128-143 are the
-// secret colors, 2 the pair of colors a fill pattern applied to sprites draws a color with
-static void remap_color(int16_t color, int16_t to, uint8_t mode) {
+// secret colors, 2 the pair of colors a fill pattern applied to sprites draws a color with. Gives what the color
+// was mapped to, as pico-8's pal(c0, c1) does.
+static uint8_t remap_color(int16_t color, int16_t to, uint8_t mode) {
+    uint8_t previous;
     if (mode == 0) {
+        previous = pal_map[color & 0xF];
         pal_map[color & 0xF] = to & 0xF;
         draw_colors_changes++;
-        return;
+        return previous;
     }
-    if (mode == 1) screen_color_set(color, to);
+    if (mode == 1) {
+        previous = screen_palette[color & 0xF];
+        screen_color_set(color, to);
+        return previous;
+    }
+    previous = ram[SECONDARY_PALETTE - 0x4300 + (color & 0xF)];
     if (mode == 2) ram[SECONDARY_PALETTE - 0x4300 + (color & 0xF)] = to;
+    return previous;
 }
 
 // pal(p): resets one of the palettes, as pico-8 does for 0, 1 and 2
@@ -513,14 +524,16 @@ void p8_pal_reset(void) {
     palettes_reset();
 }
 
-void p8_pal_raw(int32_t color, int32_t to, int32_t mode) {
-    remap_color(((fix32_t){.bits=color}).i, ((fix32_t){.bits=to}).i, ((fix32_t){.bits=mode}).i);
+int32_t p8_pal_raw(int32_t color, int32_t to, int32_t mode) {
+    uint8_t previous = remap_color(((fix32_t){.bits=color}).i, ((fix32_t){.bits=to}).i, ((fix32_t){.bits=mode}).i);
+    return (fix32_t){.i = previous}.bits;
 }
 
-void p8_pal_args(const rt_value* args, uint16_t nargs) {
+void p8_pal(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     // pico-8 resets for a nil or false first argument too, which carts pass for "no palette"
     if (nargs == 0 || args[0].tag == RT_NIL || (args[0].tag == RT_BOOL && !args[0].b)) {
         p8_pal_reset();
+        ret_none(out, nout);
         return;
     }
     if (rt_is_table(args[0])) {
@@ -532,39 +545,43 @@ void p8_pal_args(const rt_value* args, uint16_t nargs) {
         }
         rt_release(&k);
         rt_release(&v);
+        ret_none(out, nout);
         return;
     }
     if (nargs == 1) {
         reset_one_palette(rt_arg_int(args, nargs, 0, "pal"));
-        return;
-    }
-    remap_color(rt_arg_int(args, nargs, 0, "pal"), rt_arg_opt_int(args, nargs, 1, 0), rt_arg_opt_int(args, nargs, 2, 0));
-}
-
-void p8_pal(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    p8_pal_args(args, nargs);
-    ret_none(out, nout);
-}
-
-void p8_palt(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    if (nargs == 0) {
-        reset_transparency();
         ret_none(out, nout);
         return;
     }
-    if (nargs == 1) {
-        uint16_t bits = rt_arg_int(args, nargs, 0, "palt");
-        // bit 15 is color 0
+    uint8_t previous = remap_color(rt_arg_int(args, nargs, 0, "pal"), rt_arg_opt_int(args, nargs, 1, 0),
+                                   rt_arg_opt_int(args, nargs, 2, 0));
+    ret_int(out, nout, previous);
+}
+
+void p8_palt(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    if (nargs >= 2) {
+        uint8_t color = rt_arg_int(args, nargs, 0, "palt") & 0xF;
+        // what the color was, as pico-8 gives it
+        bool previous = drawstate.transparent[color];
+        drawstate.transparent[color] = rt_arg_opt_bool(args, nargs, 1, false);
+        draw_colors_changes++;
+        ret_value(out, nout, RT_BOOL_V(previous));
+        return;
+    }
+    // the mask form gives the mask it replaces, bit 15 being color 0, as the 16-bit integer pico-8 makes of it
+    uint16_t previous = 0;
+    for (uint8_t idx = 0; idx < 16; idx++) previous |= (drawstate.transparent[15 - idx] & 1) << idx;
+    if (nargs == 0) {
+        reset_transparency();
+    } else {
+        // palt(nil) is an empty mask, as pico-8 takes nil for 0
+        uint16_t bits = rt_arg_opt_int(args, nargs, 0, 0);
         for (uint8_t idx = 0; idx < 16; idx++) {
             drawstate.transparent[15 - idx] = (bits >> idx) & 1;
         }
         draw_colors_changes++;
-        ret_none(out, nout);
-        return;
     }
-    drawstate.transparent[rt_arg_int(args, nargs, 0, "palt") & 0xF] = rt_arg_opt_bool(args, nargs, 1, false);
-    draw_colors_changes++;
-    ret_none(out, nout);
+    ret_int(out, nout, (int16_t)previous);
 }
 
 void p8_pset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -600,18 +617,21 @@ void p8_sset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 }
 
 void p8_camera(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    int16_t old_x = drawstate.camera_x;
+    rt_value previous[2] = {RT_INT(drawstate.camera_x), RT_INT(drawstate.camera_y)};
     drawstate.camera_x = rt_arg_opt_int(args, nargs, 0, 0);
     drawstate.camera_y = rt_arg_opt_int(args, nargs, 1, 0);
-    ret_int(out, nout, old_x);
+    rt_return(out, nout, previous, 2);
 }
 
 // clip(x, y, w, h, [clip_previous]): in screen coordinates and kept on the screen; clip_previous narrows the
 // current rectangle to its overlap with this one
 void p8_clip(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    // the rectangle it replaces, as pico-8 gives it
+    rt_value previous[4] = {RT_INT(drawstate.clip.x0), RT_INT(drawstate.clip.y0),
+                            RT_INT(drawstate.clip.x1 - drawstate.clip.x0), RT_INT(drawstate.clip.y1 - drawstate.clip.y0)};
     if (nargs == 0) {
         clip_reset();
-        ret_none(out, nout);
+        rt_return(out, nout, previous, 4);
         return;
     }
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
@@ -627,7 +647,7 @@ void p8_clip(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     }
     // an empty rectangle keeps its corners together, so nothing is drawn
     clip_set(x0, y0, MAX(x1, x0), MAX(y1, y0));
-    ret_none(out, nout);
+    rt_return(out, nout, previous, 4);
 }
 
 // sixtieths of a second, so a frame of either rate is a whole number of them

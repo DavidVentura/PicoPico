@@ -456,10 +456,25 @@ static uint16_t print_hex(const uint8_t* s, uint16_t len, uint16_t* i, uint8_t d
     return value;
 }
 
+// a custom font whose flags (0x5605) ask for it adjusts each glyph from 16 on by a nibble from 0x5608, low nibble
+// first: bits 0-2 add 0, 1, 2, 3, -4, -3, -2 or -1 to its width, and bit 3 draws it a pixel higher
+typedef struct {
+    int8_t width;
+    int8_t raise;
+} GlyphAdjustment;
+
+static GlyphAdjustment glyph_adjustment(const PrintState* ps, uint8_t c) {
+    if (!ps->custom_font || !(*ram_byte(0x5605) & 0x1) || c < 16) return (GlyphAdjustment){0, 0};
+    uint8_t byte = *ram_byte(0x5608 + (c - 16) / 2);
+    uint8_t nibble = (c - 16) % 2 ? byte >> 4 : byte & 0xf;
+    return (GlyphAdjustment){.width = (int8_t)((nibble & 0x7) ^ 0x4) - 4, .raise = nibble >> 3};
+}
+
 static int16_t glyph_width(const PrintState* ps, uint8_t c) {
-    if (c >= 128 && ps->char_w2) return ps->char_w2;
-    if (ps->char_w) return ps->char_w;
-    if (ps->custom_font) return *ram_byte(c < 128 ? 0x5600 : 0x5601);
+    int16_t adjust = glyph_adjustment(ps, c).width;
+    if (c >= 128 && ps->char_w2) return ps->char_w2 + adjust;
+    if (ps->char_w) return ps->char_w + adjust;
+    if (ps->custom_font) return *ram_byte(c < 128 ? 0x5600 : 0x5601) + adjust;
     // the built-in font's glyphs from 0x80 on are twice as wide
     return c < 128 ? 4 : 8;
 }
@@ -554,7 +569,7 @@ static void print_glyph(PrintState* ps, uint8_t c) {
     if (ps->custom_font) {
         uint8_t rows[8];
         memcpy(rows, ram_byte(0x5600 + c * 8), sizeof(rows));
-        int16_t ox = (int8_t)*ram_byte(0x5603), oy = (int8_t)*ram_byte(0x5604);
+        int16_t ox = (int8_t)*ram_byte(0x5603), oy = (int8_t)*ram_byte(0x5604) - glyph_adjustment(ps, c).raise;
         // only the font's height of rows is drawn, and at most 8 columns
         print_bits(ps, x + ox * ps->scale_x, y + oy * ps->scale_y, rows, MIN(glyph_width(ps, c), 8), *ram_byte(0x5602));
     } else {

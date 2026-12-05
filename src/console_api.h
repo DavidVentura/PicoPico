@@ -15,15 +15,15 @@
 #define CONSOLE_API(X) \
     X(btn, 1, NUMBER|BOOLEAN, NONE) \
     X(btnp, 1, NUMBER|BOOLEAN, NONE) \
-    X(camera, 1, NUMBER, NONE) \
+    X(camera, 2, NUMBER, NONE) \
     X(cartdata, 1, BOOLEAN, NONE) \
     X(circ, 0, NONE, NONE) \
     X(circfill, 0, NONE, NONE) \
-    X(clip, 0, NONE, NONE) \
+    X(clip, 4, NUMBER, NONE) \
     X(cls, 0, NONE, NONE) \
     X(color, 1, NUMBER, NONE) \
     X(cstore, 0, NONE, NONE) \
-    X(cursor, 0, NONE, NONE) \
+    X(cursor, 3, NUMBER, NONE) \
     X(dget, 1, NUMBER, NONE) \
     X(dset, 0, NONE, NONE) \
     X(extcmd, 0, NONE, NONE) \
@@ -43,8 +43,8 @@
     X(music, 0, NONE, NONE) \
     X(oval, 0, NONE, NONE) \
     X(ovalfill, 0, NONE, NONE) \
-    X(pal, 0, NONE, READS) \
-    X(palt, 0, NONE, NONE) \
+    X(pal, VARIES, NUMBER, READS) \
+    X(palt, 1, NUMBER|BOOLEAN, NONE) \
     X(peek, VARIES, NUMBER, NONE) \
     X(peek2, VARIES, NUMBER, NONE) \
     X(peek4, VARIES, NUMBER, NONE) \
@@ -88,8 +88,7 @@
     X(spr, p8_spr_raw, NONE, 0, 5, NUM(0), NUM(0), NUM(0), NUM(1), NUM(1)) \
     X(spr, p8_spr_args, NONE, 0, MANY, ARGS) \
     X(pal, p8_pal_reset, NONE, 0, 0) \
-    X(pal, p8_pal_raw, NONE, 2, MANY, NUM(0), NUM(0), NUM(0)) \
-    X(pal, p8_pal_args, NONE, 0, MANY, ARGS) \
+    X(pal, p8_pal_raw, NUMBER, 2, MANY, NUM(0), NUM(0), NUM(0)) \
     X(btn, p8_btn_mask, NUMBER, 0, 0) \
     X(btn, p8_btn_raw, BOOLEAN, 1, MANY, NUM(0), NUM(0)) \
     X(btn, p8_btn_value, BOOLEAN, 1, MANY, VALUE, VALUE) \
@@ -108,8 +107,7 @@ void p8_sfx_args(const rt_value* args, uint16_t nargs);
 void p8_spr_raw(int32_t n, int32_t x, int32_t y, int32_t w, int32_t h);
 void p8_spr_args(const rt_value* args, uint16_t nargs);
 void p8_pal_reset(void);
-void p8_pal_raw(int32_t color, int32_t to, int32_t mode);
-void p8_pal_args(const rt_value* args, uint16_t nargs);
+int32_t p8_pal_raw(int32_t color, int32_t to, int32_t mode);
 int32_t p8_btn_mask(void);
 int32_t p8_btnp_mask(void);
 bool p8_btn_raw(int32_t idx, int32_t player);

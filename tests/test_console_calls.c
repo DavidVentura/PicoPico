@@ -134,13 +134,6 @@ static void compare_palettes(void) {
         engine_boot_look();
         pal_map[1] = 7;
         drawstate.transparent[3] = 1;
-        p8_pal_args(args, n);
-        assert(memcmp(expected_map, pal_map, sizeof(pal_map)) == 0);
-        assert(memcmp(expected_palette, palette, sizeof(palette)) == 0);
-        assert(memcmp(&expected, &drawstate, sizeof(drawstate)) == 0);
-        engine_boot_look();
-        pal_map[1] = 7;
-        drawstate.transparent[3] = 1;
         // one number resets that palette, here the secondary one, which the raw entry (two or more) never sees
         if (n == 0) p8_pal_reset();
         else if (n == 1) secondary_palette_reset();
@@ -154,13 +147,13 @@ static void compare_palettes(void) {
     for (uint8_t i = 0; i < 2; i++) {
         engine_boot_look();
         pal_map[1] = 7;
-        p8_pal_args(&none[i], 1);
+        p8_pal(NULL, 0, &none[i], 1);
         assert(pal_map[1] == 1);
     }
     rt_value t = rt_table_new(0, 1);
     rt_rawset(t, RT_INT(2), RT_INT(5));
     rt_value table_args[] = {t, RT_NIL_V};
-    p8_pal_args(table_args, 2);
+    p8_pal(NULL, 0, table_args, 2);
     assert(pal_map[2] == 5);
     rt_release(&t);
 }
@@ -453,7 +446,7 @@ static void check_sprite_tricks(void) {
     // the secondary palette boots as each color and a darker shade; pal(c, v, 2) sets it and pal(2) resets it
     assert(mem_read(0x5f63) == 0x13);
     rt_value args[] = {RT_INT(3), RT_INT(0x87), RT_INT(2)};
-    p8_pal_args(args, 3);
+    p8_pal(NULL, 0, args, 3);
     assert(mem_read(0x5f63) == 0x87);
     // a fill pattern applied to sprites draws a sprite's color 3 as its pair: 8 where the pattern is set, 7 where clear
     graphics.game.sprite_data[0] = 3;
@@ -465,7 +458,7 @@ static void check_sprite_tricks(void) {
     drawstate.fill_pattern = 0;
     drawstate.fill_value = 0;
     rt_value reset_secondary = RT_INT(2);
-    p8_pal_args(&reset_secondary, 1);
+    p8_pal(NULL, 0, &reset_secondary, 1);
     assert(mem_read(0x5f63) == 0x13);
     // 0x5f54 reads sprites from upper memory, two pixels to a byte with the left one low
     mem_write(0x8000, 0x95);
@@ -669,10 +662,92 @@ static void check_draw_colors(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// camera, clip, cursor, pal and palt give what they replace, as pico-8's do; carts save and restore with them
+static void check_previous_state_results(void) {
+    engine_boot_look();
+    rt_value out[4];
+    rt_value camera_args[] = {RT_INT(-3), RT_INT(2)};
+    p8_camera(NULL, 0, camera_args, 2);
+    p8_camera(out, 2, NULL, 0);
+    assert(out[0].num.i == -3 && out[1].num.i == 2);
+    rt_value clip_args[] = {RT_INT(10), RT_INT(20), RT_INT(30), RT_INT(40)};
+    p8_clip(NULL, 0, clip_args, 4);
+    rt_value narrower[] = {RT_INT(0), RT_INT(0), RT_INT(20), RT_INT(30), RT_TRUE_V};
+    p8_clip(out, 4, narrower, 5);
+    assert(out[0].num.i == 10 && out[1].num.i == 20 && out[2].num.i == 30 && out[3].num.i == 40);
+    p8_clip(out, 4, NULL, 0);
+    assert(out[0].num.i == 10 && out[1].num.i == 20 && out[2].num.i == 10 && out[3].num.i == 10);
+    rt_value cursor_args[] = {RT_INT(7), RT_INT(9), RT_INT(11)};
+    p8_cursor(NULL, 0, cursor_args, 3);
+    p8_cursor(out, 3, NULL, 0);
+    assert(out[0].num.i == 7 && out[1].num.i == 9 && out[2].num.i == 11);
+    rt_value remap[] = {RT_INT(3), RT_INT(12)};
+    p8_pal(NULL, 0, remap, 2);
+    assert(p8_pal_raw(RT_INT(3).num.bits, RT_INT(8).num.bits, 0) == RT_INT(12).num.bits);
+    rt_value shown[] = {RT_INT(5), RT_INT(0x85), RT_INT(1)};
+    p8_pal(out, 1, shown, 3);
+    assert(out[0].num.i == 5);
+    p8_pal(out, 1, shown, 3);
+    assert(out[0].num.i == 0x85);
+    rt_value transparent[] = {RT_INT(0), RT_FALSE_V};
+    p8_palt(out, 1, transparent, 2);
+    assert(out[0].tag == RT_BOOL && out[0].b);
+    rt_value one_transparent[] = {RT_INT(1), RT_TRUE_V};
+    p8_palt(NULL, 0, one_transparent, 2);
+    rt_value mask = RT_INT(3);
+    p8_palt(out, 1, &mask, 1);
+    assert(out[0].num.i == 0x4000);
+    p8_palt(out, 1, NULL, 0);
+    assert(out[0].num.i == 3);
+    // color 0 alone is bit 15, which pico-8 gives as the integer it makes of 16 bits
+    p8_palt(out, 1, NULL, 0);
+    assert(out[0].num.i == -32768);
+    engine_boot_look();
+}
+
+// a custom font's per-glyph adjustments, as pico-8 draws them: glyph a (width 6) is 2 narrower, b 1 wider and a
+// pixel higher, and \^x's width is adjusted too
+static void check_custom_font_adjustments(void) {
+    engine_boot_look();
+    for (uint16_t a = 0x5600; a < 0x5e00; a++) mem_write(a, 0);
+    const uint8_t attributes[] = {6, 8, 7, 0, 0, 1};
+    for (uint8_t i = 0; i < sizeof(attributes); i++) mem_write(0x5600 + i, attributes[i]);
+    for (uint8_t row = 0; row < 8; row++) {
+        mem_write(0x5600 + 'a' * 8 + row, 0xff);
+        mem_write(0x5600 + 'b' * 8 + row, 0xff);
+    }
+    // 'a' - 16 is odd, so its nibble is the high one of the byte it shares with '`'; 'b' has the low one of the next
+    mem_write(0x5608 + ('a' - 16) / 2, 0x6 << 4);
+    mem_write(0x5608 + ('b' - 16) / 2, 0x9);
+    const struct {
+        const char* text;
+        int32_t right;
+        int16_t top, height, width;
+    } cases[] = {{"\x0e" "a", 4, 10, 7, 4}, {"\x0e" "b", 7, 9, 7, 7}, {"\x0e" "\x06" "x3a", 1, 10, 7, 1}};
+    for (uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        gfx_cls(0);
+        rt_value args[] = {rt_str_new((const uint8_t*)cases[i].text, strlen(cases[i].text)), RT_INT(0), RT_INT(10),
+                           RT_INT(7)};
+        int32_t right = p8_print_at(args, 4);
+        assert(right == RT_INT(cases[i].right).num.bits);
+        rt_release(&args[0]);
+        for (int16_t y = 8; y < 20; y++) {
+            for (int16_t x = 0; x < 10; x++) {
+                bool lit = y >= cases[i].top && y < cases[i].top + cases[i].height && x < cases[i].width;
+                assert(get_pixel(x, y) == (lit ? 7 : 0));
+            }
+        }
+    }
+    for (uint16_t a = 0x5600; a < 0x5e00; a++) mem_write(a, 0);
+    engine_boot_look();
+}
+
 int main(void) {
     engine_init();
     check_draw_colors();
     check_cart_clock();
+    check_previous_state_results();
+    check_custom_font_adjustments();
     check_frame_schedule();
     check_tline_rows();
     check_tline_lines();

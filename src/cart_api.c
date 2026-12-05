@@ -624,7 +624,27 @@ void p8_clip(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     ret_none(out, nout);
 }
 
+// sixtieths of a second, so a frame of either rate is a whole number of them
+#define CLOCK_TICKS_PER_SECOND 60
+static struct {
+    uint32_t ticks;
+    CartClockDriver driver;
+} cart_clock;
+
+void cart_clock_start(void) {
+    // pico-8 counts the frame that runs the top-level code
+    cart_clock.ticks = CLOCK_TICKS_PER_SECOND / 30;
+    cart_clock.driver = CART_CLOCK_FLIPS;
+}
+
+void cart_clock_main_loop_frame(uint8_t fps) {
+    cart_clock.driver = CART_CLOCK_MAIN_LOOP;
+    // a cart with no _update60 counts frames at 30 a second, also one with only _draw
+    cart_clock.ticks += CLOCK_TICKS_PER_SECOND / (fps == 60 ? 60 : 30);
+}
+
 void p8_flip(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    if (cart_clock.driver == CART_CLOCK_FLIPS) cart_clock.ticks += CLOCK_TICKS_PER_SECOND / 30;
     flip();
     ret_none(out, nout);
 }
@@ -836,8 +856,7 @@ void p8_dset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 }
 
 int32_t p8_time_value(void) {
-    uint32_t ms = now() - bootup_time;
-    return fix32_from_parts(ms / 1000, ((ms % 1000) << 16) / 1000).bits;
+    return (int32_t)(((uint64_t)cart_clock.ticks << 16) / CLOCK_TICKS_PER_SECOND);
 }
 
 void p8_time(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {

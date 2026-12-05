@@ -625,8 +625,28 @@ static void check_frame_schedule(void) {
     assert(stalled.skipped <= 1);
 }
 
+// time() as pico-8 counts it: the frame of the top-level code, each flip() of a loop in it, then a 30th or 60th of
+// a second for each pass of the main loop, whose flip()s from _update or _draw don't count
+static void check_cart_clock(void) {
+    rt_value t;
+    cart_clock_start();
+    assert(p8_time_value() == 0x0888);
+    p8_flip(NULL, 0, NULL, 0);
+    p8_flip(NULL, 0, NULL, 0);
+    assert(p8_time_value() == 0x1999);
+    cart_clock_main_loop_frame(30);
+    p8_flip(NULL, 0, NULL, 0);
+    assert(p8_time_value() == 0x2222);
+    cart_clock_start();
+    cart_clock_main_loop_frame(60);
+    assert(p8_time_value() == 0x0ccc);
+    p8_t(&t, 1, NULL, 0);
+    assert(t.tag == RT_NUM && t.num.bits == 0x0ccc);
+}
+
 int main(void) {
     engine_init();
+    check_cart_clock();
     check_frame_schedule();
     check_tline_rows();
     check_tline_lines();

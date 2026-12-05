@@ -210,7 +210,6 @@ static bool menu_callback(uint8_t slot, uint8_t buttons, CartLook* look, palidx_
 
 // shows the menu until it's closed; resetting or exiting the cart doesn't come back
 static void pause_menu_run(void) {
-    uint32_t paused_at = now();
     palidx_t* frozen = malloc(sizeof(frontbuffer));
     assert(frozen != NULL);
     memcpy(frozen, frontbuffer, sizeof(frontbuffer));
@@ -262,8 +261,6 @@ static void pause_menu_run(void) {
     cart_look_restore(&look);
     // the press that closed the menu isn't the cart's, nor the cart menu's after exiting
     input_ignore_held();
-    // time() stands still while paused
-    bootup_time += now() - paused_at;
     if (outcome == MENU_RESET) cart_end(CART_RESTART);
     if (outcome == MENU_EXIT) cart_end(CART_EXIT);
     // back to the cart that loaded this one, as it would start from the console's menu

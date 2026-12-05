@@ -53,6 +53,11 @@ void cartParser(const GameCart* parsingCart);
 // the cart whose data cartParser loaded last, for reload()
 static const GameCart* loaded_cart;
 void flip();
+// pico-8's time() counts frames rather than reading a clock: until the main loop runs, each flip() the cart calls is
+// a frame, and then each pass of the loop is, while a flip() from _update or _draw isn't
+typedef enum { CART_CLOCK_FLIPS, CART_CLOCK_MAIN_LOOP } CartClockDriver;
+void cart_clock_start(void);
+void cart_clock_main_loop_frame(uint8_t fps);
 
 // how a running cart ends: CART_RUNNING is the main loop's first pass, run() restarts the cart, leaving
 // through the pause menu exits to the cart menu, and load() starts the cart the handoff names

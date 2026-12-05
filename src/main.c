@@ -64,6 +64,7 @@ static CartStart cart_start(void) {
     printf("Parsing cart %s\n", cart->name);
     cartParser(cart);
     audio_set_active(true);
+    cart_clock_start();
     uint32_t t1 = now();
     // mapping its code runs its top-level code too
     if (!native_cart_load(cart)) return (CartStart){.started = false};
@@ -126,6 +127,7 @@ static void play_frames(void) {
         FrameTiming timing = frame_timing();
         FrameStamps stamps = {0};
         if (timing == FRAME_TIMING_ON) stamps.start = task_time();
+        cart_clock_main_loop_frame(fps);
         if (call_update) native_cart_call(CART_UPDATE);
         if (call_update60) native_cart_call(CART_UPDATE60);
         if (timing == FRAME_TIMING_ON) stamps.updated = task_time();

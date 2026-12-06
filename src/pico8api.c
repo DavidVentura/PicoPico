@@ -824,7 +824,7 @@ void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t col
     int64_t scaled = (int64_t)abs(minor_d) << 16;
     int64_t magnitude = scaled / length + (x_major && minor_d < 0 && scaled % length != 0);
     int64_t step = minor_d < 0 ? -magnitude : magnitude;
-    int64_t start = ((int64_t)minor0 << 16) + 0x8000;
+    int64_t start = (int64_t)minor0 * 65536 + 0x8000;
     // only the steps whose pixel is inside the clip along the longer axis are walked
     ClipBounds clip = clip_bounds();
     int32_t first = MAX((x_major ? clip.x0 : clip.y0) - major0, 0);
@@ -1252,14 +1252,14 @@ static inline __attribute__((always_inline)) void map_tile_rows(const uint8_t* p
 // How map() draws a whole tile: a pixel at a time, or a row at a time when it starts at an even or an odd x
 typedef enum { TILES_BY_PIXEL, TILES_BY_ROW_AT_EVEN_X, TILES_BY_ROW_AT_ODD_X } MapTiles;
 
-// One row of map(): its cells from cells, the row's bytes in memory from cell 0 when they are all in one place, or
-// looked up one at a time when cells is NULL. Tiles the clip cuts into at a side go a pixel at a time whichever way
+// One row of map(): its cells from cells, the map row's bytes in memory when they are all in one place, or looked up
+// one at a time when cells is NULL. Tiles the clip cuts into at a side go a pixel at a time whichever way
 // the rest do.
 static inline __attribute__((always_inline)) void map_row_cells(const uint8_t* cells, int16_t mapX, int16_t y, int32_t ox,
         int16_t dy, int16_t ymin, int16_t ymax, int32_t cx0, int32_t cx1, uint8_t layerFlags, ClipBounds clip,
         const uint8_t* packed, const uint8_t* lut, const PairColors* pairs, MapTiles tiles) {
     for (int32_t cx = cx0; cx < cx1; cx++) {
-        uint8_t sprite = cells != NULL ? cells[cx] : map_cell(mapX + cx, y);
+        uint8_t sprite = cells != NULL ? cells[mapX + cx] : map_cell(mapX + cx, y);
         if (sprite == 0) continue;
         if ((graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
         int16_t dx = ox + cx * 8;
@@ -1286,7 +1286,7 @@ static inline __attribute__((always_inline)) void map_cells(int16_t mapX, int16_
         int16_t y = mapY + cy;
         // the cart's own map's top half is a row of bytes; anywhere else a cell's place depends on the cell
         if (y < map_layout.own_rows) {
-            map_row_cells(&map_data[y * 128 + mapX], mapX, y, ox, dy, ymin, ymax, cx0, cx1, layerFlags, clip, packed,
+            map_row_cells(&map_data[y * 128], mapX, y, ox, dy, ymin, ymax, cx0, cx1, layerFlags, clip, packed,
                           lut, pairs, tiles);
         } else {
             map_row_cells(NULL, mapX, y, ox, dy, ymin, ymax, cx0, cx1, layerFlags, clip, packed, lut, pairs, tiles);

@@ -137,14 +137,15 @@ LOADED_MACHINES = {
     "EM_X86_64": (8, True, {8}, {1, 6, 7}),
     "EM_AARCH64": (8, True, {1027}, {257, 1025, 1026}),
     "EM_ARM": (4, False, {23}, {2, 21, 22}),
+    "EM_386": (4, False, {8}, {1, 6, 7}),
 }
 
 
 def loaded_cart(elf: ELFFile) -> bytes:
-    from cart_vector import abi_hash, symbols
+    from cart_vector import abi_hash, loaded_symbols
     machine = elf["e_machine"]
     # the hash the console built for this machine has (cart_vector.py --machine)
-    abi = abi_hash(symbols(), machine)
+    abi = abi_hash(loaded_symbols(machine), machine)
     if machine not in LOADED_MACHINES:
         raise SystemExit(f"carts can't be loaded on {machine} yet")
     word, rela, relative_types, symbol_types = LOADED_MACHINES[machine]
@@ -154,7 +155,7 @@ def loaded_cart(elf: ELFFile) -> bytes:
     memory_size = max(seg["p_vaddr"] + seg["p_memsz"] for seg in loads)
     for seg in loads:
         image[seg["p_vaddr"]:seg["p_vaddr"] + seg["p_filesz"]] = seg.data()
-    imports = {name: i for i, name in enumerate(symbols())}
+    imports = {name: i for i, name in enumerate(loaded_symbols(machine))}
     words, imported = [], []
     for section in elf.iter_sections():
         if not isinstance(section, RelocationSection) or section["sh_flags"] & 2 == 0:

@@ -23,6 +23,9 @@ LIBC = ["memset", "memcpy"]
 # fix32.h's inline division, which -Os turns into a 64-bit remainder when fix32_mod divides by a constant; the
 # firmware links the ROM's. A PC's compiler has instructions for it.
 ESP32_HELPERS = ["__divdi3", "__moddi3", "__udivdi3", "__umoddi3"]
+# A RAM-loading console's carts link no library either, so they import the helpers their machine's compiler calls:
+# 32-bit x86's are the ESP32's, which such a console links from libgcc.
+LOADED_HELPERS = {"EM_386": ESP32_HELPERS}
 # l32r + jx, padded so every stub is a word-aligned call8 target
 STUB_SIZE = 8
 
@@ -38,6 +41,11 @@ def symbols() -> list[str]:
             + [f"p8_{n}" for n in api_functions(PICOPICO / "src" / "console_api.h", "CONSOLE_API")]
             + direct_symbols(PICOPICO / "src" / "console_api.h", "CONSOLE_DIRECT_API")
             + LIBC)
+
+
+def loaded_symbols(machine: str) -> list[str]:
+    """What a RAM-loading console on machine gives its carts, in import order."""
+    return symbols() + LOADED_HELPERS.get(machine, [])
 
 
 def vector_asm(syms: list[str], abi: int) -> str:
@@ -116,6 +124,7 @@ def main():
     if args.imports:
         if not args.machine:
             p.error("--imports needs --machine")
+        syms = loaded_symbols(args.machine)
         abi = abi_hash(syms, args.machine)
         args.imports.write_text(imports_c(syms, abi))
     else:

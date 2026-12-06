@@ -45,6 +45,12 @@ add_compile_options(
 
 include(scripts/native_carts.cmake)
 
+# 32-bit x86 has pointers and rt_value the size the ESP's are, so the runtime's memory is laid out as on the board
+option(PICOPICO_HOST_32BIT "Build the TEST backend for 32-bit x86 (-m32)" OFF)
+if(PICOPICO_HOST_32BIT AND NOT BACKEND STREQUAL "TEST")
+	message(FATAL_ERROR "PICOPICO_HOST_32BIT is for the TEST backend")
+endif()
+
 # A host build runs the game in a thread of its own (src/game_stack.c) whose stack is the ESP's game task's
 # (esp/hello_world_main.c) scaled by how much bigger the host's frames are than the ESP's for the same carts and
 # runtime, as -fstack-usage gives them: pointers and rt_value are twice the size on 64-bit x86, and
@@ -52,7 +58,11 @@ include(scripts/native_carts.cmake)
 set(ESP_GAME_STACK_BYTES 16384)
 # mode is SANITIZED or PLAIN
 function(game_stack_bytes out mode)
-	if(mode STREQUAL "SANITIZED")
+	if(PICOPICO_HOST_32BIT AND mode STREQUAL "SANITIZED")
+		set(percent 300)
+	elseif(PICOPICO_HOST_32BIT AND mode STREQUAL "PLAIN")
+		set(percent 160)
+	elseif(mode STREQUAL "SANITIZED")
 		set(percent 335)
 	elseif(mode STREQUAL "PLAIN")
 		set(percent 180)
@@ -305,6 +315,22 @@ elseif(BACKEND STREQUAL "WASM")
 			 #target_link_options(pico.wasm  PRIVATE -Wl,--whole-archive  -Wl,--lto-O3 -Wl,--no-entry -Wl,--allow-undefined -Wl,--import-memory)
 			 #target_link_options(pico.wasm  PRIVATE -Wl,--whole-archive  -Wl,--lto-O3 -Wl,--no-entry -Wl,--allow-undefined -Wl,--import-memory)
 elseif(BACKEND STREQUAL "TEST")
+	if(PICOPICO_HOST_32BIT)
+		include(CheckCSourceCompiles)
+		set(CMAKE_REQUIRED_FLAGS -m32)
+		set(CMAKE_REQUIRED_LINK_OPTIONS -m32)
+		set(CMAKE_REQUIRED_LIBRARIES z)
+		check_c_source_compiles("#include <stdio.h>\n#include <zlib.h>\nint main(void) { return zlibVersion()[0]; }"
+			HOST_32BIT_COMPILES)
+		if(NOT HOST_32BIT_COMPILES)
+			message(FATAL_ERROR "gcc -m32 can't build here: it needs gcc's 32-bit support with the 32-bit C library, "
+				"and 32-bit zlib (on Debian or Ubuntu, apt install gcc-multilib lib32z1-dev)")
+		endif()
+		# position-independent i386 code finds its own address through thunk functions that objects share, which a
+		# cart's object no longer reaches once link_static_carts makes its symbols local
+		add_compile_options(-m32 -fno-pie)
+		add_link_options(-m32 -no-pie)
+	endif()
 	# one executable per cart: host builds link the cart's C statically, so carts can't share an executable
 	file(GLOB TEST_CARTS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/carts/*.p8)
 	# dice stops on a bug of its own (it indexes a nil value), which says nothing about the engine

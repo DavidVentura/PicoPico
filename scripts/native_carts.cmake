@@ -98,7 +98,11 @@ endfunction()
 # wherever it's loaded; hidden symbols keep its own calls direct, which leaves only its pointers and its calls
 # into the console to relocate.
 function(loaded_carts files_var imports_var carts)
-	if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+	set(machine_flags)
+	if(PICOPICO_HOST_32BIT)
+		set(machine EM_386)
+		set(machine_flags -m32)
+	elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
 		set(machine EM_X86_64)
 	elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
 		set(machine EM_AARCH64)
@@ -127,8 +131,8 @@ function(loaded_carts files_var imports_var carts)
 		if(NOT TARGET loaded_cart_${id})
 			add_custom_command(OUTPUT ${file}
 				COMMAND ${CMAKE_C_COMPILER} -std=gnu11 -O2 -fPIC -fvisibility=hidden -fno-stack-protector -fno-plt -mgeneral-regs-only
-					-ffunction-sections -fdata-sections ${includes} -c ${cart_c} -o ${so}.o
-				COMMAND ${CMAKE_C_COMPILER} -shared -nostdlib -Wl,-z,now -Wl,--gc-sections -Wl,-Bsymbolic
+					-ffunction-sections -fdata-sections ${machine_flags} ${includes} -c ${cart_c} -o ${so}.o
+				COMMAND ${CMAKE_C_COMPILER} ${machine_flags} -shared -nostdlib -Wl,-z,now -Wl,--gc-sections -Wl,-Bsymbolic
 					-Wl,-z,noseparate-code -Wl,-z,max-page-size=16 -Wl,-e,cart_exports -Wl,--undefined=cart_assets
 					${so}.o -o ${so}
 				COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/cart_file.py --loaded --elf ${so} --out ${file}

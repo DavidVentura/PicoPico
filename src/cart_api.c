@@ -252,8 +252,8 @@ void p8_map(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     // without a size, the whole map, its bottom half (shared with the sprite sheet) included
     int16_t cells_w = rt_arg_opt_int(args, nargs, 4, 128);
     int16_t cells_h = rt_arg_opt_int(args, nargs, 5, 64);
-    uint8_t layer_flags = rt_arg_opt_int(args, nargs, 6, 0);
-    map(map_x, map_y, screen_x, screen_y, cells_w, cells_h, layer_flags);
+    MapLayer layer = map_layer(rt_arg_opt_int(args, nargs, 6, 0));
+    map(map_x, map_y, screen_x, screen_y, cells_w, cells_h, layer);
     ret_none(out, nout);
 }
 
@@ -267,8 +267,8 @@ void p8_tline(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
     // one map pixel per screen pixel, along x
     fix32_t mdx = rt_arg_num(args, nargs, 6, (fix32_t){.bits = 0x2000});
     fix32_t mdy = rt_arg_num(args, nargs, 7, __ZERO);
-    uint8_t layer_flags = rt_arg_opt_int(args, nargs, 8, 0);
-    tline(x0, y0, x1, y1, mx, my, mdx, mdy, layer_flags);
+    MapLayer layer = map_layer(rt_arg_opt_int(args, nargs, 8, 0));
+    tline(x0, y0, x1, y1, mx, my, mdx, mdy, layer);
     ret_none(out, nout);
 }
 

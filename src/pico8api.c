@@ -855,24 +855,41 @@ void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t col
     }
 }
 
+// Which tiles map() and tline() draw, from their layer argument as pico-8 0.2.7 reads it: 0 draws every tile, and any
+// other number the tiles whose flags share a bit with its low byte, so 0x90 draws a tile flagged 0x10 and 0x100 none
+typedef enum { LAYER_EVERY_TILE, LAYER_FLAGGED_TILES } LayerKind;
+typedef struct {
+    LayerKind kind;
+    uint8_t flags;
+} MapLayer;
+
+static MapLayer map_layer(int16_t argument) {
+    if (argument == 0) return (MapLayer){LAYER_EVERY_TILE, 0};
+    return (MapLayer){LAYER_FLAGGED_TILES, argument & 0xff};
+}
+
+static inline bool layer_draws(MapLayer layer, uint8_t sprite) {
+    return layer.kind == LAYER_EVERY_TILE || (graphics.game.flags[sprite] & layer.flags) != 0;
+}
+
 // tline's sampling: a position in cells, as 16.16, wraps within these many cells (0x5f38, 0 meaning 256) and then
 // moves by an offset (0x5f3a)
 typedef struct {
     uint32_t wrap_x, wrap_y;
     int32_t offset_x, offset_y;
-    uint8_t layer_flags;
+    MapLayer layer;
     const uint8_t* lut;
     // the sprites' sheet when it is packed (see sprite_source_packed), NULL for the cart's own unpacked
     const uint8_t* packed;
 } TlineMap;
 
-static TlineMap tline_map(uint8_t layer_flags) {
+static TlineMap tline_map(MapLayer layer) {
     TlineMap map = {
         .wrap_x = ((*ram_byte(TLINE_WRAP) ?: 256) << 16) - 1,
         .wrap_y = ((*ram_byte(TLINE_WRAP + 1) ?: 256) << 16) - 1,
         .offset_x = *ram_byte(TLINE_OFFSET) << 16,
         .offset_y = *ram_byte(TLINE_OFFSET + 1) << 16,
-        .layer_flags = layer_flags,
+        .layer = layer,
         .lut = draw_colors(),
         .packed = gfx_window,
     };
@@ -905,7 +922,7 @@ static inline __attribute__((always_inline)) uint8_t tline_texel(const TlineMap*
         // negative cells are past the map's width and height as unsigned ones
         if ((uint32_t)cx < map_layout.width && (uint32_t)cy < map_layout.height) {
             uint8_t sprite = map_cell(cx, cy);
-            if (sprite != 0 && (graphics.game.flags[sprite] & map->layer_flags) == map->layer_flags) {
+            if (sprite != 0 && layer_draws(map->layer, sprite)) {
                 cursor->texels = form == SHEET_PACKED ? &map->packed[(sprite / 16) * 8 * 64 + (sprite % 16) * 4]
                                                       : &graphics.game.sprite_data[(sprite / 16) * 8 * 128 + (sprite % 16) * 8];
             }
@@ -1099,8 +1116,8 @@ static void tline_column(int16_t x, int16_t y0, int16_t y1, uint32_t mx, uint32_
 // A line textured from the map: each pixel shows the map at (mx, my), in cells, which then moves by
 // (mdx, mdy). Cells outside the 128x64 map and sprite 0 are empty, as in map().
 void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t my, fix32_t mdx, fix32_t mdy,
-           uint8_t layerFlags) {
-    TlineMap map = tline_map(layerFlags);
+           MapLayer layer) {
+    TlineMap map = tline_map(layer);
     x0 -= drawstate.camera_x;
     x1 -= drawstate.camera_x;
     y0 -= drawstate.camera_y;
@@ -1256,12 +1273,12 @@ typedef enum { TILES_BY_PIXEL, TILES_BY_ROW_AT_EVEN_X, TILES_BY_ROW_AT_ODD_X } M
 // one at a time when cells is NULL. Tiles the clip cuts into at a side go a pixel at a time whichever way
 // the rest do.
 static inline __attribute__((always_inline)) void map_row_cells(const uint8_t* cells, int16_t mapX, int16_t y, int32_t ox,
-        int16_t dy, int16_t ymin, int16_t ymax, int32_t cx0, int32_t cx1, uint8_t layerFlags, ClipBounds clip,
+        int16_t dy, int16_t ymin, int16_t ymax, int32_t cx0, int32_t cx1, MapLayer layer, ClipBounds clip,
         const uint8_t* packed, const uint8_t* lut, const PairColors* pairs, MapTiles tiles) {
     for (int32_t cx = cx0; cx < cx1; cx++) {
         uint8_t sprite = cells != NULL ? cells[mapX + cx] : map_cell(mapX + cx, y);
         if (sprite == 0) continue;
-        if ((graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
+        if (!layer_draws(layer, sprite)) continue;
         int16_t dx = ox + cx * 8;
         uint16_t sx = (sprite % 16) * 8, sy = (sprite / 16) * 8;
         if (tiles == TILES_BY_PIXEL || dx < clip.x0 || dx + 8 > clip.x1) {
@@ -1277,7 +1294,7 @@ static inline __attribute__((always_inline)) void map_row_cells(const uint8_t* c
 }
 
 static inline __attribute__((always_inline)) void map_cells(int16_t mapX, int16_t mapY, int32_t ox, int32_t oy, int32_t cx0,
-        int32_t cx1, int32_t cy0, int32_t cy1, uint8_t layerFlags, ClipBounds clip, const uint8_t* packed, MapTiles tiles) {
+        int32_t cx1, int32_t cy0, int32_t cy1, MapLayer layer, ClipBounds clip, const uint8_t* packed, MapTiles tiles) {
     const uint8_t* lut = draw_colors();
     const PairColors* pairs = tiles == TILES_BY_PIXEL ? NULL : pair_colors();
     for (int32_t cy = cy0; cy < cy1; cy++) {
@@ -1286,15 +1303,15 @@ static inline __attribute__((always_inline)) void map_cells(int16_t mapX, int16_
         int16_t y = mapY + cy;
         // the cart's own map's top half is a row of bytes; anywhere else a cell's place depends on the cell
         if (y < map_layout.own_rows) {
-            map_row_cells(&map_data[y * 128], mapX, y, ox, dy, ymin, ymax, cx0, cx1, layerFlags, clip, packed,
+            map_row_cells(&map_data[y * 128], mapX, y, ox, dy, ymin, ymax, cx0, cx1, layer, clip, packed,
                           lut, pairs, tiles);
         } else {
-            map_row_cells(NULL, mapX, y, ox, dy, ymin, ymax, cx0, cx1, layerFlags, clip, packed, lut, pairs, tiles);
+            map_row_cells(NULL, mapX, y, ox, dy, ymin, ymax, cx0, cx1, layer, clip, packed, lut, pairs, tiles);
         }
     }
 }
 
-void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t cellW, int16_t cellH, uint8_t layerFlags) {
+void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t cellW, int16_t cellH, MapLayer layer) {
     // only the cells inside the map that reach into the clip are visited, rather than every cell asked for
     ClipBounds clip = clip_bounds();
     // the position past the camera wraps to 16 bits as pico-8's does, as sprites' do
@@ -1308,11 +1325,11 @@ void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t c
     // A fill pattern on sprites goes a pixel at a time. Rows are read from the cart's own sheet only: another source
     // may be the screen being drawn to, where a row read whole before it's written could differ.
     if (packed != NULL || drawstate.fill_value & FILL_SPRITES) {
-        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layerFlags, clip, packed, TILES_BY_PIXEL);
+        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layer, clip, packed, TILES_BY_PIXEL);
     } else if (ox & 1) {
-        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layerFlags, clip, NULL, TILES_BY_ROW_AT_ODD_X);
+        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layer, clip, NULL, TILES_BY_ROW_AT_ODD_X);
     } else {
-        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layerFlags, clip, NULL, TILES_BY_ROW_AT_EVEN_X);
+        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layer, clip, NULL, TILES_BY_ROW_AT_EVEN_X);
     }
 }
 

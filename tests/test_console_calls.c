@@ -519,8 +519,41 @@ static void check_sprite_tricks(void) {
     mem_write(0x2000 + 64, 1);
     mem_write(0x5f38, 1);
     mem_write(0x5f3a, 64);
-    tline(0, 0, 0, 0, (fix32_t){.bits = 0x10000}, __ZERO, (fix32_t){.bits = 0x2000}, __ZERO, 0);
+    tline(0, 0, 0, 0, (fix32_t){.bits = 0x10000}, __ZERO, (fix32_t){.bits = 0x2000}, __ZERO, map_layer(0));
     assert(get_pixel(0, 0) == 12);
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
+// map() and tline() choose tiles by their layer argument as pico-8 0.2.7 draws them: sprites 1-5 flagged 1, 4, 5, 2
+// and 0 in a row of cells, then for each layer which of the five pico-8 drew
+static void check_map_layers(void) {
+    static const struct {
+        int16_t layer;
+        bool drawn[5];
+    } cases[] = {
+        {0x5, {true, true, true, false, false}},  {0x1, {true, false, true, false, false}},
+        {0x2, {false, false, false, true, false}}, {0x7, {true, true, true, true, false}},
+        {0x100, {false, false, false, false, false}}, {-1, {true, true, true, true, false}},
+        {0x105, {true, true, true, false, false}}, {0, {true, true, true, true, true}},
+    };
+    static const uint8_t flags[5] = {0x1, 0x4, 0x5, 0x2, 0x0};
+    engine_reset_cart(MEMORY_CLEARED);
+    for (uint8_t i = 0; i < 5; i++) {
+        uint8_t sprite = i + 1;
+        for (uint8_t y = 0; y < 8; y++) {
+            for (uint8_t x = 0; x < 8; x++) graphics.game.sprite_data[y * 128 + sprite * 8 + x] = 7;
+        }
+        graphics.game.flags[sprite] = flags[i];
+        mem_write(0x2000 + i, sprite);
+    }
+    for (uint8_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        gfx_cls(0);
+        map(0, 0, 0, 0, 5, 1, map_layer(cases[c].layer));
+        for (uint8_t i = 0; i < 5; i++) assert((get_pixel(i * 8, 0) == 7) == cases[c].drawn[i]);
+        gfx_cls(0);
+        tline(0, 0, 39, 0, __ZERO, __ZERO, (fix32_t){.bits = 0x2000}, __ZERO, map_layer(cases[c].layer));
+        for (uint8_t i = 0; i < 5; i++) assert((get_pixel(i * 8, 0) == 7) == cases[c].drawn[i]);
+    }
     engine_reset_cart(MEMORY_CLEARED);
 }
 
@@ -665,10 +698,21 @@ static void check_stretched_rows(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// a layer argument as carts pass them: mostly none, else one flag, several, or a number past a byte
+static int16_t random_layer(void) {
+    if (rand() % 4 != 0) return 0;
+    return rand() % 2 ? 1 << (rand() % 8) : rand() % 0x200;
+}
+
+// whether pico-8 draws the sprite under the layer argument (check_map_layers has what pico-8 does)
+static bool layer_reference(int16_t layer, uint8_t sprite) {
+    return layer == 0 || (graphics.game.flags[sprite] & layer & 0xff) != 0;
+}
+
 // map() as it was, every cell asked for tested against the screen and drawn as a sprite by the general path, which the
 // one visiting only the cells in the clip and drawing whole tile rows must draw the same as
 static void map_reference(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t cellW, int16_t cellH,
-                          uint8_t layerFlags) {
+                          int16_t layer) {
     for (int16_t cy = 0; cy < cellH; cy++) {
         int16_t y = mapY + cy, ty = screenY + cy * 8;
         if (y < 0 || y >= 64) continue;
@@ -678,17 +722,17 @@ static void map_reference(int16_t mapX, int16_t mapY, int16_t screenX, int16_t s
             if (x < 0 || x >= 128) continue;
             if (tx - drawstate.camera_x <= -8 || tx - drawstate.camera_x >= SCREEN_WIDTH) continue;
             uint8_t sprite = map_cell(x, y);
-            if (sprite == 0 || (graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
+            if (sprite == 0 || !layer_reference(layer, sprite)) continue;
             _render(&graphics.game, (sprite % 16) * 8, (sprite / 16) * 8, tx, ty, -1, false, false, __ONE, __ONE);
         }
     }
 }
 
 // map() against map_reference on the screen as it is
-static void compare_map(int16_t mx, int16_t my, int16_t sx, int16_t sy, int16_t w, int16_t h, uint8_t layers) {
+static void compare_map(int16_t mx, int16_t my, int16_t sx, int16_t sy, int16_t w, int16_t h, int16_t layers) {
     palidx_t before[sizeof(frontbuffer)], visited[sizeof(frontbuffer)];
     memcpy(before, frontbuffer, sizeof(frontbuffer));
-    map(mx, my, sx, sy, w, h, layers);
+    map(mx, my, sx, sy, w, h, map_layer(layers));
     memcpy(visited, frontbuffer, sizeof(frontbuffer));
     memcpy(frontbuffer, before, sizeof(frontbuffer));
     map_reference(mx, my, sx, sy, w, h, layers);
@@ -705,7 +749,7 @@ static void check_map_cells(void) {
         random_draw_state();
         int16_t mx = rand() % 160 - 16, my = rand() % 80 - 8, sx = rand() % 300 - 150, sy = rand() % 300 - 150;
         int16_t w = rand() % 40 - 4, h = rand() % 40 - 4;
-        uint8_t layers = rand() % 4 == 0 ? 1 << (rand() % 8) : 0;
+        int16_t layers = random_layer();
         mem_write(0x5f54, rand() % 8 == 0 ? 0x80 : 0x00);
         memset(frontbuffer, rand() % 256, sizeof(frontbuffer));
         compare_map(mx, my, sx, sy, w, h, layers);
@@ -829,7 +873,7 @@ static void check_tline_rows(void) {
         fix32_t mx = {.bits = rand() - RAND_MAX / 2}, my = {.bits = rand() - RAND_MAX / 2};
         int32_t reach = rand() % 4 == 0 ? 0x40000 : 0x8000;
         fix32_t mdx = {.bits = rand() % reach - reach / 2}, mdy = {.bits = rand() % reach - reach / 2};
-        uint8_t layers = rand() % 4 == 0 ? 1 << (rand() % 8) : 0;
+        MapLayer layers = map_layer(random_layer());
         gfx_cls(0);
         tline(x0, y, x1, y, mx, my, mdx, mdy, layers);
         memcpy(row_drawn, frontbuffer, sizeof(frontbuffer));
@@ -866,7 +910,7 @@ static void check_tline_columns(void) {
         fix32_t mx = {.bits = rand() - RAND_MAX / 2}, my = {.bits = rand() - RAND_MAX / 2};
         int32_t reach = rand() % 4 == 0 ? 0x40000 : 0x8000;
         fix32_t mdx = {.bits = rand() % reach - reach / 2}, mdy = {.bits = rand() % reach - reach / 2};
-        uint8_t layers = rand() % 4 == 0 ? 1 << (rand() % 8) : 0;
+        MapLayer layers = map_layer(random_layer());
         gfx_cls(0);
         tline(x, y0, x, y1, mx, my, mdx, mdy, layers);
         memcpy(column_drawn, frontbuffer, sizeof(frontbuffer));
@@ -881,7 +925,7 @@ static void check_tline_columns(void) {
 
 // tline_line as it was, a map lookup per pixel, which the one that keeps its cell must draw the same as
 static void tline_line_reference(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_t mx, uint32_t my, uint32_t mdx,
-                                 uint32_t mdy, const TlineMap* map) {
+                                 uint32_t mdy, const TlineMap* map, int16_t layer) {
     int16_t dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     int16_t dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
     int16_t err = dx + dy;
@@ -891,7 +935,7 @@ static void tline_line_reference(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
         int32_t cx = px >> 3, cy = py >> 3;
         if (!clipped(x0, y0) && cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
             uint8_t sprite = map_cell(cx, cy);
-            if (sprite != 0 && (graphics.game.flags[sprite] & map->layer_flags) == map->layer_flags) {
+            if (sprite != 0 && layer_reference(layer, sprite)) {
                 uint8_t c = map->lut[graphics.game.sprite_data[((sprite / 16) * 8 + (py & 7)) * 128 + (sprite % 16) * 8 + (px & 7)]];
                 if (c != SPRITE_TRANSPARENT) sprite_plot(x0, y0, c);
             }
@@ -931,9 +975,10 @@ static void check_tline_lines(void) {
         int16_t x0 = rand() % 600 - 236, x1 = rand() % 600 - 236, y0 = rand() % 600 - 236, y1 = rand() % 600 - 236;
         uint32_t mx = rand() - RAND_MAX / 2, my = rand() - RAND_MAX / 2;
         uint32_t mdx = rand() % 0x8000 - 0x4000, mdy = rand() % 0x8000 - 0x4000;
-        TlineMap map = tline_map(rand() % 4 == 0 ? 1 << (rand() % 8) : 0);
+        int16_t layer = random_layer();
+        TlineMap map = tline_map(map_layer(layer));
         gfx_cls(0);
-        tline_line_reference(x0, y0, x1, y1, mx, my, mdx, mdy, &map);
+        tline_line_reference(x0, y0, x1, y1, mx, my, mdx, mdy, &map, layer);
         memcpy(reference, frontbuffer, sizeof(frontbuffer));
         gfx_cls(0);
         tline_line(x0, y0, x1, y1, mx, my, mdx, mdy, &map);
@@ -1303,6 +1348,7 @@ int main(void) {
     compare_dpad_mouse();
     check_graphics_storage();
     check_shared_map();
+    check_map_layers();
     compare_buttons();
     compare_sprites();
     compare_palettes();

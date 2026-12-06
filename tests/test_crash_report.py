@@ -1,11 +1,17 @@
 """scripts/crash_report.py: reading the console's crash record and placing its backtrace's addresses."""
+import dataclasses
+import hashlib
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import crash_report  # noqa: E402
 from crash_report import (  # noqa: E402
-    BacktraceEnd, CrashCart, CrashFrame, CrashParseError, Lookup, lookup, parse_crash)
+    BacktraceEnd, CartElfMissing, CartSymbols, CrashCart, CrashFrame, CrashParseError, Lookup, addr2line_command, build_cart_elf,
+    lookup, parse_crash, report_lines)
 
 # the display's SPI interrupt on the game's core, interrupting a cart's table_new
 RECORD = """\
@@ -55,8 +61,46 @@ class Lookups(unittest.TestCase):
         record = parse_crash(RECORD)
         build = Path("build")
         firmware = build / "my_project.elf"
-        self.assertEqual(lookup(0x400d7ef8, firmware, record.cart, build), Lookup(firmware, 0x400d7ef8))
-        self.assertEqual(lookup(0x4039bbc9, firmware, record.cart, build),
-                         Lookup(build / "esp-idf" / "esp" / "ghostwave.elf", 0x40390bc9))
-        self.assertIsNone(lookup(0x40380010, firmware, record.cart, build))
-        self.assertIsNone(lookup(0x4039bbc9, firmware, None, build))
+        cart_elf = build_cart_elf(build, record.cart)
+        self.assertEqual(cart_elf, build / "esp-idf" / "esp" / "ghostwave.elf")
+        cart = CartSymbols(record.cart, cart_elf)
+        self.assertEqual(lookup(0x400d7ef8, firmware, cart), Lookup(firmware, 0x400d7ef8))
+        self.assertEqual(lookup(0x4039bbc9, firmware, cart), Lookup(cart_elf, 0x40390bc9))
+        self.assertIsNone(lookup(0x40380010, firmware, cart))
+        self.assertIsNone(lookup(0x4039bbc9, firmware, None))
+
+    def test_a_cart_installed_from_another_build(self):
+        with tempfile.TemporaryDirectory() as d:
+            build = Path(d) / "build"
+            build.mkdir()
+            firmware = build / "my_project.elf"
+            firmware.write_bytes(b"firmware")
+            record = dataclasses.replace(parse_crash(RECORD), elf_sha=hashlib.sha256(b"firmware").hexdigest()[:16])
+            # the firmware's build has no ELF for the cart, so it isn't looked up there
+            with self.assertRaises(CartElfMissing):
+                report_lines(record, build, None)
+            elsewhere = Path(d) / "ghostwave.elf"
+            elsewhere.write_bytes(b"cart")
+            looked_up = []
+
+            def answers(elf, addrs):
+                looked_up.append(elf)
+                return {a: f"f{a:x}" for a in addrs}
+            with mock.patch.object(crash_report, "addr2line", answers):
+                lines = report_lines(record, build, elsewhere)
+            self.assertEqual(set(looked_up), {firmware, elsewhere})
+            self.assertIn("  4039bbc9  cart:ghostwave f40390bc9", lines)
+
+
+class Addr2line(unittest.TestCase):
+    def test_the_xtensa_toolchain(self):
+        elf = Path("/b/build/my_project.elf")
+        with mock.patch("shutil.which", return_value="/opt/x/xtensa-esp32-elf-addr2line"):
+            self.assertEqual(addr2line_command(elf, [0x400d7ef8]),
+                             ["xtensa-esp32-elf-addr2line", "-e", str(elf), "-pfiC", "0x400d7ef8"])
+        # without it installed, the one in the ESP-IDF image reads the ELF from a mount of its directory
+        with mock.patch("shutil.which", return_value=None):
+            command = addr2line_command(elf, [0x400d7ef8])
+        self.assertEqual(command[:2], ["docker", "run"])
+        self.assertIn("/b/build:/elf:ro", command)
+        self.assertEqual(command[-5:], ["xtensa-esp32-elf-addr2line", "-e", "/elf/my_project.elf", "-pfiC", "0x400d7ef8"])

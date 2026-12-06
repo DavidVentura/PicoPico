@@ -8,7 +8,8 @@ Each argument is a command sent as one line, except:
                     and the hottest call chains;
                     with --detail FUNCTION, also that function's hot source lines and instructions
   crash             prints the crash record the console kept from its last panic (esp/crash_record.c), decoded
-                    against --build's ELFs (scripts/crash_report.py)
+                    against --build's ELFs (scripts/crash_report.py), or --cart-elf's for a cart installed from
+                    another build
   install FILE [GAME]
                     sends a cart file (scripts/cart_file.py) to the console's cart store, named after the file, as
                     a cart of the game GAME (by default its own; scripts/install_game.py installs a whole game)
@@ -24,7 +25,7 @@ from pathlib import Path
 
 import serial
 
-from crash_report import ElfMismatch, parse_crash, report_lines
+from crash_report import NotDecoded, parse_crash, report_lines
 from profile_stacks import (
     ProfileDump,
     StackEnd,
@@ -202,7 +203,7 @@ def send_cart(port: serial.Serial, path: Path, game: str, log: list[str]) -> boo
     return result.startswith(f"install: {path.stem} installed")
 
 
-def crash(port: serial.Serial, build: Path):
+def crash(port: serial.Serial, build: Path, cart_elf: Path | None):
     port.write(b"crash\n")
     lines: list[str] = []
     deadline = time.time() + 5
@@ -221,8 +222,8 @@ def crash(port: serial.Serial, build: Path):
         print("no crash recorded")
         return
     try:
-        print("\n".join(report_lines(record, build)))
-    except ElfMismatch as e:
+        print("\n".join(report_lines(record, build, cart_elf)))
+    except NotDecoded as e:
         print(f"crash: not decoded: {e}")
 
 
@@ -282,6 +283,8 @@ def main():
     p.add_argument("--port", default="/dev/ttyUSB0")
     p.add_argument("--reset", action="store_true", help="reset the board first")
     p.add_argument("--build", type=Path, default=Path("build"), help="the firmware build, for profile's and crash's symbols")
+    p.add_argument("--cart-elf", type=Path, help="for crash: the crashed cart's ELF, from the build that made the "
+                   "installed cart, when that isn't --build")
     p.add_argument("--detail", action="append", default=[], help="a firmware function to break down by line")
     p.add_argument("commands", nargs="*")
     args = p.parse_args()
@@ -296,7 +299,7 @@ def main():
             profile(port, float(command.split()[1]), log, args.build, args.detail)
             continue
         if command == "crash":
-            crash(port, args.build)
+            crash(port, args.build, args.cart_elf)
             continue
         if command.startswith("shot "):
             save_shot(port, command.split()[1])

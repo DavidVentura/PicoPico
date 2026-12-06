@@ -2,18 +2,27 @@
 `crash` command prints it, against the firmware build it ran: the backtrace's addresses become functions and source
 lines, from the firmware's ELF or, for a cart's code, the cart's own ELF in that build.
 
-  crash_report.py --build BUILD FILE     decodes a saved `crash` output (scripts/esp_console.py ... crash > FILE);
-                                         scripts/esp_console.py decodes it itself when its commands include crash
+  crash_report.py --build BUILD [--cart-elf ELF] FILE
+        decodes a saved `crash` output (scripts/esp_console.py ... crash > FILE); scripts/esp_console.py decodes it
+        itself when its commands include crash
+
+A cart installed from another build than the firmware's has its ELF there: --cart-elf gives it. The addresses are
+looked up with the Xtensa toolchain's addr2line, the installed one or else the one in the ESP-IDF image esp_build.py
+builds with.
 """
 import argparse
 import hashlib
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from esp_build import IDF_IMAGE
 from profile_symbols import CART_TEXT, CART_VECTOR
+
+XTENSA_ADDR2LINE = "xtensa-esp32-elf-addr2line"
 
 
 class BacktraceEnd(Enum):
@@ -92,7 +101,19 @@ def parse_crash(lines: list[str]) -> CrashRecord | None:
         raise CrashParseError(f"crash {missing.args[0]} is missing") from None
 
 
-class ElfMismatch(Exception):
+class NotDecoded(Exception):
+    pass
+
+
+class ElfMismatch(NotDecoded):
+    pass
+
+
+class CartElfMissing(NotDecoded):
+    pass
+
+
+class Addr2lineFailed(NotDecoded):
     pass
 
 
@@ -110,21 +131,47 @@ class Lookup:
     addr: int
 
 
-def lookup(pc: int, firmware: Path, cart: CrashCart | None, build: Path) -> Lookup | None:
+@dataclass(frozen=True)
+class CartSymbols:
+    """The recorded cart and the ELF its addresses are looked up in."""
+    cart: CrashCart
+    elf: Path
+
+
+def build_cart_elf(build: Path, cart: CrashCart) -> Path:
+    """The cart's ELF in the firmware's own build, which is the one to use when the cart was installed from it."""
+    return build / "esp-idf" / "esp" / f"{cart.id}.elf"
+
+
+def lookup(pc: int, firmware: Path, cart: CartSymbols | None) -> Lookup | None:
     """None for the cart vector's stubs, which have no source, and for cart addresses with no cart recorded."""
     if CART_TEXT[0] <= pc < CART_TEXT[1]:
         if cart is None:
             return None
         # each cart's ELF is linked at the start of its window, and the cart ran this far into it
-        return Lookup(build / "esp-idf" / "esp" / f"{cart.id}.elf", pc - cart.page_offset)
+        return Lookup(cart.elf, pc - cart.cart.page_offset)
     if CART_VECTOR[0] <= pc < CART_VECTOR[1]:
         return None
     return Lookup(firmware, pc)
 
 
+def addr2line_command(elf: Path, addrs: list[int]) -> list[str]:
+    """The ELFs are Xtensa's, which only its own toolchain reads."""
+    flags = ["-pfiC"] + [hex(a) for a in addrs]
+    if shutil.which(XTENSA_ADDR2LINE):
+        return [XTENSA_ADDR2LINE, "-e", str(elf)] + flags
+    # the image's entry point sets the toolchain up with a banner on stdout, which would read as answers, so its setup
+    # is run here with that kept aside, and shown only if it fails
+    setup = '. "$IDF_PATH/export.sh" > /tmp/export.log 2>&1 || { cat /tmp/export.log >&2; exit 1; }; exec "$@"'
+    return ["docker", "run", "--rm", "-v", f"{elf.parent.resolve()}:/elf:ro", "--entrypoint", "bash", IDF_IMAGE,
+            "-c", setup, "setup", XTENSA_ADDR2LINE, "-e", f"/elf/{elf.name}"] + flags
+
+
 def addr2line(elf: Path, addrs: list[int]) -> dict[int, str]:
-    out = subprocess.run(["addr2line", "-pfiC", "-e", str(elf)] + [hex(a) for a in addrs],
-                         capture_output=True, text=True, check=True).stdout
+    result = subprocess.run(addr2line_command(elf, addrs), capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Addr2lineFailed(f"{XTENSA_ADDR2LINE} on {elf} failed: {result.stderr.strip()}")
+    out = result.stdout
     # -i adds "(inlined by)" lines after an address's own, so the answers are split where each address's starts
     answers: list[list[str]] = []
     for line in out.splitlines():
@@ -135,18 +182,25 @@ def addr2line(elf: Path, addrs: list[int]) -> dict[int, str]:
     return {a: " <- ".join(answer) for a, answer in zip(addrs, answers)}
 
 
-def report_lines(record: CrashRecord, build: Path) -> list[str]:
+def report_lines(record: CrashRecord, build: Path, cart_elf: Path | None) -> list[str]:
+    """cart_elf is the recorded cart's ELF when it was installed from another build, None for the firmware build's."""
     firmware = build / "my_project.elf"
     check_elf(record, firmware)
-    lookups = [lookup(f.pc, firmware, record.cart, build) for f in record.backtrace]
+    cart = None
+    if record.cart is not None:
+        cart = CartSymbols(record.cart, cart_elf if cart_elf is not None else build_cart_elf(build, record.cart))
+        if not cart.elf.is_file():
+            raise CartElfMissing(f"{cart.elf} doesn't exist, so the cart was installed from another build: give that "
+                                 f"build's ELF for it with --cart-elf")
+    lookups = [lookup(f.pc, firmware, cart) for f in record.backtrace]
     names: dict[tuple[Path, int], str] = {}
     for elf in {l.elf for l in lookups if l is not None}:
         addrs = sorted({l.addr for l in lookups if l is not None and l.elf == elf})
         names.update({(elf, a): name for a, name in addr2line(elf, addrs).items()})
     out = [f"crash: {record.reason}" + (f" ({record.description})" if record.description else ""),
            f"  task {record.task} on core {record.core}, {record.boots_since} boot(s) ago"]
-    if record.cart:
-        out.append(f"  cart {record.cart.id}, {record.cart.ticks / 60:.2f}s into its time()")
+    if cart is not None:
+        out.append(f"  cart {cart.cart.id}, {cart.cart.ticks / 60:.2f}s into its time(), symbols from {cart.elf}")
     out.append(f"  pc {record.regs['pc']:08x} excvaddr {record.regs['excvaddr']:08x} exccause {record.regs['exccause']}")
     for frame, where in zip(record.backtrace, lookups):
         name = "cart vector stub" if where is None and CART_VECTOR[0] <= frame.pc < CART_VECTOR[1] else \
@@ -161,6 +215,8 @@ def report_lines(record: CrashRecord, build: Path) -> list[str]:
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--build", type=Path, required=True, help="the firmware build the crash happened in")
+    p.add_argument("--cart-elf", type=Path, help="the crashed cart's ELF, from the build that made the installed cart, "
+                   "when that isn't --build")
     p.add_argument("file", type=Path, help="the crash command's output; other lines in it are left out")
     args = p.parse_args()
     lines = [l.strip() for l in args.file.read_text().splitlines() if l.strip().startswith("crash ")]
@@ -170,8 +226,8 @@ def main():
         print("no crash recorded")
         return
     try:
-        print("\n".join(report_lines(record, args.build)))
-    except ElfMismatch as e:
+        print("\n".join(report_lines(record, args.build, args.cart_elf)))
+    except NotDecoded as e:
         sys.exit(str(e))
 
 

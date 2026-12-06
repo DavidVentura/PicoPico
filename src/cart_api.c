@@ -700,6 +700,7 @@ void cart_clock_start(void) {
     // pico-8 counts the frame that runs the top-level code
     cart_clock.ticks = CLOCK_TICKS_PER_SECOND / 30;
     cart_clock.driver = CART_CLOCK_FLIPS;
+    frame_rate_set(30);
 }
 
 void cart_clock_main_loop_frame(uint8_t fps) {
@@ -709,9 +710,28 @@ void cart_clock_main_loop_frame(uint8_t fps) {
 }
 
 void p8_flip(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    if (cart_clock.driver == CART_CLOCK_FLIPS) cart_clock.ticks += CLOCK_TICKS_PER_SECOND / 30;
+    // pico-8 0.2.7 moves time() on by a 30th at 30fps and by a 60th at any other rate _set_fps gives
+    if (cart_clock.driver == CART_CLOCK_FLIPS) cart_clock.ticks += CLOCK_TICKS_PER_SECOND / (fps == 30 ? 30 : 60);
     flip();
     ret_none(out, nout);
+}
+
+// _set_fps(rate): paces frames at the rate, until the main loop starts and sets its own
+void p8__set_fps(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    frame_rate_set(rt_arg_opt_int(args, nargs, 0, 0));
+    ret_none(out, nout);
+}
+
+// holdframe(): pico-8's main loop calls it around _draw; a cart calling it sees its frames shown all the same
+void p8_holdframe(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    ret_none(out, nout);
+}
+
+// stop([message]) as an exported pico-8 binary has it, with no prompt to go back to: the message printed as print()
+// prints it, then the frame stays under a bar until a button is pressed, and the cart ends
+void p8_stop(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    if (nargs > 0) p8_print_cursor(args, 1);
+    stop_screen_run();
 }
 
 // ---- input ----
@@ -873,6 +893,49 @@ void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
             rt_release(&param);
             return;
         }
+        case 4: case 124: { // the clipboard, which nothing ever pastes into here, and the folder, the root of the carts
+            rt_value text = n == 4 ? rt_str_new((const uint8_t*)"", 0) : rt_str_new((const uint8_t*)"/", 1);
+            ret_value(out, nout, text);
+            rt_release(&text);
+            return;
+        }
+        case 5: // pico-8's version, as 0.2.7 numbers itself
+            ret_int(out, nout, 43);
+            return;
+        case 7: // frames shown a second
+            ret_int(out, nout, shown_rate.rate);
+            return;
+        case 8: // the rate frames are paced at
+            ret_int(out, nout, fps);
+            return;
+        case 11: // displays
+            ret_int(out, nout, 1);
+            return;
+        // the breadcrumb's label, nil without one; the cart's BBS id, nil as for a cart that isn't run from the BBS
+        case 100: {
+            if (handoff.breadcrumb_cart == NULL) {
+                ret_value(out, nout, RT_NIL_V);
+                return;
+            }
+            rt_value label = rt_str_new((const uint8_t*)handoff.breadcrumb, strlen(handoff.breadcrumb));
+            ret_value(out, nout, label);
+            rt_release(&label);
+            return;
+        }
+        case 64: case 65: case 66: case 67: case 68: case 69: case 70: case 71: case 101:
+            ret_value(out, nout, RT_NIL_V);
+            return;
+        // frame-by-frame mode, and files dropped onto pico-8, neither of which the console has
+        case 104: case 110: case 120: case 121: case 122:
+            ret_value(out, nout, RT_FALSE_V);
+            return;
+        // the display a cart draws for, and others pico-8 0.2.7 gives 0 for
+        case 3: case 10: case 27: case 29: case 35: case 37: case 40: case 41: case 42: case 43: case 44: case 45:
+        case 58: case 59: case 60: case 61: case 62: case 63: case 72: case 73: case 74: case 75: case 76: case 77:
+        case 78: case 79: case 86: case 87: case 88: case 89: case 96: case 97: case 98: case 105: case 107:
+        case 112: case 113: case 114: case 115: case 116: case 117: case 118: case 119: case 123:
+            ret_int(out, nout, 0);
+            return;
         // the devkit keyboard: this console has none, so no key is ever down and nothing was typed
         case 32: ret_int(out, nout, mouse_read().x); return;
         case 33: ret_int(out, nout, mouse_read().y); return;
@@ -945,16 +1008,17 @@ void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 
 // ---- persistence, time, system ----
 
+#define CARTDATA_SLOTS 64
+
+// an index outside the 64 slots reads 0 and writes nothing, as pico-8 0.2.7 has it
 void p8_dget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint8_t idx = rt_arg_int(args, nargs, 0, "dget");
-    if (idx >= 64) rt_error("dget: index %d out of range", idx);
-    ret_value(out, nout, RT_NUM_BITS(cartdata_get(idx)));
+    int16_t idx = rt_arg_int(args, nargs, 0, "dget");
+    ret_value(out, nout, RT_NUM_BITS(idx >= 0 && idx < CARTDATA_SLOTS ? cartdata_get(idx) : 0));
 }
 
 void p8_dset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint8_t idx = rt_arg_int(args, nargs, 0, "dset");
-    if (idx >= 64) rt_error("dset: index %d out of range", idx);
-    cartdata_set(idx, rt_arg_num(args, nargs, 1, __ZERO).bits);
+    int16_t idx = rt_arg_int(args, nargs, 0, "dset");
+    if (idx >= 0 && idx < CARTDATA_SLOTS) cartdata_set(idx, rt_arg_num(args, nargs, 1, __ZERO).bits);
     ret_none(out, nout);
 }
 
@@ -1005,7 +1069,21 @@ void p8_fillp(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
     ret_value(out, nout, RT_NUM_BITS(previous));
 }
 
-// extcmd isn't implemented by the engine
+static bool text_is(rt_value v, const char* text) {
+    return v.tag == RT_STR && rt_str_len(v) == strlen(text) && memcmp(rt_str_data(v), text, rt_str_len(v)) == 0;
+}
+
+// extcmd(command): what the console can do of it, as an exported pico-8 binary does: reset, pause and shutdown at the
+// frame's end, going back to the breadcrumb's cart at once. Recording, screenshots, labels, the host's folder,
+// file names and the window title have nowhere to go on the console, and do nothing, as on the BBS.
 void p8_extcmd(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     ret_none(out, nout);
+    rt_value command = rt_arg(args, nargs, 0);
+    if (text_is(command, "reset")) cart_request = CART_REQUEST_RESET_AFTER_NEXT;
+    else if (text_is(command, "pause")) cart_request = CART_REQUEST_PAUSE;
+    else if (text_is(command, "shutdown")) cart_request = CART_REQUEST_SHUTDOWN;
+    // breadcrumb is go_back's older name, which pico-8 0.2.7 still takes
+    else if ((text_is(command, "go_back") || text_is(command, "breadcrumb")) && handoff.breadcrumb_cart != NULL) {
+        handoff_load(handoff.breadcrumb_cart, NULL, 0, NULL, 0);
+    }
 }

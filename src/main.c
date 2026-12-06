@@ -102,16 +102,8 @@ static void play_frames(void) {
     bool call_draw = native_cart_has(CART_DRAW);
 
 
-	if (call_update) {
-		fps = 30;
-		ms_delay = 1000 / fps;
-	} else if (call_update60) {
-		fps = 60;
-		ms_delay = 1000 / fps;
-	} else {
-		fps = 0;
-		ms_delay = 0;
-	}
+    // the main loop sets its own rate over any _set_fps before it, as pico-8's does
+    frame_rate_set(call_update ? 30 : call_update60 ? 60 : 0);
     // never two skipped in a row, so a cart far over its budget still draws every other frame
     DrawOutcome last_draw = DRAW_RAN;
     frame_deadline = now();

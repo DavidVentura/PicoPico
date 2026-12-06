@@ -2,15 +2,53 @@
 #define ENGINE
 #include "data.h"
 #include "engine.h"
+#include "backend.h"
 
 static bool     wants_to_quit = false;
-static uint8_t  fps = 30;
-static uint8_t  ms_delay = 33;
+// the frame rate frames are paced at, as _set_fps sets it, and the period that gives, 0 for unpaced
+static int16_t  fps = 30;
+static uint16_t ms_delay = 33;
 static uint32_t frame_start_time;
 static uint32_t frame_deadline;
 typedef enum { FRAME_ON_TIME, FRAME_BEHIND } FramePace;
 // whether the frame that just ended left the cart a whole frame behind, which the next draw is skipped to make up
 static FramePace frame_pace = FRAME_ON_TIME;
+
+// what stat(7) reports: the frames shown in the last whole second, the target rate until a second has passed
+static struct {
+    uint32_t since;
+    uint16_t frames;
+    int16_t rate;
+} shown_rate;
+
+// a rate past 1000 is as fast as frames come, and one of 0 or less too, as pico-8's stat(8) still reports it
+static void frame_rate_set(int16_t rate) {
+    fps = rate;
+    ms_delay = rate > 0 && rate <= 1000 ? 1000 / rate : 0;
+    shown_rate.since = now();
+    shown_rate.frames = 0;
+    shown_rate.rate = rate;
+}
+
+static void shown_rate_count(void) {
+    shown_rate.frames++;
+    if (now() - shown_rate.since < 1000) return;
+    shown_rate.rate = shown_rate.frames;
+    shown_rate.frames = 0;
+    shown_rate.since = now();
+}
+
+// what extcmd asks of the console, done at the end of a frame
+typedef enum {
+    CART_REQUEST_NONE,
+    // reset: pico-8 starts the cart over after the frame that follows the request's
+    CART_REQUEST_RESET_AFTER_NEXT,
+    CART_REQUEST_RESET,
+    CART_REQUEST_PAUSE,
+    CART_REQUEST_SHUTDOWN,
+} CartRequest;
+
+static CartRequest cart_request;
 
 //#include "synth.c"
 #include "hud.c"
@@ -122,6 +160,7 @@ void engine_reset_cart(StartingMemory memory) {
     sound_apply((SoundCommand){.kind = SOUND_STOP_ALL_SFX});
     sound_apply((SoundCommand){.kind = SOUND_STOP_MUSIC, .fade_ms = 0});
     pcm_clear();
+    cart_request = CART_REQUEST_NONE;
 }
 
 void engine_init() {
@@ -263,7 +302,7 @@ typedef struct {
 // a cart whose draws take a bit longer than a frame skips one now and then rather than every other. The lateness
 // carried over is capped at two frames: skipping can't make up for draws that take twice as long, and a stall such
 // as loading shouldn't be made up at all.
-static FrameSchedule frame_schedule(uint32_t last_deadline, uint32_t n, uint8_t period) {
+static FrameSchedule frame_schedule(uint32_t last_deadline, uint32_t n, uint16_t period) {
     if (period == 0) return (FrameSchedule){n, FRAME_ON_TIME};
     uint32_t deadline = last_deadline + period;
     int32_t late = (int32_t)(n - deadline);
@@ -276,6 +315,7 @@ static FrameSchedule frame_schedule(uint32_t last_deadline, uint32_t n, uint8_t 
 static void frame_present(void) {
     rt_frame_end();
     gfx_flip();
+    shown_rate_count();
     input_poll();
     uint32_t n = now();
     FrameSchedule schedule = frame_schedule(frame_deadline, n, ms_delay);
@@ -289,8 +329,18 @@ static void frame_present(void) {
     frame_start_time = now();
 }
 
+static void cart_request_serve(void) {
+    CartRequest request = cart_request;
+    cart_request = request == CART_REQUEST_RESET_AFTER_NEXT ? CART_REQUEST_RESET : CART_REQUEST_NONE;
+    if (request == CART_REQUEST_RESET) cart_end(CART_RESTART);
+    // the console's menu is where an exported binary's shutdown goes back to
+    if (request == CART_REQUEST_SHUTDOWN) cart_end(CART_EXIT);
+    if (request == CART_REQUEST_PAUSE) pause_menu_run();
+}
+
 void flip() {
     frame_present();
+    cart_request_serve();
     pause_menu_poll();
     // every running cart comes through here each frame, also one looping on flip() in its top-level code
     const GameCart* asked = handoff_take_request();

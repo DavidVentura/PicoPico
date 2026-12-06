@@ -268,6 +268,33 @@ static void pause_menu_run(void) {
     if (outcome == MENU_BACK) handoff_load(handoff.breadcrumb_cart, NULL, 0, NULL, 0);
 }
 
+// what stop() leaves on the screen, as pico-8 shows it: the cart's last frame under a bar, until a button is pressed;
+// then the cart ends
+_Noreturn void stop_screen_run(void) {
+    palidx_t* frozen = malloc(sizeof(frontbuffer));
+    assert(frozen != NULL);
+    memcpy(frozen, frontbuffer, sizeof(frontbuffer));
+    input_owner_set(INPUT_CONSOLE);
+    input_ignore_held();
+    bool pressed = false;
+    while (!pressed && !wants_to_quit) {
+        memcpy(frontbuffer, frozen, sizeof(frontbuffer));
+        engine_console_look();
+        gfx_rectfill(0, 120, SCREEN_WIDTH - 1, 120, 0);
+        gfx_rectfill(0, 121, SCREEN_WIDTH - 1, 127, 6);
+        const char* bar = "stopped. press button to exit";
+        _print(bar, strlen(bar), 5, 122, 1);
+        console_area_set((ConsoleArea){0, 120, SCREEN_WIDTH, 128});
+        frame_present();
+        console_area_set((ConsoleArea){0});
+        for (uint8_t i = 0; i < BUTTON_COUNT; i++) pressed |= buttons_frame[i] != 0;
+    }
+    free(frozen);
+    input_owner_set(INPUT_CART);
+    input_ignore_held();
+    cart_end(CART_EXIT);
+}
+
 // called after each frame's input poll
 void pause_menu_poll(void) {
     if (!buttons_frame[BTN_IDX_PAUSE]) return;

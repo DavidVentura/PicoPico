@@ -6,7 +6,7 @@
 // builtin calling convention. The compiler reads this list to resolve calls, and the firmware exports
 // every entry to the ELF loader, so it is the one place that defines the console API.
 // X(name, results, kinds, effects): how many values a call gives (VARIES: it depends on the arguments, as peek's
-// count or print's position do), the kinds they can be, NONE or NUMBER, BOOLEAN, STRING and TABLE joined by |, and
+// count or print's position do), the kinds they can be, NONE or NUMBER, BOOLEAN, STRING, TABLE and NIL joined by |, and
 // what else a call does, NONE or these joined by |: RETAINS, it keeps an argument past the call or gives a table,
 // both of which the compiler must place on the heap; READS, it reads the contents of a table in its first argument;
 // CALLS, it can run the cart's code; SUSPENDS, it can pause the cart until a later frame; ALLOCATES, what it gives
@@ -61,13 +61,16 @@
     X(rrect, 0, NONE, NONE) \
     X(rrectfill, 0, NONE, NONE) \
     X(run, 0, NONE, NONE) \
+    X(_set_fps, 0, NONE, NONE) \
+    X(holdframe, 0, NONE, NONE) \
+    X(stop, 0, NONE, NONE) \
     X(serial, 1, NUMBER, NONE) \
     X(sfx, 0, NONE, NONE) \
     X(sget, 1, NUMBER, NONE) \
     X(spr, 0, NONE, NONE) \
     X(sset, 0, NONE, NONE) \
     X(sspr, 0, NONE, NONE) \
-    X(stat, 1, NUMBER|BOOLEAN|STRING, ALLOCATES) \
+    X(stat, 1, NUMBER|BOOLEAN|STRING|NIL, ALLOCATES) \
     X(tline, 0, NONE, NONE) \
     X(t, 1, NUMBER, NONE) \
     X(time, 1, NUMBER, NONE)

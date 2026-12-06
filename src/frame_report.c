@@ -22,8 +22,8 @@ typedef struct {
 } FrameStamps;
 
 typedef struct {
-    // the cart's frame rate, 0 for a cart without _update or _update60, which isn't paced
-    uint8_t target_fps;
+    // the cart's frame rate, 0 for a cart without _update or _update60, which isn't paced; _set_fps can make it anything
+    int16_t target_fps;
     uint16_t frames;
     // frames whose _draw ran
     uint16_t drawn;
@@ -38,7 +38,7 @@ typedef struct {
     TaskTime flip;
 } FrameWindow;
 
-static FrameWindow frame_window_start(uint8_t target_fps) {
+static FrameWindow frame_window_start(int16_t target_fps) {
     return (FrameWindow){.target_fps = target_fps};
 }
 
@@ -61,7 +61,7 @@ static FrameWindow frame_window_add(FrameWindow window, FrameStamps frame) {
     next.drawn += frame.draw == DRAW_RAN;
     next.skipped += frame.draw == DRAW_SKIPPED;
     uint64_t busy_us = frame.drawn.wall_us - frame.start.wall_us;
-    next.over_budget += window.target_fps != 0 && busy_us * window.target_fps > 1000000;
+    next.over_budget += window.target_fps > 0 && busy_us * window.target_fps > 1000000;
     next.update = task_time_add(window.update, frame.start, frame.updated);
     next.draw = task_time_add(window.draw, frame.updated, frame.drawn);
     next.flip = task_time_add(window.flip, frame.drawn, frame.flipped);
@@ -85,8 +85,8 @@ static void frame_window_format(const FrameWindow* window, char* out, size_t siz
     uint64_t shown = window->frames - window->skipped;
     uint64_t shown_tenths = shown * 10000000 / span_us;
     char target[48];
-    if (window->target_fps == 0) snprintf(target, sizeof(target), "no target");
-    else snprintf(target, sizeof(target), "target %u, %u over budget", window->target_fps, window->over_budget);
+    if (window->target_fps <= 0) snprintf(target, sizeof(target), "no target");
+    else snprintf(target, sizeof(target), "target %d, %u over budget", window->target_fps, window->over_budget);
     int written = snprintf(out, size, "frames: %u in %" PRIu64 " ms, %" PRIu64 ".%" PRIu64 " drawn per second, %s, %u draws skipped\n",
                            window->frames, span_us / 1000, shown_tenths / 10, shown_tenths % 10, target, window->skipped);
     out += written;

@@ -352,12 +352,15 @@ elseif(BACKEND STREQUAL "TEST")
 		game_stack_bytes(test_game_stack PLAIN)
 	endif()
 	find_package(Threads REQUIRED)
-	set(test_compile_options -g -O1 -fno-omit-frame-pointer ${test_sanitizers} -mgeneral-regs-only
+	# the console's levels, the engine and runtime for speed and the carts' C for size (esp/CMakeLists.txt), so what
+	# a host build measures predicts the board
+	set(test_compile_options -g -O2 -fno-omit-frame-pointer ${test_sanitizers} -mgeneral-regs-only
 		-DTEST_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
+	set(test_cart_compile_options ${test_compile_options} -Os)
 
 	enable_testing()
 	add_executable(test_console_calls tests/test_console_calls.c src/native_cart_static.c ${LBW_RUNTIME})
-	link_static_carts(test_console_calls test "${test_linked_carts}" ${test_compile_options})
+	link_static_carts(test_console_calls test "${test_linked_carts}" ${test_cart_compile_options})
 	add_dependencies(test_console_calls static_game_data)
 	target_compile_options(test_console_calls PRIVATE ${test_compile_options})
 	target_link_options(test_console_calls PRIVATE ${test_sanitizers})
@@ -461,7 +464,7 @@ elseif(BACKEND STREQUAL "TEST")
 		set(test_name test_native_${cart_name})
 		add_executable(${test_name} tests/test_native_cart.c src/native_cart_static.c ${LBW_RUNTIME})
 		# every cart, so one can load() another
-		link_static_carts(${test_name} test "${test_linked_carts}" ${test_compile_options})
+		link_static_carts(${test_name} test "${test_linked_carts}" ${test_cart_compile_options})
 		# carts' assets are zlib streams
 		target_link_libraries(${test_name} PRIVATE z)
 		add_test(NAME ${test_name} COMMAND ${test_name})
@@ -470,7 +473,7 @@ elseif(BACKEND STREQUAL "TEST")
 		# the same cart under tests/play.c: scripted input and screenshots
 		set(play_name play_${cart_name})
 		add_executable(${play_name} tests/play.c src/native_cart_static.c ${LBW_RUNTIME})
-		link_static_carts(${play_name} test "${test_linked_carts}" ${test_compile_options})
+		link_static_carts(${play_name} test "${test_linked_carts}" ${test_cart_compile_options})
 		# carts' assets are zlib streams
 		target_link_libraries(${play_name} PRIVATE z)
 

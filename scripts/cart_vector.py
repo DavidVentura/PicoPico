@@ -20,8 +20,9 @@ from lbw.codegen import RT_DIR, api_functions, builtin_names, direct_calls  # no
 # what -Os may emit calls to on its own, for struct copies and zeroing
 LIBC = ["memset", "memcpy"]
 # what the ESP32's compiler calls for arithmetic its 32-bit instructions don't do, such as the 64-bit division in
-# fix32.h's inline division; the firmware links the ROM's. A PC's compiler has instructions for it.
-ESP32_HELPERS = ["__divdi3"]
+# fix32.h's inline division, which -Os turns into a 64-bit remainder when fix32_mod divides by a constant; the
+# firmware links the ROM's. A PC's compiler has instructions for it.
+ESP32_HELPERS = ["__divdi3", "__moddi3", "__udivdi3", "__umoddi3"]
 # l32r + jx, padded so every stub is a word-aligned call8 target
 STUB_SIZE = 8
 

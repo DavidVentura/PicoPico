@@ -88,7 +88,9 @@
     X(sfx, p8_sfx_raw, NONE, 0, MANY, NUM(0), NUM(-1), NUM(0), NUM(0)) \
     X(sfx, p8_sfx_args, NONE, 0, MANY, ARGS) \
     X(spr, p8_spr_raw, NONE, 0, 5, NUM(0), NUM(0), NUM(0), NUM(1), NUM(1)) \
+    X(spr, p8_spr_values, NONE, 0, 7, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE) \
     X(spr, p8_spr_args, NONE, 0, MANY, ARGS) \
+    X(sspr, p8_sspr_values, NONE, 0, 10, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE) \
     X(pal, p8_pal_reset, NONE, 0, 0) \
     X(pal, p8_pal_raw, NUMBER, 2, MANY, NUM(0), NUM(0), NUM(0)) \
     X(btn, p8_btn_mask, NUMBER, 0, 0) \
@@ -110,6 +112,9 @@ void p8_sfx_raw(int32_t n, int32_t channel, int32_t offset, int32_t length);
 void p8_sfx_args(const rt_value* args, uint16_t nargs);
 void p8_spr_raw(int32_t n, int32_t x, int32_t y, int32_t w, int32_t h);
 void p8_spr_args(const rt_value* args, uint16_t nargs);
+void p8_spr_values(rt_value n, rt_value x, rt_value y, rt_value w, rt_value h, rt_value flip_x, rt_value flip_y);
+void p8_sspr_values(rt_value sx, rt_value sy, rt_value sw, rt_value sh, rt_value dx, rt_value dy, rt_value dw, rt_value dh,
+                    rt_value flip_x, rt_value flip_y);
 void p8_pal_reset(void);
 int32_t p8_pal_raw(int32_t color, int32_t to, int32_t mode);
 int32_t p8_btn_mask(void);

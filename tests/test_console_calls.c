@@ -117,6 +117,26 @@ static void compare_sprites(void) {
                        raw_arg("p8_spr_raw", args, n, 4));
             assert(memcmp(pixels, frontbuffer, sizeof(pixels)) == 0);
         }
+        gfx_cls(0);
+        rt_value given[7];
+        for (uint16_t i = 0; i < 7; i++) given[i] = rt_arg(args, n, i);
+        p8_spr_values(given[0], given[1], given[2], given[3], given[4], given[5], given[6]);
+        assert(memcmp(pixels, frontbuffer, sizeof(pixels)) == 0);
+    }
+    // sspr's direct entry takes its arguments as values, missing ones nil, with dw and dh the source's size then
+    rt_value stretch[] = {RT_INT(3), RT_INT(2), RT_INT(9), RT_INT(5), RT_INT(20), RT_INT(30), RT_INT(-14), RT_INT(11),
+                          RT_TRUE_V, RT_FALSE_V};
+    for (uint16_t n = 6; n <= 10; n++) {
+        engine_boot_look();
+        gfx_cls(0);
+        p8_sspr(NULL, 0, stretch, n);
+        palidx_t pixels[sizeof(frontbuffer)];
+        memcpy(pixels, frontbuffer, sizeof(pixels));
+        gfx_cls(0);
+        rt_value given[10];
+        for (uint16_t i = 0; i < 10; i++) given[i] = rt_arg(stretch, n, i);
+        p8_sspr_values(given[0], given[1], given[2], given[3], given[4], given[5], given[6], given[7], given[8], given[9]);
+        assert(memcmp(pixels, frontbuffer, sizeof(pixels)) == 0);
     }
 }
 

@@ -191,9 +191,43 @@ void p8_spr_args(const rt_value* args, uint16_t nargs) {
     render_many(&graphics.game, n, x, y, -1, flip_x, flip_y, w, h);
 }
 
+// a number argument passed by value, read as rt_arg_int and rt_arg_opt_int read them from an array
+static inline int16_t value_int(rt_value v, uint16_t i, const char* fname) {
+    return v.tag == RT_NUM ? v.num.i : rt_int_value(v, i, fname);
+}
+
+static inline int16_t value_opt_int(rt_value v, uint16_t i, int16_t dflt) {
+    return v.tag == RT_NUM ? v.num.i : rt_opt_int_value(v, i, dflt);
+}
+
+// spr given values the compiler couldn't prove numbers, or flips, one by one rather than in an array built for it;
+// a missing argument comes as nil, which the generic entry reads the same as, and they're read in its order
+void p8_spr_values(rt_value n, rt_value x, rt_value y, rt_value w, rt_value h, rt_value flip_x, rt_value flip_y) {
+    int16_t sprite = value_int(n, 0, "spr");
+    int16_t at_x = value_opt_int(x, 1, 0);
+    int16_t at_y = value_opt_int(y, 2, 0);
+    fix32_t width = rt_num_value(w, __ONE);
+    fix32_t height = rt_num_value(h, __ONE);
+    render_many(&graphics.game, sprite, at_x, at_y, -1, rt_truthy(flip_x), rt_truthy(flip_y), width, height);
+}
+
 void p8_spr(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     p8_spr_args(args, nargs);
     ret_none(out, nout);
+}
+
+void p8_sspr_values(rt_value sx, rt_value sy, rt_value sw, rt_value sh, rt_value dx, rt_value dy, rt_value dw, rt_value dh,
+                    rt_value flip_x, rt_value flip_y) {
+    int16_t from_x = value_int(sx, 0, "sspr");
+    int16_t from_y = value_int(sy, 1, "sspr");
+    int16_t from_w = value_int(sw, 2, "sspr");
+    int16_t from_h = value_int(sh, 3, "sspr");
+    int16_t to_x = value_int(dx, 4, "sspr");
+    int16_t to_y = value_int(dy, 5, "sspr");
+    int16_t to_w = value_opt_int(dw, 6, from_w);
+    int16_t to_h = value_opt_int(dh, 7, from_h);
+    render_stretched(&graphics.game, from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h, rt_truthy(flip_x),
+                     rt_truthy(flip_y));
 }
 
 void p8_sspr(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {

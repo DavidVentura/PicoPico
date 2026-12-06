@@ -193,8 +193,11 @@ int pico8_main() {
     printf("initializing took %" PRIu32 "ms\n", init_done-bootup_time);
 
 
+    // the menu opens at the top, and after a game at that game
+    GameId played;
+    const GameId* shown = NULL;
     while (!wants_to_quit) {
-        int16_t game = launcher_run();
+        int16_t game = launcher_run(shown);
         if (game < 0) break;
         handoff_select(cart_at(game));
         // run(), load() and leaving through the pause menu come back here
@@ -205,7 +208,12 @@ int pico8_main() {
 #endif
         uint32_t stop_started = now();
         if (end != CART_RUNNING) cart_stop();
-        if (end == CART_EXIT) continue;
+        // the game running at the end, which a host's request may have changed from the one picked
+        if (end == CART_EXIT) {
+            played = game_id_of(handoff.cart);
+            shown = &played;
+            continue;
+        }
         uint32_t stop_ms = now() - stop_started;
         bootup_time = now();
         CartStart start = cart_start();

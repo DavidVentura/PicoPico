@@ -77,6 +77,15 @@ static bool cart_listed(const char* id) {
     return false;
 }
 
+// the name the menu lists an installed cart by
+static const char* listed_name(const char* id) {
+    assert(cart_catalogue_init());
+    for (uint16_t i = 0; i < cart_count(); i++) {
+        if (strcmp(cart_at(i)->id, id) == 0) return cart_at(i)->name;
+    }
+    abort();
+}
+
 // how many of the game's carts the store holds as the game's
 static uint8_t carts_stored(const char* game) {
     uint32_t count;
@@ -203,7 +212,7 @@ int main(void) {
     free(data);
 
     // every game once, in name order, over the pages' links
-    uint16_t seen = 0, several = 0;
+    uint16_t seen = 0, several = 0, named = 0;
     uint32_t carts = 0;
     char link[STORE_LINK_MAX + 1], previous[STORE_NAME_MAX + 1] = "";
     snprintf(link, sizeof(link), "%s", index.first);
@@ -221,6 +230,10 @@ int main(void) {
             assert(progress_done == game->size && progress_total == game->size);
             assert(store_installed(game) == INSTALLED_CURRENT && cart_listed(game->id) && menu_lists(game->id));
             assert(carts_stored(game->id) == game->cart_count);
+            // listed by the same name once it's in: its title, the first line's comment, or its id without one
+            assert(strcmp(listed_name(game->id), game->name) == 0);
+            named += strcmp(game->id, "celeste") == 0 && strcmp(game->name, "~celeste~") == 0;
+            named += strcmp(game->id, "hello_world") == 0 && strcmp(game->name, "hello_world") == 0;
             // the parts are there for load(), but the menu lists the game once
             for (uint8_t k = 0; k + 1 < game->cart_count; k++) {
                 assert(cart_listed(game->carts[k].id) && !menu_lists(game->carts[k].id));
@@ -232,11 +245,30 @@ int main(void) {
         snprintf(link, sizeof(link), "%s", page.next);
         store_page_free(&page);
     }
-    assert(seen == index.count && several > 0);
+    assert(seen == index.count && several > 0 && named == 2);
     assert(cart_catalogue_init() && cart_count() == carts);
 
     // a game asked for by a host starts from its entry, found by the game's exact id; a part's id is no game's
     StorePage first = read_page(dir, index.first);
+
+    // the menu finds its game again by id when the list changes under it: a game listed before it going and coming
+    // back moves it up and down
+    CartList list = cart_list();
+    uint16_t at = list.count - 1;
+    GameId kept = game_id_of(listed_cart(&list, at));
+    cart_list_free(&list);
+    assert(store_remove(first.games[0].id) == NULL);
+    assert(cart_catalogue_init());
+    list = cart_list();
+    assert(cart_list_find(&list, kept) == at - 1 && strcmp(listed_cart(&list, at - 1)->id, kept.id) == 0);
+    cart_list_free(&list);
+    assert(catalogue_install_game(&first.games[0], fetch_exported, NULL).result == DOWNLOAD_OK);
+    assert(cart_catalogue_init());
+    list = cart_list();
+    assert(cart_list_find(&list, kept) == at);
+    // a game gone from the list opens it at the top
+    assert(cart_list_find(&list, (GameId){"no_such_game"}) == 0);
+    cart_list_free(&list);
     const StoreGame* game = NULL;
     for (uint8_t i = 0; i < first.count; i++) {
         if (first.games[i].cart_count > 1) game = &first.games[i];
@@ -300,8 +332,11 @@ int main(void) {
     store_offline();
 
     // a store too full for one more: the game says so before it's downloaded, and installing it is refused
-    const StoreGame* single = &first.games[0];
-    assert(single->cart_count == 1);
+    const StoreGame* single = NULL;
+    for (uint8_t i = 0; i < first.count && single == NULL; i++) {
+        if (first.games[i].cart_count == 1) single = &first.games[i];
+    }
+    assert(single != NULL);
     assert(store_remove(single->id) == NULL && !cart_listed(single->id) && store_installed(single) == INSTALLED_NONE);
     snprintf(kb, sizeof(kb), "%u", store_space().used / 1024 + single->size / 1024 / 2);
     setenv("PICOPICO_STORE_KB", kb, 1);

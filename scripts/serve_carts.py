@@ -15,7 +15,8 @@ page each starting letter is on. Links are relative to the catalogue's directory
 where count is of games, a game's id is its entry's (the cart it starts from) and its size all its cart files'
 together, its carts are listed in the order they install, the parts first and the entry last, a cart's size is
 its file's and image_size the part of it the console maps (its header's), a link is u8 length and its characters
-(length 0 for none), ids and names are NUL-padded, and a cover is the entry's label, 128x128, two pixels to a byte
+(length 0 for none), ids and names are NUL-padded, a name is the entry's title in P8SCII or, for a cart without
+one, its id (scripts/compile_native_carts.py), and a cover is the entry's label, 128x128, two pixels to a byte
 (the left one in the low nibble), zlib-compressed; cover_len 0 for a game without a label.
 
 A build is the ESP's (its carts linked for the console's flash) or a PC's (cart_file.py --loaded, for that
@@ -84,11 +85,10 @@ def link(name: str | None) -> bytes:
     return bytes([len(encoded)]) + encoded
 
 
-def field(text: str) -> bytes:
-    encoded = text.encode()
-    if len(encoded) >= FIELD_LEN:
-        raise SystemExit(f"{text}: longer than {FIELD_LEN - 1} bytes")
-    return encoded.ljust(FIELD_LEN, b"\0")
+def field(text: bytes) -> bytes:
+    if len(text) >= FIELD_LEN:
+        raise SystemExit(f"{text!r}: longer than {FIELD_LEN - 1} bytes")
+    return text.ljust(FIELD_LEN, b"\0")
 
 
 def build_games(cart_dir: Path) -> list[list[str]]:
@@ -116,29 +116,32 @@ def cart_file(cart_dir: Path, cart_id: str, abi: int) -> bytes:
     return data
 
 
-def game_entry(name: str, game: list[str], files: dict[str, bytes], image: bytes) -> bytes:
+def game_entry(name: bytes, game: list[str], files: dict[str, bytes], image: bytes) -> bytes:
     """A game as a page lists it."""
     carts = b""
     for cart_id in game:
         data = files[f"{cart_id}.cart"]
         image_size = struct.unpack_from("<I", data, IMAGE_SIZE_OFFSET)[0]
-        carts += field(cart_id) + struct.pack("<III", len(data), image_size, zlib.crc32(data))
+        carts += field(cart_id.encode()) + struct.pack("<III", len(data), image_size, zlib.crc32(data))
     size = sum(len(files[f"{cart_id}.cart"]) for cart_id in game)
     assert len(game) < 256, f"{game[-1]}: too many carts for one game"
-    return field(game[-1]) + field(name) + struct.pack("<IH", size, len(image)) + image + bytes([len(game)]) + carts
+    return field(game[-1].encode()) + field(name) + struct.pack("<IH", size, len(image)) + image + bytes([len(game)]) + carts
 
 
 def catalogue(build: Path) -> tuple[str, dict[str, bytes], int]:
     abi, cart_dir = build_carts(build)
-    labels = build / "generated" / "native"
+    # scripts/compile_native_carts.py's, next to each cart's C
+    native = build / "generated" / "native"
     games = []
     files: dict[str, bytes] = {}
     for game in build_games(cart_dir):
         for cart_id in game:
             files[f"{cart_id}.cart"] = cart_file(cart_dir, cart_id, abi)
         entry = game[-1]
-        # the console shows the id without its source extension until the game is installed and named by its entry
-        games.append((entry.replace("_", " "), game, cover((labels / f"{entry}.label").read_bytes())))
+        # listed by the name the console's menu lists it by once it's installed
+        name = (native / f"{entry}.name").read_bytes()
+        games.append((name, game, cover((native / f"{entry}.label").read_bytes())))
+    # as the console sorts its own list: ignoring case, which in P8SCII is only ASCII's
     games.sort(key=lambda g: g[0].lower())
     pages = [games[i:i + PAGE_SIZE] for i in range(0, len(games), PAGE_SIZE)] or [[]]
     for n, page in enumerate(pages):

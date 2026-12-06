@@ -547,6 +547,26 @@ static const GameCart* listed_cart(const CartList* list, uint16_t entry) {
     return cart_at(list->order[entry]);
 }
 
+// a game by its entry's id, which outlives the list it was picked from: carts read in again are other GameCarts, and
+// the game may be elsewhere in the list or gone from it
+typedef struct {
+    char id[CART_ID_MAX + 1];
+} GameId;
+
+static GameId game_id_of(const GameCart* cart) {
+    GameId game;
+    snprintf(game.id, sizeof(game.id), "%s", cart->game);
+    return game;
+}
+
+// where the list has the game; the top for a game it no longer has, deleted from the catalogue tab
+static uint16_t cart_list_find(const CartList* list, GameId game) {
+    for (uint16_t i = 0; i < list->count; i++) {
+        if (strcmp(listed_cart(list, i)->id, game.id) == 0) return i;
+    }
+    return 0;
+}
+
 static void launcher_carts_draw(const CartList* list, uint16_t highlighted) {
     gfx_cls(0);
     if (list->count == 0) {
@@ -577,18 +597,22 @@ static void launcher_carts_draw(const CartList* list, uint16_t highlighted) {
     }
 }
 
-// the games by name; returns the cart to start, or -1 when quitting
-int16_t launcher_run(void) {
+// The games by name, opened at `shown`, or at the top for NULL; returns the cart to start, or -1 when quitting. The
+// rows scroll with the highlighted game alone, so a game the list opens at sits where it sat when it was picked.
+int16_t launcher_run(const GameId* shown) {
     CartList list = cart_list();
-    uint16_t highlighted = 0;
+    uint16_t highlighted = shown != NULL ? cart_list_find(&list, *shown) : 0;
     bool changed = true;
     Nav nav = NAV_NONE;
     while (!wants_to_quit) {
         if (cart_catalogue_changed()) {
+            // installing a game can move the highlighted one down the list, but it stays highlighted; an empty list
+            // had none, and no game has the empty id
+            GameId was_highlighted = list.count > 0 ? game_id_of(listed_cart(&list, highlighted)) : (GameId){0};
             assert(cart_catalogue_init());
             cart_list_free(&list);
             list = cart_list();
-            highlighted = 0;
+            highlighted = cart_list_find(&list, was_highlighted);
             changed = true;
         }
         uint16_t was = highlighted;

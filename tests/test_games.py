@@ -195,7 +195,7 @@ class Catalogue(unittest.TestCase):
         part = struct.pack("<9I", serve_carts.LOADED_MAGIC, 1, 0, 40, 40, 0, 0, 0, 0) + bytes(40)
         entry = struct.pack("<9I", serve_carts.LOADED_MAGIC, 1, 0, 20, 20, 0, 0, 0, 0) + bytes(20)
         files = {"lab_2_p8.cart": part, "lab_p8.cart": entry}
-        listed = serve_carts.game_entry("lab", ["lab_2_p8", "lab_p8"], files, b"")
+        listed = serve_carts.game_entry(b"lab", ["lab_2_p8", "lab_p8"], files, b"")
         game_id, name, size, cover_len, count = struct.unpack_from("<32s32sIHB", listed)
         self.assertEqual((game_id.rstrip(b"\0"), name.rstrip(b"\0"), size, cover_len, count),
                          (b"lab_p8", b"lab", len(part) + len(entry), 0, 2))

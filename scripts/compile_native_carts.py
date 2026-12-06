@@ -6,6 +6,7 @@ import sys
 import traceback
 import zlib
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from games import loads_json
@@ -16,6 +17,7 @@ sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
 from lbw.c import KindChecks  # noqa: E402
 from lbw.compile import compile_cart  # noqa: E402
 from lbw.evaluate import load_evaluator  # noqa: E402
+from lbw import p8scii  # noqa: E402
 
 CONSOLE_API = (PICOPICO / "src" / "console_api.h", "CONSOLE_API", "p8_", "CONSOLE_DIRECT_API")
 # carts compile in well under this; an analysis that blows up fails the build here instead of exhausting the
@@ -73,15 +75,64 @@ def c_bytes(name: str, data: bytes) -> str:
     return f"static const uint8_t {name}[{max(len(data), 1)}] = {{\n    " + ",\n    ".join(rows or ["0"]) + "\n};\n"
 
 
-def c_string(text: str) -> str:
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+def c_string(text: bytes) -> str:
+    """Bytes as a C string literal: printable ASCII as it is, but for " and \\ and ? (which could start a trigraph),
+    and everything else in octal, whose three digits can't run into the next character."""
+    return '"' + "".join(chr(b) if 0x20 <= b < 0x7f and b not in b'"\\?' else f"\\{b:03o}" for b in text) + '"'
+
+
+# the characters a line of pico-8's cartridge label holds; a title longer than that is cut there as the label cuts it
+LABEL_LINE_CHARS = 31
+
+
+@dataclass(frozen=True)
+class Named:
+    # P8SCII, as pico-8 prints it: lowercase letters are its capitals and uppercase ones its small capitals
+    text: bytes
+
+
+@dataclass(frozen=True)
+class Untitled:
+    pass
+
+
+Title = Named | Untitled
+
+
+def cart_title(lua: str) -> Title:
+    """The title pico-8 draws on the cart's label: the first line of its code when that's a comment, without the
+    "--" and one space after it. pico-8 looks at that line only, so a title on a later line, or a comment indented
+    on the first, is none; nor is a comment of nothing but spaces, which draws nothing."""
+    first = lua.split("\n", 1)[0]
+    if not first.startswith("--"):
+        return Untitled()
+    text = first[2:].removeprefix(" ")
+    if text.strip(" ") == "":
+        return Untitled()
+    encoded = p8scii.encode(text)
+    if 0 in encoded:
+        raise ValueError(f"the title {text!r} holds a NUL, which ends a C string")
+    return Named(encoded[:LABEL_LINE_CHARS])
+
+
+def shown_name(title: Title, cart_id: str) -> bytes:
+    """What the console's menu and its catalogue list a game as: its title, or its id for a cart without one."""
+    match title:
+        case Named(text):
+            return text
+        case Untitled():
+            return cart_id.encode()
+
+
+def cart_shown_name(cart: Path) -> bytes:
+    return shown_name(cart_title(cart_lua(cart)), cart_identifier(cart))
 
 
 def cart_assets(cart: Path) -> str:
     """The cart's assets as C, after its code: a CartAssets named cart_assets that the image header points at."""
     assets = process_cart(cart_identifier(cart), cart.read_bytes())
-    name, filename = cart.stem, cart.name
-    if len(name.encode()) > 32 or len(filename.encode()) > 64:
+    name, filename = cart_shown_name(cart), cart.name.encode()
+    if len(name) > 32 or len(filename) > 64:
         sys.exit(f"{cart}: name or file name too long for CartAssets (CART_NAME_MAX, CART_FILENAME_MAX)")
     sections = {"CART_GFX": assets.gfx, "CART_GFF": assets.gff, "CART_MAP": assets.map, "CART_SOUND": assets.sound,
                 "CART_LABEL": assets.label}
@@ -131,6 +182,8 @@ def main():
         # the label alone, as the cart packs it, for catalogues to show before a cart is downloaded
         label = process_cart(cart_identifier(cart), cart.read_bytes()).label
         write_if_changed(out.with_suffix('.label'), zlib.compress(label, 9) if label else b'')
+        # and the name the menu lists it by, for catalogues to list the game by before it's installed
+        write_if_changed(out.with_suffix('.name'), cart_shown_name(cart))
         print(f'{cart} -> {out}', file=sys.stderr)
 
 

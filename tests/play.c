@@ -17,7 +17,7 @@
 // l r u d (d-pad), o (O / z) and x (X / x); they are held for HOLD frames, 1 by default. --random adds the
 // input test_native_cart plays with, to look at what it runs into. --wav records the sound, as mixed for the
 // backends, 16-bit mono at SAMPLE_RATE. --launcher starts at the console's menu, listing every cart the harness
-// has, and plays the one picked there. --heap-use
+// has, plays the one picked there, and goes back to the menu when the game exits. --heap-use
 // prints what the runtime's pools and the heap handed out (rt_debug_heap_use) after each cart's _init and at the end.
 
 #define MAX_EVENTS 256
@@ -229,13 +229,19 @@ static int play(void) {
     engine_init();
     settings_load();
     const GameCart* cart = find_cart(CART_ID);
-    if (script.start == START_AT_LAUNCHER) cart = cart_at(launcher_run());
+    if (script.start == START_AT_LAUNCHER) cart = cart_at(launcher_run(NULL));
     // run() and load() come back here and start a cart; the frames keep counting
     handoff_select(cart);
     CartEnd end = (CartEnd)setjmp(cart_end_jump);
     if (end != CART_RUNNING) cart_stop();
-    // leaving for the console's menu starts the cart over, as the harness has no menu
-    if (end == CART_EXIT) handoff_select(cart);
+    // leaving for the console's menu goes back to it when the run started there, and otherwise starts the cart
+    // over
+    if (end == CART_EXIT && script.start == START_AT_LAUNCHER) {
+        GameId played = game_id_of(handoff.cart);
+        handoff_select(cart_at(launcher_run(&played)));
+    } else if (end == CART_EXIT) {
+        handoff_select(cart);
+    }
     // flip() paces frames with the backend clock, which in tests only advances by these delays. Top-level code
     // that loops on flip() runs at 30fps, like pico-8.
     fps = 30;

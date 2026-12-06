@@ -421,6 +421,7 @@ elseif(BACKEND STREQUAL "TEST")
 	endforeach()
 	add_test(NAME test_games COMMAND ${PYTHON3} -m unittest -q test_games WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
 	add_test(NAME test_fetch_game COMMAND ${PYTHON3} -m unittest -q test_fetch_game WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
+	add_test(NAME test_cart_title COMMAND ${PYTHON3} -m unittest -q test_cart_title WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
 	add_test(NAME test_profile_symbols COMMAND ${PYTHON3} -m unittest -q test_profile_symbols
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
 	add_test(NAME test_profile_stacks COMMAND ${PYTHON3} -m unittest -q test_profile_stacks
@@ -488,4 +489,8 @@ elseif(BACKEND STREQUAL "TEST")
 			target_link_libraries(${exe} PRIVATE m Threads::Threads)
 		endforeach()
 	endforeach()
+	# the console's menu, from the top of the list into a game and back again
+	add_test(NAME test_launcher_returns COMMAND ${CMAKE_COMMAND} -DPLAYER=$<TARGET_FILE:play_celeste>
+		-DOUT=${CMAKE_CURRENT_BINARY_DIR}/launcher_returns -P ${CMAKE_SOURCE_DIR}/tests/expect_launcher_returns.cmake)
+	set_tests_properties(test_launcher_returns PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
 endif()

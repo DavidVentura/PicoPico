@@ -982,8 +982,9 @@ static void tline_row_samples(int16_t count, int16_t step, uint32_t mx, uint32_t
     }
 }
 
-// the samples onto the screen from x: two pixels share a byte, so a pair both drawn is one store
-static void tline_row_write(int16_t x, int16_t y, int16_t count, const uint8_t* colors) {
+// colors through the draw palette onto the screen from x, SPRITE_TRANSPARENT for nothing: two pixels share a byte, so a
+// pair both drawn is one store
+static inline __attribute__((always_inline)) void row_write(int16_t x, int16_t y, int16_t count, const uint8_t* colors) {
     uint8_t* row = &draw_target[y * SCREEN_WIDTH / 2];
     int16_t k = 0;
     if (x & 1) {
@@ -1020,7 +1021,7 @@ static void tline_row(int16_t x0, int16_t x1, int16_t y, uint32_t mx, uint32_t m
     // the leftmost pixel drawn, whichever way the row goes
     int16_t left = step > 0 ? first : first - (count - 1);
     if (!(drawstate.fill_value & FILL_SPRITES)) {
-        tline_row_write(left, y, count, colors);
+        row_write(left, y, count, colors);
         return;
     }
     // under a pattern each pixel's color depends on where it is
@@ -1162,16 +1163,27 @@ static int16_t stretched_source(int32_t i, uint32_t step) {
 static inline __attribute__((always_inline)) void stretched_rows(const uint8_t* unpacked, const uint8_t* packed, const uint8_t lut[16],
         int16_t sy, int16_t sh, uint32_t step_y, int16_t screen_x0, int16_t screen_y0, int16_t xmin, int16_t xmax,
         int16_t ymin, int16_t ymax, const int16_t* src_xs, bool flip_y) {
+    int16_t count = xmax - xmin;
+    // a row's colors are made once for every screen row that samples the same sheet row, as a stretched sprite's do
+    uint8_t colors[SCREEN_WIDTH];
+    int16_t made_for = -1;
+    // fillp's sprite flag is read once here: inside the loop every store to the screen could have changed it
+    bool patterned = drawstate.fill_value & FILL_SPRITES;
     for (int16_t y = ymin; y < ymax; y++) {
         int16_t j = stretched_source(y, step_y);
         int16_t src_y = sy + (flip_y ? sh - 1 - j : j);
         // pixels outside the sheet draw nothing
         if (src_y < 0 || src_y >= 128) continue;
-        for (int16_t x = xmin; x < xmax; x++) {
-            int16_t src_x = src_xs[x - xmin];
-            if (src_x < 0 || src_x >= 128) continue;
-            uint8_t c = lut[sheet_pixel(unpacked, packed, src_x, src_y)];
-            if (c != SPRITE_TRANSPARENT) sprite_plot(screen_x0 + x, screen_y0 + y, c);
+        if (src_y != made_for) {
+            for (int16_t k = 0; k < count; k++) colors[k] = lut[sheet_pixel(unpacked, packed, src_xs[k], src_y)];
+            made_for = src_y;
+        }
+        if (!patterned) {
+            row_write(screen_x0 + xmin, screen_y0 + y, count, colors);
+            continue;
+        }
+        for (int16_t k = 0; k < count; k++) {
+            if (colors[k] != SPRITE_TRANSPARENT) plot_secondary(screen_x0 + xmin + k, screen_y0 + y, colors[k]);
         }
     }
 }
@@ -1206,12 +1218,19 @@ void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_
         int16_t j = stretched_source(x, step_x);
         src_xs[x - xmin] = sx + (flip_x ? sw - 1 - j : j);
     }
+    // columns outside the sheet draw nothing; the sources only go one way along the row, so those are at its ends
+    int16_t skip = 0;
+    while (xmin + skip < xmax && (src_xs[skip] < 0 || src_xs[skip] >= 128)) skip++;
+    while (xmax > xmin + skip && (src_xs[xmax - 1 - xmin] < 0 || src_xs[xmax - 1 - xmin] >= 128)) xmax--;
+    if (xmin + skip >= xmax) return;
+    const int16_t* sources = &src_xs[skip];
+    xmin += skip;
     const uint8_t* lut = draw_colors();
     const uint8_t* packed = sprite_source_packed(s);
     if (packed != NULL) {
-        stretched_rows(NULL, packed, lut, sy, sh, step_y, screen_x0, screen_y0, xmin, xmax, ymin, ymax, src_xs, flip_y);
+        stretched_rows(NULL, packed, lut, sy, sh, step_y, screen_x0, screen_y0, xmin, xmax, ymin, ymax, sources, flip_y);
     } else {
-        stretched_rows(s->sprite_data, NULL, lut, sy, sh, step_y, screen_x0, screen_y0, xmin, xmax, ymin, ymax, src_xs, flip_y);
+        stretched_rows(s->sprite_data, NULL, lut, sy, sh, step_y, screen_x0, screen_y0, xmin, xmax, ymin, ymax, sources, flip_y);
     }
 }
 

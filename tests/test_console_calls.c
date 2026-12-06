@@ -580,6 +580,54 @@ static void check_plain_lines(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// render_stretched as it was, a source lookup and a plot for every pixel, which the one composing rows must draw the
+// same as
+static void stretched_reference(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_t sh, int16_t dx, int16_t dy,
+                                int16_t dw, int16_t dh, bool flip_x, bool flip_y) {
+    if (dw < 0) { dx += dw; dw = -dw; flip_x = !flip_x; }
+    if (dh < 0) { dy += dh; dh = -dh; flip_y = !flip_y; }
+    if (sw <= 0 || sh <= 0 || dw == 0 || dh == 0) return;
+    uint32_t step_x = ((uint32_t)sw << 16) / dw, step_y = ((uint32_t)sh << 16) / dh;
+    const uint8_t* lut = draw_colors();
+    const uint8_t* packed = sprite_source_packed(s);
+    for (int16_t y = 0; y < dh; y++) {
+        int16_t j = stretched_source(y, step_y);
+        int16_t src_y = sy + (flip_y ? sh - 1 - j : j);
+        for (int16_t x = 0; x < dw; x++) {
+            int16_t i = stretched_source(x, step_x);
+            int16_t src_x = sx + (flip_x ? sw - 1 - i : i);
+            int16_t px = dx + x - drawstate.camera_x, py = dy + y - drawstate.camera_y;
+            if (src_x < 0 || src_x >= 128 || src_y < 0 || src_y >= 128 || clipped(px, py)) continue;
+            uint8_t c = lut[sheet_pixel(s->sprite_data, packed, src_x, src_y)];
+            if (c != SPRITE_TRANSPARENT) sprite_plot(px, py, c);
+        }
+    }
+}
+
+static void check_stretched_rows(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    srand(19);
+    for (uint16_t i = 0; i < 128 * 128; i++) graphics.game.sprite_data[i] = rand() % 16;
+    for (uint32_t a = 0x8000; a < 0x10000; a++) mem_write(a, rand() % 256);
+    palidx_t composed[sizeof(frontbuffer)];
+    for (uint16_t trial = 0; trial < 3000; trial++) {
+        random_draw_state();
+        mem_write(0x5f54, rand() % 4 == 0 ? 0x80 : 0x00);
+        int16_t sx = rand() % 160 - 16, sy = rand() % 160 - 16, sw = rand() % 40 - 4, sh = rand() % 40 - 4;
+        int16_t dx = rand() % 160 - 16, dy = rand() % 160 - 16, dw = rand() % 80 - 30, dh = rand() % 80 - 30;
+        bool flip_x = rand() % 2, flip_y = rand() % 2;
+        memset(frontbuffer, rand() % 256, sizeof(frontbuffer));
+        palidx_t before[sizeof(frontbuffer)];
+        memcpy(before, frontbuffer, sizeof(frontbuffer));
+        render_stretched(&graphics.game, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y);
+        memcpy(composed, frontbuffer, sizeof(frontbuffer));
+        memcpy(frontbuffer, before, sizeof(frontbuffer));
+        stretched_reference(&graphics.game, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y);
+        assert(memcmp(composed, frontbuffer, sizeof(frontbuffer)) == 0);
+    }
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
 // tline's row path draws exactly what the general line does: every direction, clip, wrap, offset, camera and
 // pattern, over random positions and steps, both ways along the row
 static void check_tline_rows(void) {
@@ -960,6 +1008,7 @@ int main(void) {
     check_fast_sprites();
     check_patterned_spans();
     check_plain_lines();
+    check_stretched_rows();
     check_tline_rows();
     check_tline_lines();
     check_sprite_tricks();

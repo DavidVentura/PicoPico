@@ -19,7 +19,7 @@ static void launcher_enter(void) {
 static void launcher_frame(void) {
     static uint32_t frames;
     // the bar above the screen shows the clock and the radio, which the network screens turn on and off
-    if (frames++ % 30 == 0) drawHud();
+    if (frames++ % 30 == 0) drawHud(HUD_RATE_HIDDEN);
     frame_present();
 }
 

@@ -32,8 +32,11 @@ static void frame_rate_set(int16_t rate) {
 
 static void shown_rate_count(void) {
     shown_rate.frames++;
-    if (now() - shown_rate.since < 1000) return;
-    shown_rate.rate = shown_rate.frames;
+    uint32_t elapsed = now() - shown_rate.since;
+    if (elapsed < 1000) return;
+    // the second is closed at a frame's end, so it runs a little over and would count a frame too many; scaled to
+    // exactly a second it doesn't
+    shown_rate.rate = (shown_rate.frames * 1000 + elapsed / 2) / elapsed;
     shown_rate.frames = 0;
     shown_rate.since = now();
 }

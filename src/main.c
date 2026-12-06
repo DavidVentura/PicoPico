@@ -108,6 +108,8 @@ static void play_frames(void) {
     DrawOutcome last_draw = DRAW_RAN;
     frame_deadline = now();
     uint16_t frame_count = 0;
+    // the rate the HUD last showed, so it's redrawn when the rate changes; -1 draws it on the first frame
+    int16_t hud_rate = -1;
     FrameWindow window = frame_window_start(fps);
     suspended = false;
     while (!wants_to_quit) {
@@ -137,8 +139,10 @@ static void play_frames(void) {
         // printf("FE %d, FS %d, UE %d, US %d, DE %d, DS %d\n",frame_end_time, frame_start_time, update_end_time, update_start_time, draw_end_time, draw_start_time);
         // printf("Frame: %03d [U: %d, D: %03d], Remaining: %d\n", frame_end_time - frame_start_time, update_end_time - update_start_time, draw_end_time - draw_start_time, delta);
         frame_count++;
-        if ((frame_count % 150) == 0) { // ~5s
-            drawHud();
+        // the frame rate changes once a second, and the clock and battery beside it are fine at that pace too
+        if (shown_rate.rate != hud_rate || (frame_count % 150) == 0) {
+            hud_rate = shown_rate.rate;
+            drawHud(HUD_RATE_SHOWN);
         }
 		flip();
         if (timing == FRAME_TIMING_OFF) {

@@ -1177,6 +1177,96 @@ static void fast_render_flipped(Spritesheet* s, uint16_t sx, uint16_t sy, int16_
     fast_render(s, sx, sy, x0, y0, flip_x, flip_y);
 }
 
+// What a pair of sheet pixels, left one low as pico-8's memory keeps them, draws into a screen byte: its colors, and
+// the nibbles it covers, none for a transparent pixel. A map tile's row is looked up a pair at a time from these rather
+// than a pixel at a time and tested, which is where map() spent its time.
+typedef struct {
+    uint8_t colors[256];
+    uint8_t covered[256];
+} PairColors;
+
+static const PairColors* pair_colors(void) {
+    static uint32_t made_at = UINT32_MAX;
+    static PairColors pairs;
+    if (made_at == draw_colors_changes) return &pairs;
+    const uint8_t* lut = draw_colors();
+    for (uint16_t i = 0; i < 256; i++) {
+        uint8_t left = lut[i & 0xf], right = lut[i >> 4];
+        bool left_drawn = left != SPRITE_TRANSPARENT, right_drawn = right != SPRITE_TRANSPARENT;
+        pairs.colors[i] = (left_drawn ? left : 0) | (right_drawn ? right << 4 : 0);
+        pairs.covered[i] = (left_drawn ? 0x0f : 0) | (right_drawn ? 0xf0 : 0);
+    }
+    made_at = draw_colors_changes;
+    return &pairs;
+}
+
+_Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "a tile row's pixels are packed in pairs by their place in a word");
+
+// A whole row of a sprite on the cart's own sheet as four pairs, first pixel lowest: the sheet keeps a pixel to a byte,
+// below 16, so or-ing each word with itself shifted a nibble down puts a pair in its even bytes.
+static inline __attribute__((always_inline)) uint32_t sheet_row_pairs(const uint8_t* pixels) {
+    uint32_t left, right;
+    memcpy(&left, __builtin_assume_aligned(pixels, 8), 4);
+    memcpy(&right, __builtin_assume_aligned(pixels + 4, 4), 4);
+    left |= left >> 4;
+    right |= right >> 4;
+    return (left & 0xff) | (left >> 8 & 0xff00) | (right & 0xff) << 16 | (right << 8 & 0xff000000);
+}
+
+// Draws the rows of a map tile lying wholly between the clip's sides, at screen byte row[0] onwards. At an odd x the
+// tile's pixels straddle five bytes, the first and last half covered.
+static inline __attribute__((always_inline)) void map_tile_rows(const uint8_t* pixels, uint8_t* row, int16_t ymin,
+                                                                  int16_t ymax, const PairColors* pairs, bool odd) {
+    for (int16_t y = ymin; y < ymax; y++, pixels += 128, row += SCREEN_WIDTH / 2) {
+        uint32_t pair = sheet_row_pairs(pixels);
+        uint32_t colors = pairs->colors[pair & 0xff] | pairs->colors[pair >> 8 & 0xff] << 8 |
+                          pairs->colors[pair >> 16 & 0xff] << 16 | (uint32_t)pairs->colors[pair >> 24] << 24;
+        uint32_t covered = pairs->covered[pair & 0xff] | pairs->covered[pair >> 8 & 0xff] << 8 |
+                           pairs->covered[pair >> 16 & 0xff] << 16 | (uint32_t)pairs->covered[pair >> 24] << 24;
+        if (covered == 0) continue;
+        uint32_t low_colors = odd ? colors << 4 : colors, low_covered = odd ? covered << 4 : covered;
+        if (odd) row[4] = (row[4] & ~(covered >> 28)) | colors >> 28;
+        if (low_covered == UINT32_MAX) {
+            memcpy(row, &low_colors, 4);
+            continue;
+        }
+        uint32_t screen;
+        memcpy(&screen, row, 4);
+        screen = (screen & ~low_covered) | low_colors;
+        memcpy(row, &screen, 4);
+    }
+}
+
+// How map() draws a whole tile: a pixel at a time, or a row at a time when it starts at an even or an odd x
+typedef enum { TILES_BY_PIXEL, TILES_BY_ROW_AT_EVEN_X, TILES_BY_ROW_AT_ODD_X } MapTiles;
+
+// tiles the clip cuts into at a side go a pixel at a time whichever way the rest do
+static inline __attribute__((always_inline)) void map_cells(int16_t mapX, int16_t mapY, int32_t ox, int32_t oy, int32_t cx0,
+        int32_t cx1, int32_t cy0, int32_t cy1, uint8_t layerFlags, ClipBounds clip, const uint8_t* packed, MapTiles tiles) {
+    const uint8_t* lut = draw_colors();
+    const PairColors* pairs = tiles == TILES_BY_PIXEL ? NULL : pair_colors();
+    for (int32_t cy = cy0; cy < cy1; cy++) {
+        int16_t dy = oy + cy * 8;
+        int16_t ymin = MAX(0, clip.y0 - dy), ymax = MIN(8, clip.y1 - dy);
+        for (int32_t cx = cx0; cx < cx1; cx++) {
+            uint8_t sprite = map_cell(mapX + cx, mapY + cy);
+            if (sprite == 0) continue;
+            if ((graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
+            int16_t dx = ox + cx * 8;
+            uint16_t sx = (sprite % 16) * 8, sy = (sprite / 16) * 8;
+            if (tiles == TILES_BY_PIXEL || dx < clip.x0 || dx + 8 > clip.x1) {
+                int16_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(8, clip.x1 - dx);
+                if (packed != NULL) fast_render_rows(NULL, packed, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax, false, false);
+                else fast_render_rows(graphics.game.sprite_data, NULL, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax, false, false);
+                continue;
+            }
+            map_tile_rows(&graphics.game.sprite_data[(sy + ymin) * 128 + sx],
+                          &draw_target[(dy + ymin) * SCREEN_WIDTH / 2 + dx / 2], ymin, ymax, pairs,
+                          tiles == TILES_BY_ROW_AT_ODD_X);
+        }
+    }
+}
+
 void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t cellW, int16_t cellH, uint8_t layerFlags) {
     // only the cells inside the 128x64 map that reach into the clip are visited, rather than every cell asked for
     ClipBounds clip = clip_bounds();
@@ -1186,21 +1276,15 @@ void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t c
     int32_t cy0 = MAX(MAX(0, -mapY), ((clip.y0 - 8 - oy) >> 3) + 1);
     int32_t cy1 = MIN(MIN(cellH, 64 - mapY), (clip.y1 - oy + 7) >> 3);
     if (cx0 >= cx1 || cy0 >= cy1) return;
-    const uint8_t* lut = draw_colors();
     const uint8_t* packed = sprite_source_packed(&graphics.game);
-    for (int32_t cy = cy0; cy < cy1; cy++) {
-        int16_t dy = oy + cy * 8;
-        int16_t ymin = MAX(0, clip.y0 - dy), ymax = MIN(8, clip.y1 - dy);
-        for (int32_t cx = cx0; cx < cx1; cx++) {
-            uint8_t sprite = map_cell(mapX + cx, mapY + cy);
-            if (sprite == 0) continue;
-            if ((graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
-            int16_t dx = ox + cx * 8;
-            int16_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(8, clip.x1 - dx);
-            uint16_t sx = (sprite % 16) * 8, sy = (sprite / 16) * 8;
-            if (packed != NULL) fast_render_rows(NULL, packed, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax, false, false);
-            else fast_render_rows(graphics.game.sprite_data, NULL, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax, false, false);
-        }
+    // A fill pattern on sprites goes a pixel at a time. Rows are read from the cart's own sheet only: another source
+    // may be the screen being drawn to, where a row read whole before it's written could differ.
+    if (packed != NULL || drawstate.fill_value & FILL_SPRITES) {
+        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layerFlags, clip, packed, TILES_BY_PIXEL);
+    } else if (ox & 1) {
+        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layerFlags, clip, NULL, TILES_BY_ROW_AT_ODD_X);
+    } else {
+        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layerFlags, clip, NULL, TILES_BY_ROW_AT_EVEN_X);
     }
 }
 

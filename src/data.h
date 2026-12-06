@@ -36,7 +36,8 @@ uint8_t buttons_frame[BUTTON_COUNT];
 const uint8_t NOTES_PER_SFX = 32;
 
 struct Spritesheet {
-	uint8_t sprite_data[128 * 128]; // 16KB, could be 8 with nibble packing
+	// aligned for map() reading a sprite's row as words
+	uint8_t sprite_data[128 * 128] __attribute__((aligned(8))); // 16KB, could be 8 with nibble packing
 	uint8_t flags[256];
 };
 typedef struct Spritesheet Spritesheet;

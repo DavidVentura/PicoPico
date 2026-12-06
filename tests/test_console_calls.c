@@ -648,8 +648,8 @@ static void check_stretched_rows(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
-// map() as it was, every cell asked for tested against the screen and drawn as a sprite, which the one visiting only
-// the cells in the clip must draw the same as
+// map() as it was, every cell asked for tested against the screen and drawn as a sprite by the general path, which the
+// one visiting only the cells in the clip and drawing whole tile rows must draw the same as
 static void map_reference(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t cellW, int16_t cellH,
                           uint8_t layerFlags) {
     for (int16_t cy = 0; cy < cellH; cy++) {
@@ -662,9 +662,20 @@ static void map_reference(int16_t mapX, int16_t mapY, int16_t screenX, int16_t s
             if (tx - drawstate.camera_x <= -8 || tx - drawstate.camera_x >= SCREEN_WIDTH) continue;
             uint8_t sprite = map_cell(x, y);
             if (sprite == 0 || (graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
-            _fast_render(&graphics.game, (sprite % 16) * 8, (sprite / 16) * 8, tx, ty);
+            _render(&graphics.game, (sprite % 16) * 8, (sprite / 16) * 8, tx, ty, -1, false, false, __ONE, __ONE);
         }
     }
+}
+
+// map() against map_reference on the screen as it is
+static void compare_map(int16_t mx, int16_t my, int16_t sx, int16_t sy, int16_t w, int16_t h, uint8_t layers) {
+    palidx_t before[sizeof(frontbuffer)], visited[sizeof(frontbuffer)];
+    memcpy(before, frontbuffer, sizeof(frontbuffer));
+    map(mx, my, sx, sy, w, h, layers);
+    memcpy(visited, frontbuffer, sizeof(frontbuffer));
+    memcpy(frontbuffer, before, sizeof(frontbuffer));
+    map_reference(mx, my, sx, sy, w, h, layers);
+    assert(memcmp(visited, frontbuffer, sizeof(frontbuffer)) == 0);
 }
 
 static void check_map_cells(void) {
@@ -673,20 +684,67 @@ static void check_map_cells(void) {
     for (uint16_t i = 0; i < 128 * 128; i++) graphics.game.sprite_data[i] = rand() % 16;
     for (uint16_t cell = 0; cell < 128 * 32; cell++) mem_write(0x2000 + cell, rand() % 4 == 0 ? 0 : rand() % 256);
     for (uint16_t s = 0; s < 256; s++) graphics.game.flags[s] = rand() % 256;
-    palidx_t visited[sizeof(frontbuffer)];
     for (uint16_t trial = 0; trial < 2000; trial++) {
         random_draw_state();
         int16_t mx = rand() % 160 - 16, my = rand() % 80 - 8, sx = rand() % 300 - 150, sy = rand() % 300 - 150;
         int16_t w = rand() % 40 - 4, h = rand() % 40 - 4;
         uint8_t layers = rand() % 4 == 0 ? 1 << (rand() % 8) : 0;
+        mem_write(0x5f54, rand() % 8 == 0 ? 0x80 : 0x00);
         memset(frontbuffer, rand() % 256, sizeof(frontbuffer));
-        palidx_t before[sizeof(frontbuffer)];
-        memcpy(before, frontbuffer, sizeof(frontbuffer));
-        map(mx, my, sx, sy, w, h, layers);
-        memcpy(visited, frontbuffer, sizeof(frontbuffer));
-        memcpy(frontbuffer, before, sizeof(frontbuffer));
-        map_reference(mx, my, sx, sy, w, h, layers);
-        assert(memcmp(visited, frontbuffer, sizeof(frontbuffer)) == 0);
+        compare_map(mx, my, sx, sy, w, h, layers);
+    }
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
+// the colors map() draws whole tile rows with follow the draw palette and transparency, and the rows the sheet as it
+// is, however either is changed between draws: across the whole screen, at even and odd x, with every color opaque
+// as often as not
+static void check_map_after_changes(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    srand(31);
+    for (uint16_t i = 0; i < 128 * 128; i++) graphics.game.sprite_data[i] = rand() % 16;
+    for (uint16_t cell = 0; cell < 128 * 32; cell++) mem_write(0x2000 + cell, rand() % 256);
+    for (uint32_t a = 0x8000; a < 0x10000; a++) mem_write(a, rand() % 256);
+    for (uint16_t trial = 0; trial < 3000; trial++) {
+        switch (rand() % 7) {
+            case 0: {
+                rt_value args[] = {RT_INT(rand() % 16), RT_INT(rand() % 16)};
+                p8_pal(NULL, 0, args, 2);
+                break;
+            }
+            case 1: {
+                rt_value args[] = {RT_INT(rand() % 16), rand() % 2 ? RT_TRUE_V : RT_FALSE_V};
+                p8_palt(NULL, 0, args, 2);
+                break;
+            }
+            case 2: {
+                rt_value bits[] = {RT_INT(rand() % 2 ? 0 : rand() & 0xffff)};
+                p8_palt(NULL, 0, bits, 1);
+                break;
+            }
+            case 3: {
+                rt_value args[] = {RT_INT(rand() % 0x2000), RT_INT(rand() % 256)};
+                p8_poke(NULL, 0, args, 2);
+                break;
+            }
+            case 4: {
+                // from upper memory or elsewhere in the sheet
+                rt_value args[] = {RT_INT(rand() % 0x1f00), RT_INT(rand() % 2 ? 0x8000 + rand() % 0x7000 : rand() % 0x1f00),
+                                   RT_INT(rand() % 256)};
+                p8_memcpy(NULL, 0, args, 3);
+                break;
+            }
+            case 5: {
+                rt_value args[] = {RT_INT(rand() % 128), RT_INT(rand() % 128), RT_INT(rand() % 16)};
+                p8_sset(NULL, 0, args, 3);
+                break;
+            }
+            case 6: mem_write(0x5f00 + rand() % 16, rand() % 0x20); break;
+        }
+        drawstate.camera_x = rand() % 16 - 8;
+        drawstate.camera_y = rand() % 16 - 8;
+        memset(frontbuffer, rand() % 256, sizeof(frontbuffer));
+        compare_map(rand() % 112, rand() % 48, rand() % 16 - 8, rand() % 16 - 8, 17, 17, 0);
     }
     engine_reset_cart(MEMORY_CLEARED);
 }
@@ -1149,6 +1207,7 @@ int main(void) {
     check_plain_lines();
     check_stretched_rows();
     check_map_cells();
+    check_map_after_changes();
     check_glyph_masks();
     check_tline_rows();
     check_tline_columns();

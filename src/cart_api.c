@@ -678,6 +678,14 @@ void p8_pset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     ret_none(out, nout);
 }
 
+// pset given its values one by one rather than in an array built for it; a missing argument comes as nil, which
+// the generic entry reads the same as
+void p8_pset_values(rt_value x, rt_value y, rt_value color) {
+    int16_t at_x = value_opt_int(x, 0);
+    int16_t at_y = value_opt_int(y, 0);
+    _pset(at_x, at_y, pen(&color, 1, 0));
+}
+
 void p8_pget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0) - drawstate.camera_x;
     int16_t y = rt_arg_opt_int(args, nargs, 1, 0) - drawstate.camera_y;

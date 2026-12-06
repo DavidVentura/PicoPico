@@ -671,6 +671,44 @@ static void check_map_cells(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// print_mask as it was, every pixel of the glyph's cell tested, which the unscaled one visiting lit pixels must draw
+// the same as
+static void print_mask_reference(const PrintState* ps, int16_t x, int16_t y, const uint8_t rows[8], int16_t w, int16_t h,
+                                 int16_t dx, int16_t dy, uint8_t color) {
+    bool outline = dx != 0 || dy != 0;
+    for (int16_t py = 0; py < MIN(h, 8) * ps->scale_y; py++) {
+        for (int16_t px = 0; px < MIN(w, 8) * ps->scale_x; px++) {
+            if (!print_lit(ps, rows, w, h, px, py)) continue;
+            if (outline && print_lit(ps, rows, w, h, px + dx, py + dy)) continue;
+            guarded_put_pixel(x + px + dx, y + py + dy, color);
+        }
+    }
+}
+
+static void check_glyph_masks(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    srand(31);
+    palidx_t masked[sizeof(frontbuffer)];
+    for (uint16_t trial = 0; trial < 4000; trial++) {
+        random_draw_state();
+        PrintState ps = {.scale_x = 1, .scale_y = 1, .invert = rand() % 3 == 0};
+        uint8_t rows[8];
+        for (uint8_t r = 0; r < 8; r++) rows[r] = rand() % 256;
+        int16_t x = rand() % 150 - 10, y = rand() % 150 - 10, w = rand() % 12 - 1, h = rand() % 12 - 1;
+        int16_t dx = rand() % 3 - 1, dy = rand() % 3 - 1;
+        uint8_t color = rand() % 16;
+        memset(frontbuffer, rand() % 256, sizeof(frontbuffer));
+        palidx_t before[sizeof(frontbuffer)];
+        memcpy(before, frontbuffer, sizeof(frontbuffer));
+        print_mask(&ps, x, y, rows, w, h, dx, dy, color);
+        memcpy(masked, frontbuffer, sizeof(frontbuffer));
+        memcpy(frontbuffer, before, sizeof(frontbuffer));
+        print_mask_reference(&ps, x, y, rows, w, h, dx, dy, color);
+        assert(memcmp(masked, frontbuffer, sizeof(frontbuffer)) == 0);
+    }
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
 // tline's row path draws exactly what the general line does: every direction, clip, wrap, offset, camera and
 // pattern, over random positions and steps, both ways along the row
 static void check_tline_rows(void) {
@@ -1091,6 +1129,7 @@ int main(void) {
     check_plain_lines();
     check_stretched_rows();
     check_map_cells();
+    check_glyph_masks();
     check_tline_rows();
     check_tline_columns();
     check_tline_lines();

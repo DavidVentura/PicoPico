@@ -536,6 +536,31 @@ static bool print_lit(const PrintState* ps, const uint8_t rows[8], int16_t w, in
 static void print_mask(const PrintState* ps, int16_t x, int16_t y, const uint8_t rows[8], int16_t w, int16_t h,
                        int16_t dx, int16_t dy, uint8_t color) {
     bool outline = dx != 0 || dy != 0;
+    if (ps->scale_x == 1 && ps->scale_y == 1) {
+        // unscaled, a glyph row's lit pixels are a byte, and an outline's are those of the row it's moved from shifted
+        // into place, less the glyph's own, so only the pixels drawn are visited
+        int16_t rows_lit = MIN(h, 8);
+        uint8_t columns = w >= 8 ? 0xff : (1 << MAX(w, 0)) - 1;
+        uint8_t lit[8];
+        for (int16_t r = 0; r < 8; r++) lit[r] = r < rows_lit ? (rows[r] ^ (ps->invert ? 0xff : 0)) & columns : 0;
+        uint8_t c = pal_map[color];
+        ClipBounds clip = clip_bounds();
+        for (int16_t py = 0; py < rows_lit; py++) {
+            int16_t sy = y + py + dy;
+            if (sy < clip.y0 || sy >= clip.y1) continue;
+            uint8_t drawn = lit[py];
+            if (outline) {
+                int16_t from = py + dy;
+                uint8_t covered = from >= 0 && from < 8 ? lit[from] : 0;
+                drawn &= ~(dx >= 0 ? covered >> dx : covered << -dx);
+            }
+            for (; drawn; drawn &= drawn - 1) {
+                int16_t sx = x + __builtin_ctz(drawn) + dx;
+                if (sx >= clip.x0 && sx < clip.x1) plot(sx, sy, c);
+            }
+        }
+        return;
+    }
     for (int16_t py = 0; py < MIN(h, 8) * ps->scale_y; py++) {
         for (int16_t px = 0; px < MIN(w, 8) * ps->scale_x; px++) {
             if (!print_lit(ps, rows, w, h, px, py)) continue;

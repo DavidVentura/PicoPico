@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "src/main.c"
+#include "src/game_stack.c"
 #include "random_input.h"
 
 // Runs one statically linked cart headless for many frames with scripted input, under ASan/UBSan.
@@ -49,9 +50,7 @@ static const GameCart* find_cart(const char* id) {
     abort();
 }
 
-int main() {
-    // the report must survive an abort
-    setvbuf(stdout, NULL, _IONBF, 0);
+static int play(void) {
     engine_init();
     settings_load();
     const GameCart* cart = find_cart(CART_ID);
@@ -78,4 +77,10 @@ int main() {
         if (native_cart_has(CART_DRAW)) native_cart_call(CART_DRAW);
         flip();
     }
+}
+
+int main() {
+    // the report must survive an abort
+    setvbuf(stdout, NULL, _IONBF, 0);
+    return game_stack_run(play);
 }

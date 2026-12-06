@@ -45,6 +45,24 @@ add_compile_options(
 
 include(scripts/native_carts.cmake)
 
+# A host build runs the game in a thread of its own (src/game_stack.c) whose stack is the ESP's game task's
+# (esp/hello_world_main.c) scaled by how much bigger the host's frames are than the ESP's for the same carts and
+# runtime, as -fstack-usage gives them: pointers and rt_value are twice the size on 64-bit x86, and
+# AddressSanitizer pads every frame with redzones.
+set(ESP_GAME_STACK_BYTES 16384)
+# mode is SANITIZED or PLAIN
+function(game_stack_bytes out mode)
+	if(mode STREQUAL "SANITIZED")
+		set(percent 335)
+	elseif(mode STREQUAL "PLAIN")
+		set(percent 180)
+	else()
+		message(FATAL_ERROR "game_stack_bytes: mode is SANITIZED or PLAIN, not ${mode}")
+	endif()
+	math(EXPR bytes "${ESP_GAME_STACK_BYTES} * ${percent} / 100 / 16 * 16")
+	set(${out} ${bytes} PARENT_SCOPE)
+endfunction()
+
 file(GLOB ALL_SOURCE_FILES CONFIGURE_DEPENDS *.c *.h esp/*.c esp/*.h)
 add_custom_target(
 	cppcheck
@@ -74,8 +92,10 @@ if(BACKEND STREQUAL "PC")
 
 	add_executable(pc_pico src/entrypoint.c src/native_cart_loaded.c ${cart_imports} ${LBW_RUNTIME})
 	add_dependencies(pc_pico static_game_data)
-	target_compile_definitions(pc_pico PRIVATE HOST_STORE PICOPICO_STORE_DIR="${store_dir}")
-	target_link_libraries(pc_pico PRIVATE z)
+	game_stack_bytes(pc_game_stack SANITIZED)
+	target_compile_definitions(pc_pico PRIVATE HOST_STORE PICOPICO_STORE_DIR="${store_dir}" GAME_STACK_BYTES=${pc_game_stack})
+	find_package(Threads REQUIRED)
+	target_link_libraries(pc_pico PRIVATE z Threads::Threads)
 	target_compile_options(pc_pico PRIVATE ${pc_compile_options})
 	target_link_options(pc_pico PRIVATE -fsanitize=address,undefined)
 	target_include_directories(pc_pico PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
@@ -300,6 +320,12 @@ elseif(BACKEND STREQUAL "TEST")
 	# sanitizers make the carts' generated C slow to compile, so they're for a thorough run, not every one
 	option(PICOPICO_SANITIZE "Build the tests with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 	set(test_sanitizers $<$<BOOL:${PICOPICO_SANITIZE}>:-fsanitize=address,undefined>)
+	if(PICOPICO_SANITIZE)
+		game_stack_bytes(test_game_stack SANITIZED)
+	else()
+		game_stack_bytes(test_game_stack PLAIN)
+	endif()
+	find_package(Threads REQUIRED)
 	set(test_compile_options -g -O1 -fno-omit-frame-pointer ${test_sanitizers} -mgeneral-regs-only
 		-DTEST_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
 
@@ -379,13 +405,30 @@ elseif(BACKEND STREQUAL "TEST")
 		add_executable(${test_name} tests/test_native_cart.c src/native_cart_loaded.c ${loaded_test_imports} ${LBW_RUNTIME})
 		add_dependencies(${test_name} static_game_data loaded_test_store)
 		target_compile_options(${test_name} PRIVATE ${test_compile_options})
-		target_compile_definitions(${test_name} PRIVATE CART_ID="${id}" HOST_STORE PICOPICO_STORE_DIR="${loaded_test_store}")
+		target_compile_definitions(${test_name} PRIVATE CART_ID="${id}" HOST_STORE PICOPICO_STORE_DIR="${loaded_test_store}"
+			GAME_STACK_BYTES=${test_game_stack})
 		target_link_options(${test_name} PRIVATE ${test_sanitizers})
 		target_include_directories(${test_name} PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
-		target_link_libraries(${test_name} PRIVATE z m)
+		target_link_libraries(${test_name} PRIVATE z m Threads::Threads)
 		add_test(NAME ${test_name} COMMAND ${test_name})
 		set_tests_properties(${test_name} PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
 	endforeach()
+	# a cart that recurses without end, under the player
+	set(overflow_cart tests/carts/stack_overflow.p8)
+	native_cart_sources(overflow_c ${overflow_cart})
+	get_filename_component(overflow_id ${overflow_c} NAME_WE)
+	add_executable(play_stack_overflow tests/play.c src/native_cart_static.c ${LBW_RUNTIME})
+	link_static_carts(play_stack_overflow test ${overflow_cart} ${test_compile_options})
+	add_dependencies(play_stack_overflow static_game_data)
+	target_compile_options(play_stack_overflow PRIVATE ${test_compile_options} -DCART_ID="${overflow_id}")
+	target_compile_definitions(play_stack_overflow PRIVATE GAME_STACK_BYTES=${test_game_stack})
+	target_link_options(play_stack_overflow PRIVATE ${test_sanitizers})
+	target_include_directories(play_stack_overflow PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS}
+		${GENERATED_DIR})
+	target_link_libraries(play_stack_overflow PRIVATE z m Threads::Threads)
+	add_test(NAME test_stack_overflow COMMAND ${CMAKE_COMMAND} -DPLAYER=$<TARGET_FILE:play_stack_overflow>
+		-P ${CMAKE_SOURCE_DIR}/tests/expect_stack_overflow.cmake)
+	set_tests_properties(test_stack_overflow PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
 	foreach(cart ${TEST_CARTS})
 		get_filename_component(cart_name ${cart} NAME_WE)
 		string(REPLACE "-" "_" cart_name ${cart_name})
@@ -410,9 +453,10 @@ elseif(BACKEND STREQUAL "TEST")
 		foreach(exe ${test_name} ${play_name})
 			add_dependencies(${exe} static_game_data)
 			target_compile_options(${exe} PRIVATE ${test_compile_options} -DCART_ID="${cart_id}")
+			target_compile_definitions(${exe} PRIVATE GAME_STACK_BYTES=${test_game_stack})
 			target_link_options(${exe} PRIVATE ${test_sanitizers})
 			target_include_directories(${exe} PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
-			target_link_libraries(${exe} PRIVATE m)
+			target_link_libraries(${exe} PRIVATE m Threads::Threads)
 		endforeach()
 	endforeach()
 endif()

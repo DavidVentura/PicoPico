@@ -1,4 +1,5 @@
 #include "main.c"
+#include "game_stack.c"
 int main(int argc, char* args[] ) {
-	return pico8_main();
+	return game_stack_run(pico8_main);
 }

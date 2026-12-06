@@ -5,6 +5,7 @@
 #include <string.h>
 #include "src/main.c"
 #include "src/screenshot.c"
+#include "src/game_stack.c"
 #include "random_input.h"
 
 // Plays one statically linked cart headless, as scripted on the command line, and saves screenshots.
@@ -224,10 +225,7 @@ static const GameCart* find_cart(const char* id) {
     abort();
 }
 
-int main(int argc, char** argv) {
-    parse_args(argc, argv);
-    setvbuf(stdout, NULL, _IONBF, 0);
-    if (script.wav != NULL) wav_open(script.wav);
+static int play(void) {
     engine_init();
     settings_load();
     const GameCart* cart = find_cart(CART_ID);
@@ -258,4 +256,11 @@ int main(int argc, char** argv) {
         if (native_cart_has(CART_DRAW)) native_cart_call(CART_DRAW);
         flip();
     }
+}
+
+int main(int argc, char** argv) {
+    parse_args(argc, argv);
+    setvbuf(stdout, NULL, _IONBF, 0);
+    if (script.wav != NULL) wav_open(script.wav);
+    return game_stack_run(play);
 }

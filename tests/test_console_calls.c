@@ -1341,6 +1341,8 @@ static void check_pcm_stream(void) {
 
 int main(void) {
     engine_init();
+    // the runtime's strings start with a cart's constants, here those of a cart that has none
+    rt_register_cart_strs("", (const uint16_t[]){0}, 0, NULL);
     check_draw_colors();
     check_cart_clock();
     check_previous_state_results();

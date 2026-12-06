@@ -1,7 +1,11 @@
 import argparse
+import os
 import resource
+import signal
 import sys
+import traceback
 import zlib
+from contextlib import contextmanager
 from pathlib import Path
 
 from games import loads_json
@@ -17,6 +21,39 @@ CONSOLE_API = (PICOPICO / "src" / "console_api.h", "CONSOLE_API", "p8_", "CONSOL
 # carts compile in well under this; an analysis that blows up fails the build here instead of exhausting the
 # machine's memory, as a parallel build compiles several carts at once
 COMPILE_MEMORY_LIMIT = 1 << 30
+# likewise for time: a cart compiles in seconds or its analysis blows up and never finishes, so a build fails here
+# rather than leave a developer waiting. It's the compiler's own processor time, which other jobs of a parallel
+# build don't stretch as they do the time on the clock.
+COMPILE_TIME_LIMIT = 60
+# the compiler's steps are the functions these call
+COMPILE_DRIVERS = ("lbw/compile.py", "lbw/codegen.py")
+
+
+def compile_phase(stack: traceback.StackSummary) -> str:
+    """The step of the compile the stack is in: what the innermost frame of the driver calls, or the driver's
+    frame itself."""
+    driver = max(i for i, frame in enumerate(stack) if frame.filename.endswith(COMPILE_DRIVERS))
+    step = stack[min(driver + 1, len(stack) - 1)]
+    return f"{Path(step.filename).stem}.{step.name}"
+
+
+@contextmanager
+def time_limited(cart: Path):
+    def exceeded(_signal, frame):
+        stack = traceback.extract_stack(frame)
+        print("".join(stack.format()), file=sys.stderr)
+        print(f"compile of {cart} exceeded {COMPILE_TIME_LIMIT}s in {compile_phase(stack)}", file=sys.stderr,
+              flush=True)
+        # an exception could be caught by what it interrupts
+        os._exit(1)
+
+    signal.signal(signal.SIGPROF, exceeded)
+    signal.setitimer(signal.ITIMER_PROF, COMPILE_TIME_LIMIT)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_PROF, 0)
+        signal.signal(signal.SIGPROF, signal.SIG_DFL)
 
 
 def write_if_changed(path: Path, data: bytes):
@@ -80,9 +117,11 @@ def main():
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for cart in args.carts:
         out = args.out_dir / f'{cart_identifier(cart)}.c'
+        lua = cart_lua(cart)
         try:
-            compiled = compile_cart(evaluator, cart_lua(cart), [CONSOLE_API], source_name=f"{cart.stem}.lua",
-                                    kind_checks=KindChecks.CHECKED if args.checked_kinds else KindChecks.TRUSTED)
+            with time_limited(cart):
+                compiled = compile_cart(evaluator, lua, [CONSOLE_API], source_name=f"{cart.stem}.lua",
+                                        kind_checks=KindChecks.CHECKED if args.checked_kinds else KindChecks.TRUSTED)
         except MemoryError:
             sys.exit(f'{cart}: compiling it needed more than {COMPILE_MEMORY_LIMIT >> 30}GB')
         write_if_changed(out, (compiled.c + cart_assets(cart)).encode())

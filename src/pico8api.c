@@ -1007,13 +1007,15 @@ static inline __attribute__((always_inline)) uint8_t sheet_pixel(const uint8_t* 
     return x & 1 ? pair >> 4 : pair & 0xf;
 }
 
+// an 8x8 sprite's rows, mirrored by the flips, which keep the sprite where it is on screen
 static inline __attribute__((always_inline)) void fast_render_rows(const uint8_t* unpacked, const uint8_t* packed, const uint8_t lut[16],
-        uint16_t sx, uint16_t sy, int16_t dx, int16_t dy, int16_t xmin, int16_t xmax, int16_t ymin, int16_t ymax) {
+        uint16_t sx, uint16_t sy, int16_t dx, int16_t dy, int16_t xmin, int16_t xmax, int16_t ymin, int16_t ymax,
+        bool flip_x, bool flip_y) {
     // fillp's sprite flag is read once here: inside the loop every store to the screen could have changed it
     if (drawstate.fill_value & FILL_SPRITES) {
         for (int16_t y = ymin; y < ymax; y++) {
             for (int16_t x = xmin; x < xmax; x++) {
-                uint8_t c = lut[sheet_pixel(unpacked, packed, sx + x, sy + y)];
+                uint8_t c = lut[sheet_pixel(unpacked, packed, sx + (flip_x ? 7 - x : x), sy + (flip_y ? 7 - y : y))];
                 if (c != SPRITE_TRANSPARENT) plot_secondary(dx + x, dy + y, c);
             }
         }
@@ -1024,26 +1026,27 @@ static inline __attribute__((always_inline)) void fast_render_rows(const uint8_t
         int16_t x = xmin;
         // odd x is a byte's high nibble; after it, the sprite's pixels go into the screen's bytes in pairs
         if ((dx + x) & 1) {
-            uint8_t c = lut[sheet_pixel(unpacked, packed, sx + x, sy + y)];
+            uint8_t c = lut[sheet_pixel(unpacked, packed, sx + (flip_x ? 7 - x : x), sy + (flip_y ? 7 - y : y))];
             if (c != SPRITE_TRANSPARENT) plot(dx + x, dy + y, c);
             x++;
         }
         for (; x + 1 < xmax; x += 2) {
-            uint8_t left = lut[sheet_pixel(unpacked, packed, sx + x, sy + y)];
-            uint8_t right = lut[sheet_pixel(unpacked, packed, sx + x + 1, sy + y)];
+            uint8_t left = lut[sheet_pixel(unpacked, packed, sx + (flip_x ? 7 - x : x), sy + (flip_y ? 7 - y : y))];
+            uint8_t right = lut[sheet_pixel(unpacked, packed, sx + (flip_x ? 6 - x : x + 1), sy + (flip_y ? 7 - y : y))];
             uint8_t* b = &row[(dx + x) / 2];
             if (left != SPRITE_TRANSPARENT && right != SPRITE_TRANSPARENT) *b = left | right << 4;
             else if (left != SPRITE_TRANSPARENT) *b = (*b & 0xf0) | left;
             else if (right != SPRITE_TRANSPARENT) *b = (*b & 0x0f) | right << 4;
         }
         if (x < xmax) {
-            uint8_t c = lut[sheet_pixel(unpacked, packed, sx + x, sy + y)];
+            uint8_t c = lut[sheet_pixel(unpacked, packed, sx + (flip_x ? 7 - x : x), sy + (flip_y ? 7 - y : y))];
             if (c != SPRITE_TRANSPARENT) plot(dx + x, dy + y, c);
         }
     }
 }
 
-void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0) {
+static inline __attribute__((always_inline)) void fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0,
+                                                                bool flip_x, bool flip_y) {
     int16_t dx = x0 - drawstate.camera_x, dy = y0 - drawstate.camera_y;
     ClipBounds clip = clip_bounds();
     int16_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(8, clip.x1 - dx);
@@ -1051,8 +1054,17 @@ void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t 
     if (xmin >= xmax || ymin >= ymax) return;
     const uint8_t* lut = draw_colors();
     const uint8_t* packed = sprite_source_packed(s);
-    if (packed != NULL) fast_render_rows(NULL, packed, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax);
-    else fast_render_rows(s->sprite_data, NULL, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax);
+    if (packed != NULL) fast_render_rows(NULL, packed, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax, flip_x, flip_y);
+    else fast_render_rows(s->sprite_data, NULL, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax, flip_x, flip_y);
+}
+
+void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0) {
+    fast_render(s, sx, sy, x0, y0, false, false);
+}
+
+// map tiles and most sprites aren't flipped, so they keep a copy of the rows without the flips' selects
+static void fast_render_flipped(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0, bool flip_x, bool flip_y) {
+    fast_render(s, sx, sy, x0, y0, flip_x, flip_y);
 }
 
 static inline __attribute__((always_inline)) void render_rows(const uint8_t* unpacked, const uint8_t* packed, const uint8_t lut[16],
@@ -1155,6 +1167,8 @@ void render_many(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int palette
     const uint8_t yIndex = n / sprite_count;
 	if(!flip_x && !flip_y && fix32_equals(width, __ONE) && fix32_equals(height, __ONE)) {
 		_fast_render(s, xIndex*8, yIndex*8, x0, y0);
+	} else if (fix32_equals(width, __ONE) && fix32_equals(height, __ONE)) {
+		fast_render_flipped(s, xIndex*8, yIndex*8, x0, y0, flip_x, flip_y);
 	} else {
 		_render(s, xIndex*8, yIndex*8, x0, y0, paletteIdx, flip_x, flip_y, width, height);
 	}
@@ -1167,7 +1181,7 @@ void render(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int paletteIdx, 
 	if(!flip_x && !flip_y) {
 		_fast_render(s, xIndex*8, yIndex*8, x0, y0);
 	} else {
-    	_render(s, xIndex*8, yIndex*8, x0, y0, paletteIdx, flip_x, flip_y, __ONE, __ONE);
+		fast_render_flipped(s, xIndex*8, yIndex*8, x0, y0, flip_x, flip_y);
 	}
 }
 

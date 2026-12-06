@@ -500,7 +500,8 @@ static void random_draw_state(void) {
     drawstate.fill_transparent = rand() % 2;
 }
 
-// the 8x8 sprite path draws exactly what the general one does at that size, from the sheet or upper memory
+// the 8x8 sprite path draws exactly what the general one does at that size, flipped or not, from the sheet or upper
+// memory
 static void check_fast_sprites(void) {
     engine_reset_cart(MEMORY_CLEARED);
     srand(11);
@@ -514,11 +515,13 @@ static void check_fast_sprites(void) {
         int16_t x = rand() % 160 - 16, y = rand() % 160 - 16;
         memset(frontbuffer, rand() % 256, sizeof(frontbuffer));
         memcpy(general, frontbuffer, sizeof(frontbuffer));
-        _fast_render(&graphics.game, sx, sy, x, y);
+        bool flip_x = rand() % 2, flip_y = rand() % 2;
+        if (flip_x || flip_y) fast_render_flipped(&graphics.game, sx, sy, x, y, flip_x, flip_y);
+        else _fast_render(&graphics.game, sx, sy, x, y);
         palidx_t fast[sizeof(frontbuffer)];
         memcpy(fast, frontbuffer, sizeof(frontbuffer));
         memcpy(frontbuffer, general, sizeof(frontbuffer));
-        _render(&graphics.game, sx, sy, x, y, -1, false, false, __ONE, __ONE);
+        _render(&graphics.game, sx, sy, x, y, -1, flip_x, flip_y, __ONE, __ONE);
         assert(memcmp(fast, frontbuffer, sizeof(frontbuffer)) == 0);
     }
     engine_reset_cart(MEMORY_CLEARED);

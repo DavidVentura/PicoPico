@@ -381,7 +381,7 @@ elseif(BACKEND STREQUAL "TEST")
 		COMMAND ${CMAKE_COMMAND} -E rm -rf ${catalogue_export}
 		COMMAND ${PYTHON3} ${CMAKE_SOURCE_DIR}/scripts/serve_carts.py --build ${CMAKE_CURRENT_BINARY_DIR} --export ${catalogue_export}
 		COMMAND ${CMAKE_COMMAND} -E touch ${catalogue_export}/stamp
-		DEPENDS ${loaded_test_carts} ${loaded_games_txt} ${CMAKE_SOURCE_DIR}/scripts/serve_carts.py
+		DEPENDS ${loaded_test_carts} ${loaded_games_txt} ${CMAKE_CURRENT_BINARY_DIR}/carts/abi ${CMAKE_SOURCE_DIR}/scripts/serve_carts.py
 		VERBATIM)
 	add_custom_target(catalogue_export DEPENDS ${catalogue_export}/stamp)
 	add_executable(test_catalogue tests/test_catalogue.c src/native_cart_loaded.c ${loaded_test_imports} ${LBW_RUNTIME})

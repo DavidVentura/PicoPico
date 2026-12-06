@@ -217,82 +217,108 @@ void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
     pattern_span(x0, x1, y, color);
 }
 
-void gfx_ovalfill(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p){
-   int a = abs (x1 - x0), b = abs (y1 - y0), b1 = b & 1; /* values of diameter */
-   long dx = 4 * (1 - a) * b * b, dy = 4 * (b1 + 1) * a * a; /* error increment */
-   long err = dx + dy + b1 * a * a, e2; /* error of 1.step */
+// pico-8's ovals, read back from pico-8 drawing every box up to 40x40 and thousands of others: a box w wide and h tall
+// holds an ellipse with half-axes a = w/2 and b = h/2, rounded down, about its middle, whose middle column, or middle
+// row, is doubled when w, or h, is odd. The row y rows from the middle reaches x columns out from it, x the most that
+// either region's midpoint rule allows: (x/a)^2 + ((y-1/2)/b)^2 <= 1, as the flat region steps along a row, or
+// ((x-1/2)/a)^2 + (y/b)^2 <= 1, as the steep region rounds to the nearest column. Rows are found one from the next
+// with each rule's slack kept in integers, so a row costs the columns it gives up rather than a square root.
+typedef struct {
+    int64_t a2, b2;
+    int32_t b, x, y;
+    // 4a^2b^2 less each rule's left side, scaled by 4a^2b^2; the rule holds while its slack isn't negative
+    int64_t flat, steep;
+} OvalRows;
 
-   if (x0 > x1) { x0 = x1; x1 += a; } /* if called with swapped points */
-   if (y0 > y1) y0 = y1; /* .. exchange them */
-   y0 += (b + 1) / 2;
-   y1 = y0-b1;   /* starting pixel */
-   a *= 8 * a; b1 = 8 * b * b;
-   do
-   {
-	   for(int16_t y=y1; y<=y0; y++){
-		   shape_pixel(x0, y, p);
-		   shape_pixel(x1, y, p);
-	   }
-       e2 = 2 * err;
-       if (e2 >= dx)
-       {
-          x0++;
-          x1--;
-          err += dx += b1;
-       } /* x step */
-       if (e2 <= dy)
-       {
-          y0++;
-          y1--;
-          err += dy += a;
-       }  /* y step */
-   } while (x0 <= x1);
-   while (y0-y1 < b)
-   {  /* too early stop of flat ellipses a=1 */
-       shape_pixel(x0-1, y0, p); /* -> finish tip of ellipse */
-       shape_pixel(x1+1, y0++, p);
-       shape_pixel(x0-1, y1, p);
-       shape_pixel(x1+1, y1--, p);
-   }
+static uint32_t isqrt64(uint64_t n) {
+    uint64_t root = 0, bit = 1ull << 62;
+    while (bit > n) bit >>= 2;
+    while (bit) {
+        if (n >= root + bit) {
+            n -= root + bit;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (uint32_t)root;
 }
 
-void gfx_oval(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p){
-   int a = abs (x1 - x0), b = abs (y1 - y0), b1 = b & 1; /* values of diameter */
-   long dx = 4 * (1 - a) * b * b, dy = 4 * (b1 + 1) * a * a; /* error increment */
-   long err = dx + dy + b1 * a * a, e2; /* error of 1.step */
+static void oval_slack(OvalRows* r) {
+    int64_t whole = 4 * r->a2 * r->b2, x = r->x, y = r->y;
+    r->flat = whole - 4 * x * x * r->b2 - r->a2 * (2 * y - 1) * (2 * y - 1);
+    r->steep = whole - (2 * x - 1) * (2 * x - 1) * r->b2 - 4 * r->a2 * y * y;
+}
 
-   if (x0 > x1) { x0 = x1; x1 += a; } /* if called with swapped points */
-   if (y0 > y1) y0 = y1; /* .. exchange them */
-   y0 += (b + 1) / 2;
-   y1 = y0-b1;   /* starting pixel */
-   a *= 8 * a; b1 = 8 * b * b;
-   do
-   {
-       shape_pixel(x1, y0, p); /*   I. Quadrant */
-       shape_pixel(x0, y0, p); /*  II. Quadrant */
-       shape_pixel(x0, y1, p); /* III. Quadrant */
-       shape_pixel(x1, y1, p); /*  IV. Quadrant */
-       e2 = 2 * err;
-       if (e2 >= dx)
-       {
-          x0++;
-          x1--;
-          err += dx += b1;
-       } /* x step */
-       if (e2 <= dy)
-       {
-          y0++;
-          y1--;
-          err += dy += a;
-       }  /* y step */
-   } while (x0 <= x1);
-   while (y0-y1 < b)
-   {  /* too early stop of flat ellipses a=1 */
-       shape_pixel(x0-1, y0, p); /* -> finish tip of ellipse */
-       shape_pixel(x1+1, y0++, p);
-       shape_pixel(x0-1, y1, p);
-       shape_pixel(x1+1, y1--, p);
-   }
+// the rows from row y on, y no further out than b; the one division and square roots are here, once an oval
+static OvalRows oval_rows(int32_t a, int32_t b, int32_t y) {
+    OvalRows r = {.a2 = (int64_t)a * a, .b2 = (int64_t)b * b, .b = b, .x = a, .y = y};
+    if (b > 0) {
+        uint64_t b2 = (uint64_t)r.b2, a2 = (uint64_t)r.a2;
+        uint64_t odd = (uint64_t)(2 * y - 1) * (uint64_t)(2 * y - 1);
+        uint32_t flat = isqrt64(a2 * (4 * b2 - odd) / (4 * b2));
+        uint32_t steep = (isqrt64(4 * a2 * (b2 - (uint64_t)y * y) / b2) + 1) / 2;
+        r.x = (int32_t)MAX(flat, steep);
+    }
+    oval_slack(&r);
+    return r;
+}
+
+static void oval_next_row(OvalRows* r) {
+    r->flat -= 8 * r->a2 * r->y;
+    r->steep -= 4 * r->a2 * (2 * r->y + 1);
+    r->y++;
+    while (r->x > 0 && r->flat < 0 && r->steep < 0) {
+        r->flat += 4 * r->b2 * (2 * r->x - 1);
+        r->steep += 8 * r->b2 * (r->x - 1);
+        r->x--;
+    }
+}
+
+typedef enum { OVAL_FILLED, OVAL_OUTLINED } OvalStyle;
+
+static void oval_draw(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t color, OvalStyle style) {
+    if (x0 > x1) { int16_t t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { int16_t t = y0; y0 = y1; y1 = t; }
+    int32_t w = (int32_t)x1 - x0, h = (int32_t)y1 - y0;
+    int32_t a = w / 2, b = h / 2;
+    // the middle column, and the one after it when the width is odd
+    int32_t left = x0 + a, right = left + (w & 1);
+    int32_t top = y0 + b, bottom = top + (h & 1);
+    // only the rows inside the clip are walked; above the middle row y is top - y, below it bottom + y
+    ClipBounds clip = clip_bounds();
+    int32_t first = MAX(0, MIN(top - (clip.y1 - 1), clip.y0 - bottom));
+    int32_t last = MIN(b, MAX(top - clip.y0, clip.y1 - 1 - bottom));
+    if (first > last) return;
+    OvalRows rows = oval_rows(a, b, first);
+    for (int32_t y = first; y <= last; y++) {
+        int32_t x = rows.x;
+        // an outline is the pixels of the filled oval with a side open: the ends of each row, and what the row
+        // further out, which is never wider, leaves uncovered
+        int32_t inner = -1;
+        if (y < b) {
+            oval_next_row(&rows);
+            inner = MIN(x - 1, rows.x);
+        }
+        int32_t rows_y[2] = {top - y, bottom + y};
+        for (uint8_t i = 0; i < (rows_y[0] == rows_y[1] ? 1 : 2); i++) {
+            if (style == OVAL_FILLED || left - inner - 1 >= right + inner) {
+                shape_span(left - x, right + x, rows_y[i], color);
+                continue;
+            }
+            shape_span(left - x, left - inner - 1, rows_y[i], color);
+            shape_span(right + inner + 1, right + x, rows_y[i], color);
+        }
+    }
+}
+
+void gfx_ovalfill(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p) {
+    oval_draw(x0, y0, x1, y1, p, OVAL_FILLED);
+}
+
+void gfx_oval(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p) {
+    oval_draw(x0, y0, x1, y1, p, OVAL_OUTLINED);
 }
 
 // Circles step around an octant with the midpoint algorithm, its error starting at 1 - r, which is what gives
@@ -343,13 +369,14 @@ void gfx_cls(palidx_t c) {
 }
 
 void gfx_rect(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t color) {
+    // pico-8 takes the corners in either order, as rectfill does
+    if (x0 > x2) { int16_t t = x0; x0 = x2; x2 = t; }
+    if (y0 > y2) { int16_t t = y0; y0 = y2; y2 = t; }
+    shape_span(x0, x2, y0, color);
+    shape_span(x0, x2, y2, color);
     // the edges stay where they are when they're clipped; only what's inside the clip is drawn
     ClipBounds clip = clip_bounds();
-    for (int16_t x = MAX(x0, clip.x0); x <= MIN(x2, clip.x1 - 1); x++) {
-        shape_pixel(x, y0, color);
-        shape_pixel(x, y2, color);
-    }
-    for (int16_t y = MAX(y0, clip.y0); y <= MIN(y2, clip.y1 - 1); y++) {
+    for (int16_t y = MAX(y0 + 1, clip.y0); y <= MIN(y2 - 1, clip.y1 - 1); y++) {
         shape_pixel(x0, y, color);
         shape_pixel(x2, y, color);
     }

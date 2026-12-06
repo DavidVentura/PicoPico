@@ -20,15 +20,66 @@
 #define FILL_SPRITES 0x4000
 #define FILL_SECONDARY_GLOBALLY 0x2000
 
-// pico-8 0.2.4's screen address register: drawing goes to the 8KB at value << 8
-static void set_draw_target(uint8_t value) {
-    if (value == 0x60) {
-        draw_target = frontbuffer;
-        return;
+// the 8KB blocks of upper memory the sprite sheet and the screen can be moved to, at value << 8
+static bool upper_block(uint8_t value) {
+    return value == 0x80 || value == 0xa0 || value == 0xc0 || value == 0xe0;
+}
+
+#define GFX_ADDR_REGISTER 0x5f54
+#define MAP_ADDR_REGISTER 0x5f56
+#define MAP_WIDTH_REGISTER 0x5f57
+
+static void sheet_pack(uint8_t* packed) {
+    const uint8_t* pixels = graphics.game.sprite_data;
+    for (uint16_t i = 0; i < 0x2000; i++) packed[i] = pixels[2 * i] | pixels[2 * i + 1] << 4;
+}
+
+static void sheet_unpack(const uint8_t* packed) {
+    uint8_t* pixels = graphics.game.sprite_data;
+    for (uint16_t i = 0; i < 0x2000; i++) {
+        pixels[2 * i] = packed[i] & 0x0f;
+        pixels[2 * i + 1] = packed[i] >> 4;
     }
-    // the sprite sheet is kept unpacked, so of the rest only upper memory has the screen's layout
-    if (value < 0x80 || value > 0xe0) rt_error("poke(0x5f55, 0x%02x): drawing goes to the screen or upper memory only", value);
-    draw_target = &upper_ram[(value << 8) - UPPER_RAM_START];
+}
+
+// What peek and poke reach at 0x0000-0x1fff, and what sprites are drawn from: the block of the screen or upper memory
+// 0x5f54 names, or the sheet itself, NULL while that is kept unpacked; pico-8 takes any other value for the sheet.
+// 0x6000-0x7fff likewise reach where drawing goes.
+static void gfx_window_update(void) {
+    uint8_t value = ram[GFX_ADDR_REGISTER - 0x4300];
+    gfx_window = value == 0x60 ? frontbuffer : upper_block(value) ? &upper_ram[(value << 8) - UPPER_RAM_START] : sheet_drawn;
+}
+
+// pico-8 0.2.4's screen address register: drawing goes to the 8KB at value << 8, upper memory or the sprite sheet
+// (0x00); pico-8 takes any other value for the screen. The engine keeps the sheet unpacked, so while drawing goes
+// there the sheet is packed into the screen's layout, and unpacked again after.
+static void set_draw_target(uint8_t value) {
+    bool into_sheet = value == 0x00;
+    if (into_sheet && sheet_drawn == NULL) {
+        sheet_pack(sheet_staging);
+        sheet_drawn = sheet_staging;
+    }
+    if (!into_sheet && sheet_drawn != NULL) {
+        sheet_unpack(sheet_drawn);
+        sheet_drawn = NULL;
+    }
+    draw_target = into_sheet ? sheet_drawn : upper_block(value) ? &upper_ram[(value << 8) - UPPER_RAM_START] : frontbuffer;
+    gfx_window_update();
+}
+
+// 0x5f56 and 0x5f57 as pico-8 0.2.7 reads them: the map at 0x1000-0x2fff (0x30-0x3f also meaning 0x10-0x1f) or in
+// upper memory, any other place meaning the cart's own, and as many rows as fit before 0x2000 from the sprite sheet's
+// lower half, before 0x3000 and on through that half from the map's own place, or before the end of upper memory
+static void map_layout_update(void) {
+    uint8_t place = ram[MAP_ADDR_REGISTER - 0x4300];
+    uint8_t width_register = ram[MAP_WIDTH_REGISTER - 0x4300];
+    if (place >= 0x30 && place <= 0x3f) place -= 0x20;
+    if (place < 0x10 || (place >= 0x30 && place < 0x80)) place = 0x20;
+    uint16_t base = place << 8;
+    uint16_t width = width_register == 0 ? 256 : width_register;
+    uint32_t room = place < 0x20 ? 0x2000 - base : place < 0x80 ? 0x3000 - base + 0x1000 : 0x10000 - base;
+    bool own = base == 0x2000 && width == 128;
+    map_layout = (MapLayout){.base = base, .width = width, .height = room / width, .own_rows = own ? 32 : 0};
 }
 
 // The draw state pico-8 keeps at 0x5f20-0x5f3f, which the engine holds unpacked in drawstate. Clip is stored as
@@ -103,6 +154,8 @@ static void draw_state_write(uint16_t addr, uint8_t value) {
 
 static CACHE_PROOF uint8_t mem_read(uint16_t addr) {
     if (addr < 0x2000) {
+        const uint8_t* window = gfx_window;
+        if (window != NULL) return window[addr];
         // sprite sheet: two pixels per byte, low nibble on the left
         uint16_t pixel = addr * 2;
         return graphics.game.sprite_data[pixel] | (graphics.game.sprite_data[pixel + 1] << 4);
@@ -132,7 +185,7 @@ static CACHE_PROOF uint8_t mem_read(uint16_t addr) {
     }
     if (addr >= 0x6000) {
         // the frontbuffer already uses pico-8's screen layout
-        return frontbuffer[addr - 0x6000];
+        return draw_target[addr - 0x6000];
     }
     // the draw-state registers aren't emulated
     return 0;
@@ -140,6 +193,11 @@ static CACHE_PROOF uint8_t mem_read(uint16_t addr) {
 
 static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
     if (addr < 0x2000) {
+        uint8_t* window = gfx_window;
+        if (window != NULL) {
+            window[addr] = value;
+            return;
+        }
         uint16_t pixel = addr * 2;
         graphics.game.sprite_data[pixel] = value & 0x0f;
         graphics.game.sprite_data[pixel + 1] = value >> 4;
@@ -181,7 +239,9 @@ static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
     if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {
         ram[addr - 0x4300] = value;
         if (addr >= CARTDATA_ADDR && addr < CARTDATA_ADDR + CARTDATA_SIZE) cartdata_touch();
+        if (addr == GFX_ADDR_REGISTER) gfx_window_update();
         if (addr == SCREEN_ADDR_REGISTER) set_draw_target(value);
+        if (addr == MAP_ADDR_REGISTER || addr == MAP_WIDTH_REGISTER) map_layout_update();
         return;
     }
     if (addr >= UPPER_RAM_START) {
@@ -189,7 +249,7 @@ static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
         return;
     }
     if (addr >= 0x6000) {
-        frontbuffer[addr - 0x6000] = value;
+        draw_target[addr - 0x6000] = value;
         return;
     }
     // writes to unemulated memory (the draw-state registers) have no effect
@@ -213,7 +273,10 @@ static uint32_t block_region_end(uint16_t addr) {
 static void mem_read_block(uint16_t src, uint8_t* bytes, uint16_t len) {
     while (len > 0) {
         uint16_t n = (uint16_t)MIN((uint32_t)len, block_region_end(src) - src);
-        if (src < 0x2000) {
+        const uint8_t* window = src < 0x2000 ? gfx_window : NULL;
+        if (window != NULL) {
+            memcpy(bytes, &window[src], n);
+        } else if (src < 0x2000) {
             for (uint16_t i = 0; i < n; i++) {
                 const uint8_t* pixels = &graphics.game.sprite_data[(src + i) * 2];
                 bytes[i] = pixels[0] | pixels[1] << 4;
@@ -230,7 +293,7 @@ static void mem_read_block(uint16_t src, uint8_t* bytes, uint16_t len) {
             // the registers are read from the engine's state, a byte at a time
             for (uint16_t i = 0; i < n; i++) bytes[i] = mem_read(src + i);
         } else if (src < UPPER_RAM_START) {
-            memcpy(bytes, &frontbuffer[src - 0x6000], n);
+            memcpy(bytes, &draw_target[src - 0x6000], n);
         } else {
             memcpy(bytes, &upper_ram[src - UPPER_RAM_START], n);
         }
@@ -245,7 +308,10 @@ static void mem_read_block(uint16_t src, uint8_t* bytes, uint16_t len) {
 static void mem_write_block(uint16_t dst, const uint8_t* bytes, uint16_t len) {
     while (len > 0) {
         uint16_t n = (uint16_t)MIN((uint32_t)len, block_region_end(dst) - dst);
-        if (dst < 0x2000) {
+        uint8_t* window = dst < 0x2000 ? gfx_window : NULL;
+        if (window != NULL) {
+            memcpy(&window[dst], bytes, n);
+        } else if (dst < 0x2000) {
             for (uint16_t i = 0; i < n; i++) {
                 graphics.game.sprite_data[(dst + i) * 2] = bytes[i] & 0x0f;
                 graphics.game.sprite_data[(dst + i) * 2 + 1] = bytes[i] >> 4;
@@ -262,7 +328,7 @@ static void mem_write_block(uint16_t dst, const uint8_t* bytes, uint16_t len) {
             // cart data and the registers act on what's written, a byte at a time
             for (uint16_t i = 0; i < n; i++) mem_write(dst + i, bytes[i]);
         } else if (dst < UPPER_RAM_START) {
-            memcpy(&frontbuffer[dst - 0x6000], bytes, n);
+            memcpy(&draw_target[dst - 0x6000], bytes, n);
         } else {
             memcpy(&upper_ram[dst - UPPER_RAM_START], bytes, n);
         }

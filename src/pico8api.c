@@ -862,6 +862,8 @@ typedef struct {
     int32_t offset_x, offset_y;
     uint8_t layer_flags;
     const uint8_t* lut;
+    // the sprites' sheet when it is packed (see sprite_source_packed), NULL for the cart's own unpacked
+    const uint8_t* packed;
 } TlineMap;
 
 static TlineMap tline_map(uint8_t layer_flags) {
@@ -872,6 +874,7 @@ static TlineMap tline_map(uint8_t layer_flags) {
         .offset_y = *ram_byte(TLINE_OFFSET + 1) << 16,
         .layer_flags = layer_flags,
         .lut = draw_colors(),
+        .packed = gfx_window,
     };
     return map;
 }
@@ -886,9 +889,12 @@ typedef struct {
 // no cell yet: -1, -1 is off the map, which has no sprite anyway
 #define TLINE_CURSOR_START ((TlineCursor){-1, -1, NULL})
 
+// how the sprites tline reads are kept: the cart's own sheet unpacked, or a sheet packed as TlineMap.packed is
+typedef enum { SHEET_UNPACKED, SHEET_PACKED } SheetForm;
+
 // the color at the map position through the draw palette, or SPRITE_TRANSPARENT for nothing
 static inline __attribute__((always_inline)) uint8_t tline_texel(const TlineMap* map, TlineCursor* cursor, uint32_t mx,
-                                                                 uint32_t my) {
+                                                                 uint32_t my, SheetForm form) {
     int32_t px = (int32_t)((mx & map->wrap_x) + map->offset_x) >> 13;
     int32_t py = (int32_t)((my & map->wrap_y) + map->offset_y) >> 13;
     int32_t cx = px >> 3, cy = py >> 3;
@@ -896,14 +902,19 @@ static inline __attribute__((always_inline)) uint8_t tline_texel(const TlineMap*
         cursor->cell_x = cx;
         cursor->cell_y = cy;
         cursor->texels = NULL;
-        if (cx >= 0 && cx < 128 && cy >= 0 && cy < 64) {
+        // negative cells are past the map's width and height as unsigned ones
+        if ((uint32_t)cx < map_layout.width && (uint32_t)cy < map_layout.height) {
             uint8_t sprite = map_cell(cx, cy);
             if (sprite != 0 && (graphics.game.flags[sprite] & map->layer_flags) == map->layer_flags) {
-                cursor->texels = &graphics.game.sprite_data[(sprite / 16) * 8 * 128 + (sprite % 16) * 8];
+                cursor->texels = form == SHEET_PACKED ? &map->packed[(sprite / 16) * 8 * 64 + (sprite % 16) * 4]
+                                                      : &graphics.game.sprite_data[(sprite / 16) * 8 * 128 + (sprite % 16) * 8];
             }
         }
     }
-    return cursor->texels ? map->lut[cursor->texels[(py & 7) * 128 + (px & 7)]] : SPRITE_TRANSPARENT;
+    if (cursor->texels == NULL) return SPRITE_TRANSPARENT;
+    if (form == SHEET_UNPACKED) return map->lut[cursor->texels[(py & 7) * 128 + (px & 7)]];
+    uint8_t pair = cursor->texels[(py & 7) * 64 + (px & 7) / 2];
+    return map->lut[px & 1 ? pair >> 4 : pair & 0xf];
 }
 
 // a run of a line's steps, first to last; empty when first > last
@@ -962,9 +973,10 @@ void tline_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_t mx, uin
     mx += (uint32_t)first * mdx;
     my += (uint32_t)first * mdy;
     const bool patterned = drawstate.fill_value & FILL_SPRITES;
+    const SheetForm form = map->packed != NULL ? SHEET_PACKED : SHEET_UNPACKED;
     TlineCursor cursor = TLINE_CURSOR_START;
     for (int32_t k = first;; k++) {
-        uint8_t c = tline_texel(map, &cursor, mx, my);
+        uint8_t c = tline_texel(map, &cursor, mx, my, form);
         if (c != SPRITE_TRANSPARENT && patterned) plot_secondary(x, y, c);
         else if (c != SPRITE_TRANSPARENT) plot(x, y, c);
         if (k == last) break;
@@ -996,7 +1008,7 @@ static inline __attribute__((always_inline)) void tline_row_samples(int16_t coun
     int16_t k = 0;
     while (k < count) {
         uint32_t run = MIN(MIN(steps_in_cell(mx, mdx), steps_in_cell(my, mdy)), (uint32_t)(count - k));
-        *out = tline_texel(map, &cursor, mx, my);
+        *out = tline_texel(map, &cursor, mx, my, SHEET_UNPACKED);
         out += step;
         const uint8_t* texels = cursor.texels;
         uint32_t ux = mx + mdx, uy = my + mdy;
@@ -1093,21 +1105,20 @@ void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t m
     x1 -= drawstate.camera_x;
     y0 -= drawstate.camera_y;
     y1 -= drawstate.camera_y;
-    if (y0 == y1) tline_row(x0, x1, y0, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
+    // rows and columns read the cart's own unpacked sheet a run of texels at a time; a packed one goes a pixel at a
+    // time
+    if (map.packed != NULL) tline_line(x0, y0, x1, y1, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
+    else if (y0 == y1) tline_row(x0, x1, y0, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
     else if (x0 == x1) tline_column(x0, y0, y1, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
     else tline_line(x0, y0, x1, y1, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
 }
 
 // pico-8 0.2.4's sprite sheet address register: sprites are read from the 8KB at value << 8. Besides the cart's own
 // sheet, kept unpacked, that can be the screen or upper memory, which keep two pixels to a byte, left one low; carts
-// draw a texture there and then sspr() it. NULL for the cart's own sheet, and for sheets that aren't the cart's.
+// draw a texture there and then sspr() it. The cart's own sheet is packed so too while it is drawn into. NULL for the
+// cart's own sheet kept unpacked, and for sheets that aren't the cart's.
 static const uint8_t* sprite_source_packed(const Spritesheet* s) {
-    if (s != &graphics.game) return NULL;
-    uint8_t value = *ram_byte(0x5f54);
-    if (value == 0x00) return NULL;
-    if (value == 0x60) return frontbuffer;
-    if (value < 0x80 || value > 0xe0) rt_error("poke(0x5f54, 0x%02x): sprites come from the sprite sheet, the screen or upper memory only", value);
-    return &upper_ram[(value << 8) - UPPER_RAM_START];
+    return s == &graphics.game ? gfx_window : NULL;
 }
 
 // inlined into loops made once for each kind of source, so the cart's own sheet reads as fast as before
@@ -1240,7 +1251,30 @@ static inline __attribute__((always_inline)) void map_tile_rows(const uint8_t* p
 // How map() draws a whole tile: a pixel at a time, or a row at a time when it starts at an even or an odd x
 typedef enum { TILES_BY_PIXEL, TILES_BY_ROW_AT_EVEN_X, TILES_BY_ROW_AT_ODD_X } MapTiles;
 
-// tiles the clip cuts into at a side go a pixel at a time whichever way the rest do
+// One row of map(): its cells from cells, the row's bytes in memory from cell 0 when they are all in one place, or
+// looked up one at a time when cells is NULL. Tiles the clip cuts into at a side go a pixel at a time whichever way
+// the rest do.
+static inline __attribute__((always_inline)) void map_row_cells(const uint8_t* cells, int16_t mapX, int16_t y, int32_t ox,
+        int16_t dy, int16_t ymin, int16_t ymax, int32_t cx0, int32_t cx1, uint8_t layerFlags, ClipBounds clip,
+        const uint8_t* packed, const uint8_t* lut, const PairColors* pairs, MapTiles tiles) {
+    for (int32_t cx = cx0; cx < cx1; cx++) {
+        uint8_t sprite = cells != NULL ? cells[cx] : map_cell(mapX + cx, y);
+        if (sprite == 0) continue;
+        if ((graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
+        int16_t dx = ox + cx * 8;
+        uint16_t sx = (sprite % 16) * 8, sy = (sprite / 16) * 8;
+        if (tiles == TILES_BY_PIXEL || dx < clip.x0 || dx + 8 > clip.x1) {
+            int16_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(8, clip.x1 - dx);
+            if (packed != NULL) fast_render_rows(NULL, packed, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax, false, false);
+            else fast_render_rows(graphics.game.sprite_data, NULL, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax, false, false);
+            continue;
+        }
+        map_tile_rows(&graphics.game.sprite_data[(sy + ymin) * 128 + sx],
+                      &draw_target[(dy + ymin) * SCREEN_WIDTH / 2 + dx / 2], ymin, ymax, pairs,
+                      tiles == TILES_BY_ROW_AT_ODD_X);
+    }
+}
+
 static inline __attribute__((always_inline)) void map_cells(int16_t mapX, int16_t mapY, int32_t ox, int32_t oy, int32_t cx0,
         int32_t cx1, int32_t cy0, int32_t cy1, uint8_t layerFlags, ClipBounds clip, const uint8_t* packed, MapTiles tiles) {
     const uint8_t* lut = draw_colors();
@@ -1248,33 +1282,25 @@ static inline __attribute__((always_inline)) void map_cells(int16_t mapX, int16_
     for (int32_t cy = cy0; cy < cy1; cy++) {
         int16_t dy = oy + cy * 8;
         int16_t ymin = MAX(0, clip.y0 - dy), ymax = MIN(8, clip.y1 - dy);
-        for (int32_t cx = cx0; cx < cx1; cx++) {
-            uint8_t sprite = map_cell(mapX + cx, mapY + cy);
-            if (sprite == 0) continue;
-            if ((graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
-            int16_t dx = ox + cx * 8;
-            uint16_t sx = (sprite % 16) * 8, sy = (sprite / 16) * 8;
-            if (tiles == TILES_BY_PIXEL || dx < clip.x0 || dx + 8 > clip.x1) {
-                int16_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(8, clip.x1 - dx);
-                if (packed != NULL) fast_render_rows(NULL, packed, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax, false, false);
-                else fast_render_rows(graphics.game.sprite_data, NULL, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax, false, false);
-                continue;
-            }
-            map_tile_rows(&graphics.game.sprite_data[(sy + ymin) * 128 + sx],
-                          &draw_target[(dy + ymin) * SCREEN_WIDTH / 2 + dx / 2], ymin, ymax, pairs,
-                          tiles == TILES_BY_ROW_AT_ODD_X);
+        int16_t y = mapY + cy;
+        // the cart's own map's top half is a row of bytes; anywhere else a cell's place depends on the cell
+        if (y < map_layout.own_rows) {
+            map_row_cells(&map_data[y * 128 + mapX], mapX, y, ox, dy, ymin, ymax, cx0, cx1, layerFlags, clip, packed,
+                          lut, pairs, tiles);
+        } else {
+            map_row_cells(NULL, mapX, y, ox, dy, ymin, ymax, cx0, cx1, layerFlags, clip, packed, lut, pairs, tiles);
         }
     }
 }
 
 void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t cellW, int16_t cellH, uint8_t layerFlags) {
-    // only the cells inside the 128x64 map that reach into the clip are visited, rather than every cell asked for
+    // only the cells inside the map that reach into the clip are visited, rather than every cell asked for
     ClipBounds clip = clip_bounds();
     int32_t ox = screenX - drawstate.camera_x, oy = screenY - drawstate.camera_y;
     int32_t cx0 = MAX(MAX(0, -mapX), ((clip.x0 - 8 - ox) >> 3) + 1);
-    int32_t cx1 = MIN(MIN(cellW, 128 - mapX), (clip.x1 - ox + 7) >> 3);
+    int32_t cx1 = MIN(MIN(cellW, map_layout.width - mapX), (clip.x1 - ox + 7) >> 3);
     int32_t cy0 = MAX(MAX(0, -mapY), ((clip.y0 - 8 - oy) >> 3) + 1);
-    int32_t cy1 = MIN(MIN(cellH, 64 - mapY), (clip.y1 - oy + 7) >> 3);
+    int32_t cy1 = MIN(MIN(cellH, map_layout.height - mapY), (clip.y1 - oy + 7) >> 3);
     if (cx0 >= cx1 || cy0 >= cy1) return;
     const uint8_t* packed = sprite_source_packed(&graphics.game);
     // A fill pattern on sprites goes a pixel at a time. Rows are read from the cart's own sheet only: another source
@@ -1436,4 +1462,16 @@ uint8_t _sget(int16_t x, int16_t y) {
     if (x < 0 || x > 127 || y < 0 || y > 127)
         return 0;
     return sheet_pixel(graphics.game.sprite_data, sprite_source_packed(&graphics.game), x, y);
+}
+
+// sset writes where sget reads
+void _sset(int16_t x, int16_t y, uint8_t color) {
+    if (x < 0 || x > 127 || y < 0 || y > 127) return;
+    uint8_t* window = gfx_window;
+    if (window == NULL) {
+        graphics.game.sprite_data[y * 128 + x] = color;
+        return;
+    }
+    uint8_t* pair = &window[y * 64 + x / 2];
+    *pair = x & 1 ? (*pair & 0x0f) | color << 4 : (*pair & 0xf0) | color;
 }

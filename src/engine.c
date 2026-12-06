@@ -72,9 +72,11 @@ static void memory_registers_boot(void) {
     secondary_palette_reset();
     *ram_byte(0x5f54) = 0x00;
     *ram_byte(SCREEN_ADDR_REGISTER) = 0x60;
+    // after 0x5f54, which it reads
     set_draw_target(0x60);
     *ram_byte(0x5f56) = 0x20;
     *ram_byte(0x5f57) = 0x80;
+    map_layout_update();
     *ram_byte(0x5f5e) = 0xff;
 }
 
@@ -124,8 +126,10 @@ void engine_reset_cart(StartingMemory memory) {
 
 void engine_init() {
     drawstate_at_boot = drawstate;
-    upper_ram = calloc(0x10000 - UPPER_RAM_START, 1);
+    // the sheet's staging goes past the end of upper memory, as one allocation the console's heap puts in PSRAM
+    upper_ram = calloc(0x10000 - UPPER_RAM_START + 0x2000, 1);
     assert(upper_ram != NULL);
+    sheet_staging = upper_ram + (0x10000 - UPPER_RAM_START);
     loaded_rom = malloc(ROM_SIZE);
     assert(loaded_rom != NULL);
     reset_transparency();

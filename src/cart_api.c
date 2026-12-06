@@ -276,7 +276,8 @@ void p8_tline(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
 void p8_mget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
     int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
-    if (x < 0 || y < 0 || x > 127 || y > 63) {
+    // negative coordinates are past the map's width and height as unsigned ones, which are at most 256
+    if ((uint16_t)x >= map_layout.width || (uint16_t)y >= map_layout.height) {
         ret_int(out, nout, 0);
         return;
     }
@@ -287,7 +288,7 @@ void p8_mset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
     int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
     uint8_t n = rt_arg_opt_int(args, nargs, 2, 0);
-    if (x >= 0 && y >= 0 && x <= 127 && y <= 63) {
+    if ((uint16_t)x < map_layout.width && (uint16_t)y < map_layout.height) {
         map_cell_set(x, y, n);
     }
     ret_none(out, nout);
@@ -647,10 +648,7 @@ void p8_sget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 void p8_sset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
     int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
-    uint8_t color = color_arg(args, nargs, 2, drawstate.pen_color);
-    if (x >= 0 && x < 128 && y >= 0 && y < 128) {
-        graphics.game.sprite_data[y*128+x] = color;
-    }
+    _sset(x, y, color_arg(args, nargs, 2, drawstate.pen_color));
     ret_none(out, nout);
 }
 

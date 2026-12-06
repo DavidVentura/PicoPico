@@ -1191,6 +1191,70 @@ static void check_shape_default_color_keeps_secondary(void) {
     engine_boot_look();
 }
 
+static rt_value serial_call(int32_t channel_bits, uint16_t address, int32_t length_bits) {
+    rt_value args[] = {RT_NUM_BITS(channel_bits), RT_INT(address), RT_NUM_BITS(length_bits)};
+    rt_value result = RT_NIL_V;
+    p8_serial(&result, 1, args, 3);
+    return result;
+}
+
+static int16_t stat_int(int16_t n) {
+    rt_value arg = RT_INT(n);
+    rt_value result = RT_NIL_V;
+    p8_stat(&result, 1, &arg, 1);
+    assert(result.tag == RT_NUM);
+    return result.num.i;
+}
+
+// serial(0x808)'s stream against what pico-8 0.2.7 plays (its SDL output recorded to a file): a sample v is
+// (v - 128) * 256 for 4 output samples, added to the channels; filtered, each output sample is averaged with the
+// one before
+static void check_pcm_stream(void) {
+    pcm_clear();
+    sound_set_volume(SETTING_LEVEL_MAX);
+    // what serial gives: the length in 1/8ths for the gpio pins, the delay and the stream, nothing elsewhere
+    assert(serial_call(RT_INT(0x808).num.bits, 0x8000, 0x4ccc).num.bits == 0x4000);
+    assert(serial_call(RT_INT(0xfe).num.bits, 0x8000, 0x28000).num.bits == 0x28000);
+    assert(serial_call(RT_INT(0x101).num.bits, 0x8000, RT_INT(4).num.bits).num.i == 4);
+    assert(serial_call(RT_INT(0x102).num.bits, 0x8000, RT_INT(4).num.bits).num.i == 0);
+    assert(serial_call(RT_INT(0x805).num.bits, 0x8000, RT_INT(4).num.bits).num.i == 0);
+    assert(serial_call(RT_INT(-1).num.bits, 0x8000, RT_INT(4).num.bits).num.i == 0);
+    assert(serial_call(RT_INT(0x808).num.bits, 0x8000, RT_INT(-5).num.bits).num.i == 0);
+    // a fraction of a byte queues nothing
+    assert(stat_int(108) == 0);
+    assert(stat_int(109) == 256 && stat_int(111) == 256);
+
+    const uint8_t samples[] = {255, 0, 160, 128};
+    for (uint8_t i = 0; i < sizeof(samples); i++) mem_write(0x8000 + i, samples[i]);
+    ram[PCM_FLAGS_REGISTER - 0x4300] = PCM_UNFILTERED;
+    assert(serial_call(RT_INT(0x808).num.bits, 0x8000, RT_INT(4).num.bits + 0x8000).num.bits == RT_INT(4).num.bits + 0x8000);
+    assert(stat_int(108) == 4);
+    int16_t out[20];
+    fill_buffer(out, 6);
+    // a sample still playing is still queued
+    assert(stat_int(108) == 3);
+    fill_buffer(out + 6, 14);
+    assert(stat_int(108) == 0);
+    for (uint8_t i = 0; i < 4; i++) {
+        assert(out[i] == 32512 && out[4 + i] == INT16_MIN && out[8 + i] == 8192 && out[12 + i] == 0 && out[16 + i] == 0);
+    }
+
+    ram[PCM_FLAGS_REGISTER - 0x4300] = 0;
+    serial_call(RT_INT(0x808).num.bits, 0x8000, RT_INT(3).num.bits);
+    fill_buffer(out, 14);
+    const int16_t filtered[14] = {16256, 32512, 32512, 32512, -128, INT16_MIN, INT16_MIN, INT16_MIN,
+                                  -12288, 8192, 8192, 8192, 4096, 0};
+    assert(memcmp(out, filtered, sizeof(filtered)) == 0);
+
+    // the positions wrap at 16 bits, as pico-8's count does
+    serial_call(RT_INT(0x808).num.bits, 0x8000, RT_INT(0x7fff).num.bits);
+    serial_call(RT_INT(0x808).num.bits, 0x8000, RT_INT(0x7fff).num.bits);
+    assert(stat_int(108) == -2);
+    // a cart starting again starts with nothing queued
+    engine_reset_cart(MEMORY_CLEARED);
+    assert(stat_int(108) == 0);
+}
+
 int main(void) {
     engine_init();
     check_draw_colors();
@@ -1226,6 +1290,7 @@ int main(void) {
     compare_sprites();
     compare_palettes();
     compare_sounds();
+    check_pcm_stream();
     rt_value text = rt_str_new((const uint8_t*)"hello", 5);
     rt_value table = rt_table_new(0, 0);
     rt_value values[] = {text, RT_INT(123), RT_TRUE_V, RT_NIL_V, table};

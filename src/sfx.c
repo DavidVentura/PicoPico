@@ -117,9 +117,30 @@ typedef struct {
     int32_t fade_step;
 } Music;
 
+// serial(0x808)'s stream: 8-bit unsigned samples at a quarter of the sample rate, which carts queue ahead of the
+// mixer. Each is held for 4 output samples, a full-scale one as loud as the whole output, and pico-8 averages each
+// output sample with the one before unless the cart sets PCM_UNFILTERED.
+#define PCM_RING_SIZE 0x10000
+#define PCM_HOLD 4
+#define PCM_FLAGS_REGISTER 0x5f36
+#define PCM_UNFILTERED 0x20
+
+typedef struct {
+    // PCM_RING_SIZE bytes, allocated by sound_init; the positions wrap with their 16 bits as pico-8's do, so a cart
+    // that queues more than the ring holds loses the whole ring as it does there
+    uint8_t* ring;
+    uint16_t read;
+    uint16_t write;
+    // output samples the sample at `read` has been played for
+    uint8_t held;
+    // the stream's last output sample, which the filter averages with; once the queue runs dry it settles to 0
+    int32_t previous;
+} Pcm;
+
 typedef struct {
     Voice voices[CHANNEL_COUNT];
     Music music;
+    Pcm pcm;
 } Sound;
 
 // xorshift noise is stuck at 0 forever, so every voice starts from its own nonzero seed
@@ -675,6 +696,50 @@ SoundStatus sound_status(void) {
     return status;
 }
 
+void sound_init(void) {
+    sound.pcm.ring = malloc(PCM_RING_SIZE);
+    assert(sound.pcm.ring != NULL);
+}
+
+void pcm_queue(const uint8_t* bytes, uint16_t len) {
+    Pcm* pcm = &sound.pcm;
+    sound_lock();
+    for (uint16_t i = 0; i < len; i++) pcm->ring[(uint16_t)(pcm->write + i)] = bytes[i];
+    pcm->write += len;
+    sound_unlock();
+}
+
+// what stat(108) gives: the samples queued that haven't been played to the end, as pico-8's signed 16 bits
+int16_t pcm_queued(void) {
+    sound_lock();
+    const int16_t queued = (int16_t)(uint16_t)(sound.pcm.write - sound.pcm.read);
+    sound_unlock();
+    return queued;
+}
+
+void pcm_clear(void) {
+    Pcm* pcm = &sound.pcm;
+    sound_lock();
+    pcm->read = pcm->write;
+    pcm->held = 0;
+    pcm->previous = 0;
+    sound_unlock();
+}
+
+static int32_t pcm_render(Pcm* pcm, bool filtered) {
+    int32_t sample = 0;
+    if (pcm->read != pcm->write) {
+        sample = ((int32_t)pcm->ring[pcm->read] - 128) << 8;
+        if (++pcm->held == PCM_HOLD) {
+            pcm->held = 0;
+            pcm->read++;
+        }
+    }
+    const int32_t out = filtered ? (sample + pcm->previous) >> 1 : sample;
+    pcm->previous = sample;
+    return out;
+}
+
 void sound_read(uint16_t offset, uint8_t* bytes, uint16_t len) {
     assert(offset + len <= SOUND_SIZE);
     sound_lock();
@@ -702,9 +767,12 @@ void sound_set_volume(uint8_t level) {
 
 void fill_buffer(int16_t* out, uint16_t samples) {
     Sound* s = &sound;
+    // most carts never stream, so the stream costs them one test a buffer
+    const bool streaming = s->pcm.read != s->pcm.write || s->pcm.previous != 0;
+    const bool filtered = !(ram[PCM_FLAGS_REGISTER - 0x4300] & PCM_UNFILTERED);
     for (uint16_t i = 0; i < samples; i++) {
         if (s->music.playing) music_tick(s);
-        int32_t mix = 0;
+        int32_t mix = streaming ? pcm_render(&s->pcm, filtered) : 0;
         for (uint8_t ch = 0; ch < CHANNEL_COUNT; ch++) {
             Voice* voice = &s->voices[ch];
             if (voice->owner == VOICE_IDLE && voice->music_waiting && s->music.playing) music_resume(s, voice);

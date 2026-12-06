@@ -126,6 +126,7 @@ void engine_init() {
     upper_ram = calloc(0x10000 - UPPER_RAM_START, 1);
     assert(upper_ram != NULL);
     loaded_rom = malloc(ROM_SIZE);
+    pcm_clear();
     assert(loaded_rom != NULL);
     reset_transparency();
 
@@ -134,6 +135,7 @@ void engine_init() {
 
     printf("Parsing font \n");
     font_rows_init();
+    sound_init();
 
     printf("Parsing HUD \n");
 //    init_pink_noise_gen(&osc);

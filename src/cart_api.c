@@ -844,6 +844,37 @@ void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
         // the devkit keyboard: this console has none, so no key is ever down and nothing was typed
         case 32: ret_int(out, nout, mouse_read().x); return;
         case 33: ret_int(out, nout, mouse_read().y); return;
+#define SERIAL_GPIO_LAST 0x101
+#define SERIAL_PCM 0x808
+
+// serial(channel, address, length) on a pico-8 with nothing attached: the gpio pins and the delay take the bytes
+// and do nothing, as on a desktop, 0x808 queues them as audio, and the host's files and streams aren't there, as
+// on the BBS, so those channels and the rest take nothing. Gives the length taken, in the 1/8ths of a byte gpio
+// bit strings count in.
+void p8_serial(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    int16_t channel = rt_arg_int(args, nargs, 0, "serial");
+    uint16_t address = (uint16_t)rt_arg_int(args, nargs, 1, "serial");
+    fix32_t length = rt_arg_num(args, nargs, 2, __ZERO);
+    if (length.bits <= 0 || channel < 0 || (channel > SERIAL_GPIO_LAST && channel != SERIAL_PCM)) {
+        ret_int(out, nout, 0);
+        return;
+    }
+    ret_value(out, nout, RT_NUM_BITS(length.bits & ~0x1fff));
+    if (channel != SERIAL_PCM) return;
+    // whole bytes only: a stream has no partial samples
+    uint8_t chunk[256];
+    for (uint16_t left = length.i; left > 0;) {
+        uint16_t n = MIN(left, sizeof(chunk));
+        mem_read_block(address, chunk, n);
+        pcm_queue(chunk, n);
+        address = (uint16_t)(address + n);
+        left -= n;
+    }
+}
+
+// the PCM samples the mixer takes at a time, which carts keep queued to never run dry; pico-8 desktop's
+#define PCM_SAMPLES_WANTED 256
+
         case 34: ret_int(out, nout, mouse_read().buttons); return;
         // the wheel, which the d-pad mouse doesn't have
         case 36: ret_int(out, nout, 0); return;
@@ -901,6 +932,13 @@ void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
         warned[n / 32] |= 1u << (n % 32);
         printf("Warn: got stat(%d) which is not implemented\n", n);
     }
+        case 108: // PCM samples queued
+            ret_int(out, nout, pcm_queued());
+            return;
+        // 111 is the same, but more on the web, where the audio needs more queued
+        case 109: case 111:
+            ret_int(out, nout, PCM_SAMPLES_WANTED);
+            return;
     ret_int(out, nout, 0);
 }
 

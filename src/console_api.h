@@ -61,6 +61,7 @@
     X(rrect, 0, NONE, NONE) \
     X(rrectfill, 0, NONE, NONE) \
     X(run, 0, NONE, NONE) \
+    X(serial, 1, NUMBER, NONE) \
     X(sfx, 0, NONE, NONE) \
     X(sget, 1, NUMBER, NONE) \
     X(spr, 0, NONE, NONE) \

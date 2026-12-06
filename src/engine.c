@@ -218,8 +218,18 @@ static bool pointer_active(void) {
     return devkit_on() && pointer.read_by_cart;
 }
 
+// Carts that offer a mouse take the first click they see as the player choosing it, and with the d-pad pointer
+// every button press is a click, so a player can never pick the controller; until the pointer is something the
+// player turns on, the console offers no mouse at all.
+static MouseOffered mouse_offered = MOUSE_NONE;
+
+void mouse_offer_set(MouseOffered offered) {
+    mouse_offered = offered;
+}
+
 Mouse mouse_read(void) {
     if (!devkit_on()) return (Mouse){0, 0, 0};
+    if (mouse_offered == MOUSE_NONE) return (Mouse){0, 0, 0};
     pointer.read_by_cart = true;
     return (Mouse){pointer.x2 / 2, pointer.y2 / 2, pointer.buttons};
 }

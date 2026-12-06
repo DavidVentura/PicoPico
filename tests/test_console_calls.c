@@ -317,6 +317,14 @@ static void compare_dpad_mouse(void) {
     engine_reset_cart(MEMORY_CLEARED);
     fps = 30;
     memset(buttons, 0, sizeof(buttons));
+    // offering no mouse, a cart that reads it gets nothing and keeps all its buttons
+    mem_write(0x5f2d, 1);
+    buttons[BTN_IDX_A] = 1;
+    input_poll();
+    assert(mouse_read().x == 0 && mouse_read().buttons == 0 && buttons[BTN_IDX_A] == 1 && !presentation_now().pointer);
+    memset(buttons, 0, sizeof(buttons));
+    engine_reset_cart(MEMORY_CLEARED);
+    mouse_offer_set(MOUSE_DPAD_POINTER);
     assert(mouse_read().x == 0 && !presentation_now().pointer);
     mem_write(0x5f2d, 1);
     buttons[BTN_IDX_RIGHT] = 1;
@@ -351,6 +359,7 @@ static void compare_dpad_mouse(void) {
     mem_write(0x5f2d, 1);
     assert(!presentation_now().pointer && mouse_read().x == 64 && presentation_now().pointer);
     engine_reset_cart(MEMORY_CLEARED);
+    mouse_offer_set(MOUSE_NONE);
 }
 
 // clip's corners read back as poked, even past the screen, while drawing stays on it; crossed corners draw nothing

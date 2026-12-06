@@ -27,6 +27,8 @@ typedef struct {
     uint8_t x, y, buttons;
 } Mouse;
 Mouse mouse_read(void);
+typedef enum { MOUSE_NONE, MOUSE_DPAD_POINTER } MouseOffered;
+void mouse_offer_set(MouseOffered offered);
 
 // who the buttons are for: the cart, or the console's own screens, like the pause menu, which use them as they are
 typedef enum { INPUT_CART, INPUT_CONSOLE } InputOwner;

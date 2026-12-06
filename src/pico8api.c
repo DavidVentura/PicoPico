@@ -830,26 +830,6 @@ void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t col
     }
 }
 
-void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t cellW, int16_t cellH, uint8_t layerFlags) {
-    for (int16_t cy = 0; cy < cellH; cy++) {
-        int16_t y = mapY + cy;
-        int16_t ty = screenY + cy * 8;
-        // cells outside the 128x64 map are empty, and cells off screen draw nothing
-        if (y < 0 || y >= 64) continue;
-        if (ty - drawstate.camera_y <= -8 || ty - drawstate.camera_y >= SCREEN_HEIGHT) continue;
-        for (int16_t cx = 0; cx < cellW; cx++) {
-            int16_t x = mapX + cx;
-            int16_t tx = screenX + cx * 8;
-            if (x < 0 || x >= 128) continue;
-            if (tx - drawstate.camera_x <= -8 || tx - drawstate.camera_x >= SCREEN_WIDTH) continue;
-            uint8_t sprite = map_cell(x, y);
-            if (sprite == 0) continue;
-            if ((graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
-            _fast_render(&graphics.game, (sprite % 16) * 8, (sprite / 16) * 8, tx, ty);
-        }
-    }
-}
-
 // tline's sampling: a position in cells, as 16.16, wraps within these many cells (0x5f38, 0 meaning 256) and then
 // moves by an offset (0x5f3a)
 typedef struct {
@@ -1170,6 +1150,33 @@ void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t 
 // map tiles and most sprites aren't flipped, so they keep a copy of the rows without the flips' selects
 static void fast_render_flipped(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0, bool flip_x, bool flip_y) {
     fast_render(s, sx, sy, x0, y0, flip_x, flip_y);
+}
+
+void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t cellW, int16_t cellH, uint8_t layerFlags) {
+    // only the cells inside the 128x64 map that reach into the clip are visited, rather than every cell asked for
+    ClipBounds clip = clip_bounds();
+    int32_t ox = screenX - drawstate.camera_x, oy = screenY - drawstate.camera_y;
+    int32_t cx0 = MAX(MAX(0, -mapX), ((clip.x0 - 8 - ox) >> 3) + 1);
+    int32_t cx1 = MIN(MIN(cellW, 128 - mapX), (clip.x1 - ox + 7) >> 3);
+    int32_t cy0 = MAX(MAX(0, -mapY), ((clip.y0 - 8 - oy) >> 3) + 1);
+    int32_t cy1 = MIN(MIN(cellH, 64 - mapY), (clip.y1 - oy + 7) >> 3);
+    if (cx0 >= cx1 || cy0 >= cy1) return;
+    const uint8_t* lut = draw_colors();
+    const uint8_t* packed = sprite_source_packed(&graphics.game);
+    for (int32_t cy = cy0; cy < cy1; cy++) {
+        int16_t dy = oy + cy * 8;
+        int16_t ymin = MAX(0, clip.y0 - dy), ymax = MIN(8, clip.y1 - dy);
+        for (int32_t cx = cx0; cx < cx1; cx++) {
+            uint8_t sprite = map_cell(mapX + cx, mapY + cy);
+            if (sprite == 0) continue;
+            if ((graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
+            int16_t dx = ox + cx * 8;
+            int16_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(8, clip.x1 - dx);
+            uint16_t sx = (sprite % 16) * 8, sy = (sprite / 16) * 8;
+            if (packed != NULL) fast_render_rows(NULL, packed, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax, false, false);
+            else fast_render_rows(graphics.game.sprite_data, NULL, lut, sx, sy, dx, dy, xmin, xmax, ymin, ymax, false, false);
+        }
+    }
 }
 
 static inline __attribute__((always_inline)) void render_rows(const uint8_t* unpacked, const uint8_t* packed, const uint8_t lut[16],

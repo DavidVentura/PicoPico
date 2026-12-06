@@ -628,6 +628,49 @@ static void check_stretched_rows(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// map() as it was, every cell asked for tested against the screen and drawn as a sprite, which the one visiting only
+// the cells in the clip must draw the same as
+static void map_reference(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t cellW, int16_t cellH,
+                          uint8_t layerFlags) {
+    for (int16_t cy = 0; cy < cellH; cy++) {
+        int16_t y = mapY + cy, ty = screenY + cy * 8;
+        if (y < 0 || y >= 64) continue;
+        if (ty - drawstate.camera_y <= -8 || ty - drawstate.camera_y >= SCREEN_HEIGHT) continue;
+        for (int16_t cx = 0; cx < cellW; cx++) {
+            int16_t x = mapX + cx, tx = screenX + cx * 8;
+            if (x < 0 || x >= 128) continue;
+            if (tx - drawstate.camera_x <= -8 || tx - drawstate.camera_x >= SCREEN_WIDTH) continue;
+            uint8_t sprite = map_cell(x, y);
+            if (sprite == 0 || (graphics.game.flags[sprite] & layerFlags) != layerFlags) continue;
+            _fast_render(&graphics.game, (sprite % 16) * 8, (sprite / 16) * 8, tx, ty);
+        }
+    }
+}
+
+static void check_map_cells(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    srand(29);
+    for (uint16_t i = 0; i < 128 * 128; i++) graphics.game.sprite_data[i] = rand() % 16;
+    for (uint16_t cell = 0; cell < 128 * 32; cell++) mem_write(0x2000 + cell, rand() % 4 == 0 ? 0 : rand() % 256);
+    for (uint16_t s = 0; s < 256; s++) graphics.game.flags[s] = rand() % 256;
+    palidx_t visited[sizeof(frontbuffer)];
+    for (uint16_t trial = 0; trial < 2000; trial++) {
+        random_draw_state();
+        int16_t mx = rand() % 160 - 16, my = rand() % 80 - 8, sx = rand() % 300 - 150, sy = rand() % 300 - 150;
+        int16_t w = rand() % 40 - 4, h = rand() % 40 - 4;
+        uint8_t layers = rand() % 4 == 0 ? 1 << (rand() % 8) : 0;
+        memset(frontbuffer, rand() % 256, sizeof(frontbuffer));
+        palidx_t before[sizeof(frontbuffer)];
+        memcpy(before, frontbuffer, sizeof(frontbuffer));
+        map(mx, my, sx, sy, w, h, layers);
+        memcpy(visited, frontbuffer, sizeof(frontbuffer));
+        memcpy(frontbuffer, before, sizeof(frontbuffer));
+        map_reference(mx, my, sx, sy, w, h, layers);
+        assert(memcmp(visited, frontbuffer, sizeof(frontbuffer)) == 0);
+    }
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
 // tline's row path draws exactly what the general line does: every direction, clip, wrap, offset, camera and
 // pattern, over random positions and steps, both ways along the row
 static void check_tline_rows(void) {
@@ -1047,6 +1090,7 @@ int main(void) {
     check_patterned_spans();
     check_plain_lines();
     check_stretched_rows();
+    check_map_cells();
     check_tline_rows();
     check_tline_columns();
     check_tline_lines();

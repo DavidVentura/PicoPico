@@ -824,26 +824,6 @@ void p8_music(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
     ret_none(out, nout);
 }
 
-void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint8_t n = rt_arg_int(args, nargs, 0, "stat");
-    // 16..26 are deprecated aliases of 46..56
-    if (n >= 16 && n <= 26) n += 30;
-    switch (n) {
-        case 1: case 2: { // CPU used this frame, as a share of the frame; carts draw to a budget with it
-            uint32_t budget = ms_delay > 0 ? ms_delay : 1000 / 30;
-            uint32_t used = now() - frame_start_time;
-            ret_value(out, nout, RT_NUM_BITS((int32_t)((used << 16) / budget)));
-            return;
-        }
-        case 6: { // the parameter load() handed this cart
-            rt_value param = rt_str_new((const uint8_t*)handoff.param, strlen(handoff.param));
-            ret_value(out, nout, param);
-            rt_release(&param);
-            return;
-        }
-        // the devkit keyboard: this console has none, so no key is ever down and nothing was typed
-        case 32: ret_int(out, nout, mouse_read().x); return;
-        case 33: ret_int(out, nout, mouse_read().y); return;
 #define SERIAL_GPIO_LAST 0x101
 #define SERIAL_PCM 0x808
 
@@ -875,6 +855,26 @@ void p8_serial(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
 // the PCM samples the mixer takes at a time, which carts keep queued to never run dry; pico-8 desktop's
 #define PCM_SAMPLES_WANTED 256
 
+void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    uint8_t n = rt_arg_int(args, nargs, 0, "stat");
+    // 16..26 are deprecated aliases of 46..56
+    if (n >= 16 && n <= 26) n += 30;
+    switch (n) {
+        case 1: case 2: { // CPU used this frame, as a share of the frame; carts draw to a budget with it
+            uint32_t budget = ms_delay > 0 ? ms_delay : 1000 / 30;
+            uint32_t used = now() - frame_start_time;
+            ret_value(out, nout, RT_NUM_BITS((int32_t)((used << 16) / budget)));
+            return;
+        }
+        case 6: { // the parameter load() handed this cart
+            rt_value param = rt_str_new((const uint8_t*)handoff.param, strlen(handoff.param));
+            ret_value(out, nout, param);
+            rt_release(&param);
+            return;
+        }
+        // the devkit keyboard: this console has none, so no key is ever down and nothing was typed
+        case 32: ret_int(out, nout, mouse_read().x); return;
+        case 33: ret_int(out, nout, mouse_read().y); return;
         case 34: ret_int(out, nout, mouse_read().buttons); return;
         // the wheel, which the d-pad mouse doesn't have
         case 36: ret_int(out, nout, 0); return;
@@ -912,6 +912,13 @@ void p8_serial(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
         case 102: // bbs domain; 0 when running locally
             ret_int(out, nout, 0);
             return;
+        case 108: // PCM samples queued
+            ret_int(out, nout, pcm_queued());
+            return;
+        // 111 is the same, but more on the web, where the audio needs more queued
+        case 109: case 111:
+            ret_int(out, nout, PCM_SAMPLES_WANTED);
+            return;
         // the date and time, in UTC (80..85) or local time (90..95): year, month, day, hour, minute, second. The
         // console has no battery clock, so until its clock is set this counts from the epoch at boot
         case 80: case 81: case 82: case 83: case 84: case 85:
@@ -932,13 +939,6 @@ void p8_serial(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
         warned[n / 32] |= 1u << (n % 32);
         printf("Warn: got stat(%d) which is not implemented\n", n);
     }
-        case 108: // PCM samples queued
-            ret_int(out, nout, pcm_queued());
-            return;
-        // 111 is the same, but more on the web, where the audio needs more queued
-        case 109: case 111:
-            ret_int(out, nout, PCM_SAMPLES_WANTED);
-            return;
     ret_int(out, nout, 0);
 }
 

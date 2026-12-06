@@ -119,6 +119,7 @@ void engine_reset_cart(StartingMemory memory) {
     pointer = POINTER_AT_START;
     sound_apply((SoundCommand){.kind = SOUND_STOP_ALL_SFX});
     sound_apply((SoundCommand){.kind = SOUND_STOP_MUSIC, .fade_ms = 0});
+    pcm_clear();
 }
 
 void engine_init() {
@@ -126,7 +127,6 @@ void engine_init() {
     upper_ram = calloc(0x10000 - UPPER_RAM_START, 1);
     assert(upper_ram != NULL);
     loaded_rom = malloc(ROM_SIZE);
-    pcm_clear();
     assert(loaded_rom != NULL);
     reset_transparency();
 

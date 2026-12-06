@@ -119,11 +119,9 @@ typedef struct {
 
 // serial(0x808)'s stream: 8-bit unsigned samples at a quarter of the sample rate, which carts queue ahead of the
 // mixer. Each is held for 4 output samples, a full-scale one as loud as the whole output, and pico-8 averages each
-// output sample with the one before unless the cart sets PCM_UNFILTERED.
+// output sample with the one before unless the cart sets FEATURE_PCM_UNFILTERED.
 #define PCM_RING_SIZE 0x10000
 #define PCM_HOLD 4
-#define PCM_FLAGS_REGISTER 0x5f36
-#define PCM_UNFILTERED 0x20
 
 typedef struct {
     // PCM_RING_SIZE bytes, allocated by sound_init; the positions wrap with their 16 bits as pico-8's do, so a cart
@@ -765,11 +763,34 @@ void sound_set_volume(uint8_t level) {
     sound_unlock();
 }
 
+// 0x5f2f: SOUND_HELD keeps every channel and the stream where they are, silent, until it's cleared; while the pause
+// menu is open they are held too, unless it's SOUND_PLAYS_WHILE_PAUSED. pico-8 0.2.7 compares the whole byte.
+#define SOUND_HOLD_REGISTER 0x5f2f
+#define SOUND_HELD 1
+#define SOUND_PLAYS_WHILE_PAUSED 2
+
+typedef enum { PAUSE_MENU_CLOSED, PAUSE_MENU_OPEN } PauseMenuState;
+static volatile PauseMenuState pause_menu_state = PAUSE_MENU_CLOSED;
+
+void sound_pause_menu_set(PauseMenuState state) {
+    pause_menu_state = state;
+}
+
+static bool sound_held(void) {
+    uint8_t hold = ram[SOUND_HOLD_REGISTER - 0x4300];
+    if (hold == SOUND_HELD) return true;
+    return pause_menu_state == PAUSE_MENU_OPEN && hold != SOUND_PLAYS_WHILE_PAUSED;
+}
+
 void fill_buffer(int16_t* out, uint16_t samples) {
     Sound* s = &sound;
+    if (sound_held()) {
+        memset(out, 0, samples * sizeof(*out));
+        return;
+    }
     // most carts never stream, so the stream costs them one test a buffer
     const bool streaming = s->pcm.read != s->pcm.write || s->pcm.previous != 0;
-    const bool filtered = !(ram[PCM_FLAGS_REGISTER - 0x4300] & PCM_UNFILTERED);
+    const bool filtered = !feature_on(FEATURE_PCM_UNFILTERED);
     for (uint16_t i = 0; i < samples; i++) {
         if (s->music.playing) music_tick(s);
         int32_t mix = streaming ? pcm_render(&s->pcm, filtered) : 0;

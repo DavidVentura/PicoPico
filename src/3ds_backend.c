@@ -153,9 +153,10 @@ void gfx_flip() {
 	// 1.44-1,74ms menu frame no TargetClear
 
 	//write pixel data to to texture
+    const Presentation shown = presentation_now();
     for(uint8_t y=0; y<SCREEN_HEIGHT; y++) {
         for(uint8_t x=0; x<SCREEN_WIDTH; x++){
-            color_t color = shown_color(frontbuffer, presentation_now(), palette, x, y);
+            color_t color = shown_color(frontbuffer, &shown, palette, x, y);
 			pico_pixel_buffer[y*SCREEN_WIDTH+x] = color;
         }
 	}

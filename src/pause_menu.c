@@ -216,6 +216,7 @@ static void pause_menu_run(void) {
     memcpy(frozen, frontbuffer, sizeof(frontbuffer));
     CartLook look = cart_look_save();
     input_owner_set(INPUT_CONSOLE);
+    sound_pause_menu_set(PAUSE_MENU_OPEN);
     uint8_t selected = 0;
     MenuPage page = PAGE_MAIN;
     MenuOutcome outcome = MENU_STAY;
@@ -257,6 +258,7 @@ static void pause_menu_run(void) {
     }
     settings_save();
     input_owner_set(INPUT_CART);
+    sound_pause_menu_set(PAUSE_MENU_CLOSED);
     memcpy(frontbuffer, frozen, sizeof(frontbuffer));
     free(frozen);
     cart_look_restore(&look);
@@ -268,12 +270,18 @@ static void pause_menu_run(void) {
     if (outcome == MENU_BACK) handoff_load(handoff.breadcrumb_cart, NULL, 0, NULL, 0);
 }
 
-// what stop() leaves on the screen, as pico-8 shows it: the cart's last frame under a bar, until a button is pressed;
-// then the cart ends
+// 0x5f2e bit 0: the cart's screen palette stays on the frame it leaves when it stops or ends
+#define KEEP_PALETTE_REGISTER 0x5f2e
+
+// what stop() and a program that has run to its end leave on the screen, as pico-8 shows it: the cart's last frame
+// under a bar, until a button is pressed; then the cart ends
 _Noreturn void stop_screen_run(void) {
     palidx_t* frozen = malloc(sizeof(frontbuffer));
     assert(frozen != NULL);
     memcpy(frozen, frontbuffer, sizeof(frontbuffer));
+    if (!(ram[KEEP_PALETTE_REGISTER - 0x4300] & 0x1)) {
+        for (uint8_t i = 0; i < 16; i++) screen_color_set(i, i);
+    }
     input_owner_set(INPUT_CONSOLE);
     input_ignore_held();
     bool pressed = false;

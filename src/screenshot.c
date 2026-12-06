@@ -96,9 +96,10 @@ static void write_png(const char* path, const uint8_t* rgb, uint32_t w, uint32_t
 static void save_screenshot(const char* path, uint32_t s) {
     uint32_t w = SCREEN_WIDTH * s, h = SCREEN_HEIGHT * s;
     uint8_t* rgb = malloc((size_t)w * h * 3);
+    const Presentation shown = presentation_now();
     for (uint32_t y = 0; y < h; y++) {
         for (uint32_t x = 0; x < w; x++) {
-            color_t c = shown_color(frontbuffer, presentation_now(), palette, x / s, y / s);
+            color_t c = shown_color(frontbuffer, &shown, palette, x / s, y / s);
             uint8_t* px = &rgb[(y * w + x) * 3];
             // rgb565 widened, replicating the top bits so white stays white
             px[0] = ((c >> 11) << 3) | (c >> 13);

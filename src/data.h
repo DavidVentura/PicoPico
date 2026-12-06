@@ -22,6 +22,29 @@ uint8_t* upper_ram;
 // 0x3100-0x42ff: 64 music patterns of 4 bytes, then 64 sfx of 68 bytes
 #define SOUND_START 0x3100
 #define SOUND_SIZE 0x1200
+
+// 0x5f36's bits, each changing how a part of the api behaves, as pico-8 0.2.7 reads them
+#define FEATURES_REGISTER 0x5f36
+typedef enum {
+    // a radius whose fraction is .5 or more draws a circle a pixel wider and taller, its middle row and column doubled
+    FEATURE_EVEN_CIRCLES = 0x02,
+    // print leaves the cursor where the text ends instead of on the line under it
+    FEATURE_PRINT_NO_NEWLINE = 0x04,
+    // map() and tline() draw sprite 0 like any other
+    FEATURE_SPRITE_ZERO = 0x08,
+    // sget, mget and pget outside what they read give 0x5f59, 0x5f5a and 0x5f5b
+    FEATURE_OUT_OF_RANGE_VALUES = 0x10,
+    // serial(0x808)'s stream goes out without its low-pass filter
+    FEATURE_PCM_UNFILTERED = 0x20,
+    // print at the cursor doesn't scroll the screen up when it reaches the bottom
+    FEATURE_PRINT_NO_SCROLL = 0x40,
+    // print starts with its characters wrapping at the right edge, as "\^$" turns on
+    FEATURE_PRINT_WRAP = 0x80,
+} Feature;
+
+static inline bool feature_on(Feature feature) {
+    return ram[FEATURES_REGISTER - 0x4300] & feature;
+}
 typedef uint8_t  palidx_t;
 typedef uint16_t color_t;
 

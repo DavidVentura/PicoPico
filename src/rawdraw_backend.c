@@ -148,12 +148,13 @@ void gfx_flip() {
     uint8_t r,g,b,a;
     a = 0xff ;
 
+    const Presentation shown = presentation_now();
     for(uint16_t y=0; y<SCREEN_HEIGHT*UPSCALE_FACTOR; y++) {
         for(uint16_t x=0; x<SCREEN_WIDTH*UPSCALE_FACTOR; x++){
             uint8_t sx = x/UPSCALE_FACTOR;
             uint8_t sy = y/UPSCALE_FACTOR;
 
-            color_t color = shown_color(frontbuffer, presentation_now(), palette, sx, sy);
+            color_t color = shown_color(frontbuffer, &shown, palette, sx, sy);
 
             r = (color >> 11) << 3;
             g = ((color >> 5) & 0x3f) << 2;

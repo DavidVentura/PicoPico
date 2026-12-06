@@ -101,8 +101,13 @@ const uint8_t orig_pal_map[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 1
 // color each one shows, which the backends read
 uint8_t screen_palette[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 
+// what a screen palette entry shows: one of the 16 colors, or with 0x80 one of the secret ones
+static inline color_t screen_entry_color(uint8_t shown) {
+    return (shown & 0x80) ? secret_palette[shown & 0xF] : original_palette[shown & 0xF];
+}
+
 static inline void screen_color_set(uint8_t color, uint8_t shown) {
     screen_palette[color & 0xF] = shown & 0x8F;
-    palette[color & 0xF] = (shown & 0x80) ? secret_palette[shown & 0xF] : original_palette[shown & 0xF];
+    palette[color & 0xF] = screen_entry_color(shown);
 }
 #endif

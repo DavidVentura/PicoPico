@@ -100,9 +100,10 @@ void draw_hud() {
 }
 
 void gfx_flip() {
+    const Presentation shown = presentation_now();
     for(uint8_t y=0; y<SCREEN_HEIGHT; y++)
         for(uint8_t x=0; x<SCREEN_WIDTH; x++){
-            color_t color = shown_color(frontbuffer, presentation_now(), palette, x, y);
+            color_t color = shown_color(frontbuffer, &shown, palette, x, y);
             // uint16_t color = 0xffff;
             SDL_SetRenderDrawColor(gRenderer, (color >> 11) << 3, ((color >> 5) & 0x3f) << 2, (color & 0x1f) << 3, 0xFF );
             SDL_RenderDrawPoint(gRenderer, x, y + HUD_HEIGHT);

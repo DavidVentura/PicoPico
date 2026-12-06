@@ -53,8 +53,9 @@ static uint64_t game_sleep_us;
 static DisplayTotals display_totals;
 static portMUX_TYPE display_totals_mux = portMUX_INITIALIZER_UNLOCKED;
 
-// a screen mode or the pointer moves pixels about, so those frames are converted one pixel at a time
-typedef enum { CONVERT_PACKED, CONVERT_PER_PIXEL } ConvertPath;
+// a screen mode or the pointer moves pixels about, so those frames are converted one pixel at a time; scanline
+// palettes only change the colors from row to row
+typedef enum { CONVERT_PACKED, CONVERT_PACKED_SCANLINES, CONVERT_PER_PIXEL } ConvertPath;
 
 void gfx_flip() {
     // memcpy(backbuffer, frontbuffer, sizeof(frontbuffer));
@@ -70,30 +71,40 @@ void gfx_flip() {
     xSemaphoreGive(snapshot_ready);
 }
 
+static inline __attribute__((always_inline)) void convert_row(const palidx_t* row, uint8_t* out, const color_t* colors) {
+    for(uint8_t x=0; x<SCREEN_WIDTH/2; x++) {
+        // even pixels are in the low nibble; the panel takes RGB565 big-endian
+        color_t left = colors[row[x] & 0x0f];
+        color_t right = colors[row[x] >> 4];
+        out[x*4  ] = left >> 8;
+        out[x*4+1] = left & 0xFF;
+        out[x*4+2] = right >> 8;
+        out[x*4+3] = right & 0xFF;
+    }
+}
+
 static void convert_strip(uint8_t* strip, uint8_t first_line, ConvertPath path) {
     if (path == CONVERT_PER_PIXEL) {
         for (uint8_t y = 0; y < STRIP_LINES; y++) {
             uint8_t* out = &strip[y * SCREEN_WIDTH * 2];
             for (uint8_t x = 0; x < SCREEN_WIDTH; x++) {
-                color_t c = shown_color(frame_snapshot, presentation_snapshot, palette_snapshot, x, first_line + y);
+                color_t c = shown_color(frame_snapshot, &presentation_snapshot, palette_snapshot, x, first_line + y);
                 out[x * 2] = c >> 8;
                 out[x * 2 + 1] = c & 0xFF;
             }
         }
         return;
     }
-    for(uint8_t y=0; y<STRIP_LINES; y++) {
-        const palidx_t* row = &frame_snapshot[(first_line+y)*SCREEN_WIDTH/2];
-        uint8_t* out = &strip[y*SCREEN_WIDTH*2];
-        for(uint8_t x=0; x<SCREEN_WIDTH/2; x++) {
-            // even pixels are in the low nibble; the panel takes RGB565 big-endian
-            color_t left = palette_snapshot[row[x] & 0x0f];
-            color_t right = palette_snapshot[row[x] >> 4];
-            out[x*4  ] = left >> 8;
-            out[x*4+1] = left & 0xFF;
-            out[x*4+2] = right >> 8;
-            out[x*4+3] = right & 0xFF;
+    if (path == CONVERT_PACKED_SCANLINES) {
+        for (uint8_t y = 0; y < STRIP_LINES; y++) {
+            color_t scratch[16];
+            const color_t* colors = row_colors(&presentation_snapshot.scanlines, palette_snapshot, first_line + y, scratch);
+            convert_row(&frame_snapshot[(first_line + y) * SCREEN_WIDTH / 2], &strip[y * SCREEN_WIDTH * 2], colors);
         }
+        return;
+    }
+    for(uint8_t y=0; y<STRIP_LINES; y++) {
+        convert_row(&frame_snapshot[(first_line+y)*SCREEN_WIDTH/2], &strip[y*SCREEN_WIDTH*2], palette_snapshot);
     }
 }
 
@@ -528,7 +539,9 @@ void put_buffer(void *pvParameters)
         int64_t frame_start = esp_timer_get_time();
         const ConsoleArea console = presentation_snapshot.console;
         bool plain = presentation_snapshot.screen_mode == 0 && !presentation_snapshot.pointer && console.x0 >= console.x1;
-        ConvertPath path = plain ? CONVERT_PACKED : CONVERT_PER_PIXEL;
+        ConvertPath path = !plain ? CONVERT_PER_PIXEL
+                           : presentation_snapshot.scanlines.mode == SCANLINES_OFF ? CONVERT_PACKED
+                                                                                   : CONVERT_PACKED_SCANLINES;
         int64_t convert_us = 0, spi_wait_us = 0;
         xSemaphoreTake(display_lock, portMAX_DELAY);
         send_frame_begin(&dev);

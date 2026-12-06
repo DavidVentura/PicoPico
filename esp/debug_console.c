@@ -770,7 +770,7 @@ static void console_command(char* line) {
         printf("\n");
         for (uint8_t y = 0; y < SCREEN_HEIGHT; y++) {
             for (uint8_t x = 0; x < SCREEN_WIDTH; x += 2) {
-                Presentation shown = presentation_snapshot;
+                const Presentation* shown = &presentation_snapshot;
                 printf("%02x", shown_pixel(frame_snapshot, shown, x, y) | shown_pixel(frame_snapshot, shown, x + 1, y) << 4);
             }
             printf("\n");

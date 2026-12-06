@@ -21,9 +21,11 @@ void palettes_reset(void);
 void secondary_palette_reset(void);
 void clip_set(uint8_t x0, uint8_t y0, uint8_t x1, uint8_t y1);
 
-// the mouse as stat(32..34) reports it: position and buttons (1 left, 2 right)
+// the mouse as stat(32..34) and stat(38..39) report it: position, buttons (1 left, 2 right), and with pointer lock
+// how far it moved in the last frame
 typedef struct {
     uint8_t x, y, buttons;
+    int16_t moved_x, moved_y;
 } Mouse;
 Mouse mouse_read(void);
 typedef enum { MOUSE_NONE, MOUSE_DPAD_POINTER } MouseOffered;
@@ -40,14 +42,33 @@ typedef struct {
 } ConsoleArea;
 void console_area_set(ConsoleArea area);
 
-// what turns the screen into what's shown: pico-8's screen mode, the mouse pointer when the d-pad drives one, and
-// what the console drew over the frame
+// pico-8's scanline palettes (0x5f5f): off, the rows flagged at 0x5f70 shown through the secondary palette (0x5f60)
+// instead of the screen palette, or one color shown on each row as the secondary palette's entry for its band of 8
+// rows, the next entry where the row is flagged
+typedef enum { SCANLINES_OFF, SCANLINES_SECONDARY, SCANLINES_GRADIENT } ScanlineMode;
+
+typedef struct {
+    ScanlineMode mode;
+    // the color a gradient recolors
+    uint8_t color;
+    // a bit per row, row 0 the lowest of the first byte
+    uint8_t rows[SCREEN_HEIGHT / 8];
+    // what each secondary palette entry shows
+    color_t secondary[16];
+} Scanlines;
+
+// what turns the screen into what's shown: pico-8's screen mode, the mouse pointer when the d-pad drives one, what
+// the console drew over the frame, and the scanline palettes
 typedef struct {
     uint8_t screen_mode;
     bool pointer;
     uint8_t pointer_x, pointer_y;
     ConsoleArea console;
+    Scanlines scanlines;
 } Presentation;
+// the colors row y shows, which are screen_colors unless the scanline palettes change them for the row; scratch is
+// where the ones made for the row go
+const color_t* row_colors(const Scanlines* scanlines, const color_t screen_colors[16], uint8_t y, color_t scratch[16]);
 Presentation presentation_now(void);
 void draw_state_reset(void);
 void cartParser(const GameCart* parsingCart);

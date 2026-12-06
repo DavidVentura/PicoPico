@@ -296,15 +296,16 @@ void gfx_oval(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p){
 }
 
 // Circles step around an octant with the midpoint algorithm, its error starting at 1 - r, which is what gives
-// pico-8's shapes; circfill spans between the points that circ plots
-void gfx_circlefill(int16_t cx, int16_t cy, int16_t radius, palidx_t p) {
+// pico-8's shapes; circfill spans between the points that circ plots. widen (0 or 1) moves the right and bottom
+// halves that far out, doubling the middle column and row, for 0x5f36's even circles.
+void gfx_circlefill(int16_t cx, int16_t cy, int16_t radius, int16_t widen, palidx_t p) {
     if (radius < 0) return;
     int16_t x = radius, y = 0, err = 1 - radius;
     while (x >= y) {
-        shape_span(cx - x, cx + x, cy + y, p);
-        shape_span(cx - x, cx + x, cy - y, p);
-        shape_span(cx - y, cx + y, cy + x, p);
-        shape_span(cx - y, cx + y, cy - x, p);
+        shape_span(cx - x, cx + x + widen, cy + y + widen, p);
+        shape_span(cx - x, cx + x + widen, cy - y, p);
+        shape_span(cx - y, cx + y + widen, cy + x + widen, p);
+        shape_span(cx - y, cx + y + widen, cy - x, p);
         y++;
         if (err < 0) {
             err += 2 * y + 1;
@@ -315,17 +316,17 @@ void gfx_circlefill(int16_t cx, int16_t cy, int16_t radius, palidx_t p) {
     }
 }
 
-void gfx_circle(int32_t cx, int32_t cy, int32_t radius, palidx_t color) {
+void gfx_circle(int32_t cx, int32_t cy, int32_t radius, int32_t widen, palidx_t color) {
     if (radius < 0) return;
     int32_t x = radius, y = 0, err = 1 - radius;
     while (x >= y) {
-        shape_pixel(cx + x, cy + y, color);
-        shape_pixel(cx - x, cy + y, color);
-        shape_pixel(cx + x, cy - y, color);
+        shape_pixel(cx + x + widen, cy + y + widen, color);
+        shape_pixel(cx - x, cy + y + widen, color);
+        shape_pixel(cx + x + widen, cy - y, color);
         shape_pixel(cx - x, cy - y, color);
-        shape_pixel(cx + y, cy + x, color);
-        shape_pixel(cx - y, cy + x, color);
-        shape_pixel(cx + y, cy - x, color);
+        shape_pixel(cx + y + widen, cy + x + widen, color);
+        shape_pixel(cx - y, cy + x + widen, color);
+        shape_pixel(cx + y + widen, cy - x, color);
         shape_pixel(cx - y, cy - x, color);
         y++;
         if (err < 0) {
@@ -405,21 +406,33 @@ static bool pointer_at(Presentation shown, uint8_t x, uint8_t y) {
     return ((POINTER_FILL[py] | POINTER_OUTLINE[py]) >> px & 1) != 0;
 }
 
-palidx_t shown_pixel(const palidx_t* screen, Presentation shown, uint8_t x, uint8_t y) {
-    if (shown.pointer && pointer_at(shown, x, y)) {
-        int16_t px = x - shown.pointer_x, py = y - shown.pointer_y;
+palidx_t shown_pixel(const palidx_t* screen, const Presentation* shown, uint8_t x, uint8_t y) {
+    if (shown->pointer && pointer_at(*shown, x, y)) {
+        int16_t px = x - shown->pointer_x, py = y - shown->pointer_y;
         return POINTER_FILL[py] >> px & 1 ? 7 : 0;
     }
-    return screen_pixel(screen, shown.screen_mode, x, y);
+    return screen_pixel(screen, shown->screen_mode, x, y);
 }
 
-color_t shown_color(const palidx_t* screen, Presentation shown, const color_t screen_colors[16], uint8_t x, uint8_t y) {
+const color_t* row_colors(const Scanlines* scanlines, const color_t screen_colors[16], uint8_t y, color_t scratch[16]) {
+    if (scanlines->mode == SCANLINES_OFF) return screen_colors;
+    bool flagged = scanlines->rows[y / 8] >> (y % 8) & 1;
+    if (scanlines->mode == SCANLINES_SECONDARY) return flagged ? scanlines->secondary : screen_colors;
+    memcpy(scratch, screen_colors, 16 * sizeof(color_t));
+    scratch[scanlines->color] = scanlines->secondary[(y / 8 + flagged) % 16];
+    return scratch;
+}
+
+color_t shown_color(const palidx_t* screen, const Presentation* shown, const color_t screen_colors[16], uint8_t x,
+                    uint8_t y) {
     palidx_t p = shown_pixel(screen, shown, x, y);
     // the pointer and what the console drew are the console's, which a cart's screen palette doesn't recolor
-    const ConsoleArea a = shown.console;
+    const ConsoleArea a = shown->console;
     bool console = x >= a.x0 && x < a.x1 && y >= a.y0 && y < a.y1;
-    if (console || (shown.pointer && pointer_at(shown, x, y))) return original_palette[p];
-    return screen_colors[p];
+    if (console || (shown->pointer && pointer_at(*shown, x, y))) return original_palette[p];
+    if (shown->scanlines.mode == SCANLINES_OFF) return screen_colors[p];
+    color_t scratch[16];
+    return row_colors(&shown->scanlines, screen_colors, y, scratch)[p];
 }
 
 static palidx_t screen_pixel(const palidx_t* screen, uint8_t mode, uint8_t x, uint8_t y) {
@@ -470,14 +483,12 @@ typedef struct {
     uint8_t outline_around;     // which of the 8 neighbours of each pixel the outline covers
     bool outline_only;          // \^o!: the outline without the glyph inside it
     bool underline;             // \^u
+    // "\^$" and "\^r": a glyph that would end past wrap_right starts the next line instead
+    bool wrap;
+    int16_t wrap_right;
+    // print at the cursor scrolls the screen up instead of going past its bottom
+    bool scroll;
 } PrintState;
-
-// where printing stopped: the furthest x drawn to, which print returns, and the line under the last one, where the
-// cursor goes
-typedef struct {
-    int16_t right;
-    int16_t below;
-} PrintEnd;
 
 // a parameter character: 0-9 then a-z for 10-35, which is how control codes take numbers
 static int16_t print_param(uint8_t c) {
@@ -607,6 +618,38 @@ static void print_underline(const PrintState* ps, int16_t advance) {
     fill_span(ps->x - 1, ps->x + advance - 1, ps->y + line_height(ps), ps->fg);
 }
 
+// the lowest a line printed at the cursor ends: lines go no further down than this, and a line that would end past
+// the screen scrolls the screen up until it ends here
+#define PRINT_BOTTOM 122
+// how far a line that went under PRINT_BOTTOM scrolls the screen, whatever its height
+#define PRINT_SCROLL_STEP 6
+
+// Moves what's inside the clip up n rows, as pico-8's print scrolls: the rows that come in from under the screen are
+// color 0, and the draw palette and fill pattern don't apply.
+static void print_scroll(int16_t n) {
+    ClipBounds clip = clip_bounds();
+    for (int16_t y = clip.y0; y < clip.y1; y++) {
+        int16_t from = y + n;
+        for (int16_t x = clip.x0; x < clip.x1; x++) plot(x, y, from < SCREEN_HEIGHT ? get_pixel(x, from) : 0);
+    }
+}
+
+static void print_newline(PrintState* ps) {
+    ps->x = ps->home_x;
+    ps->y += line_height(ps);
+    if (!ps->scroll || ps->y <= PRINT_BOTTOM) return;
+    print_scroll(PRINT_SCROLL_STEP);
+    ps->y -= PRINT_SCROLL_STEP;
+}
+
+// before a glyph: the line it's on, when it would go past the screen's bottom, scrolls up to end at PRINT_BOTTOM
+static void print_room(PrintState* ps) {
+    int16_t h = line_height(ps);
+    if (!ps->scroll || ps->y + h <= SCREEN_HEIGHT) return;
+    print_scroll(ps->y + h - PRINT_BOTTOM);
+    ps->y = PRINT_BOTTOM - h;
+}
+
 static void print_glyph(PrintState* ps, uint8_t c) {
     int16_t advance = glyph_width(ps, c) * ps->scale_x;
     if (ps->has_bg) {
@@ -665,6 +708,13 @@ static bool print_command(PrintState* ps, const uint8_t* s, uint16_t len, uint16
         case 'i': ps->invert = on; return true;
         case '#': ps->has_bg = on; return true;
         case 'u': ps->underline = on; return true;
+        case '$': ps->wrap = on; return true;
+        case 'r':
+            if (*i < len) {
+                ps->wrap_right = print_param(s[(*i)++]) * 4;
+                ps->wrap = true;
+            }
+            return true;
         // stripes and borders aren't drawn; their switches are still consumed
         case '=': case 'b': return true;
         case 'o': {
@@ -693,8 +743,8 @@ static bool print_command(PrintState* ps, const uint8_t* s, uint16_t len, uint16
         case 'x': if (*i < len) ps->char_w = print_param(s[(*i)++]); return true;
         case 'y': if (*i < len) ps->char_h = print_param(s[(*i)++]); return true;
         case 's': if (*i < len) ps->tab_w = print_param(s[(*i)++]) * 4; return true;
-        // delays, frame skips and the wrap column only pace or lay out across frames
-        case 'd': case 'r': if (*i < len) (*i)++; return true;
+        // delays and frame skips only pace printing across frames
+        case 'd': if (*i < len) (*i)++; return true;
         case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9': return true;
         case '!': {
             // pokes the rest of the string, byte for byte, from the address; carts install fonts this way
@@ -720,84 +770,118 @@ static bool print_command(PrintState* ps, const uint8_t* s, uint16_t len, uint16
     return true;
 }
 
-static PrintEnd print_end(const PrintState* ps) {
-    return (PrintEnd){.right = ps->right, .below = ps->y + line_height(ps)};
-}
+typedef enum { PRINT_RAN_OUT, PRINT_TERMINATED } PrintStop;
 
-// Prints P8SCII: control codes below 0x10 change the cursor, colors and modes; everything else is a glyph.
-PrintEnd _print(const char* text, uint16_t len, int16_t x, int16_t y, int16_t paletteIdx) {
-    drawstate.pen_color = paletteIdx;
-    PrintState ps = {.home_x = x, .home_y = y, .x = x, .y = y, .right = x, .fg = paletteIdx & 0xf,
-                     .scale_x = 1, .scale_y = 1, .tab_w = 16, .outline = -1};
-    // the attributes every print starts with, as poked at 0x5f58..0x5f5b; bit 0 turns them on
-    uint8_t attributes = *ram_byte(0x5f58);
-    if (attributes & 0x01) {
-        ps.scale_x = attributes & 0x04 ? 2 : 1;
-        ps.scale_y = attributes & 0x08 ? 2 : 1;
-        ps.has_bg = attributes & 0x10;
-        ps.invert = attributes & 0x20;
-        ps.custom_font = attributes & 0x80;
-        uint8_t sizes = *ram_byte(0x5f59), widths = *ram_byte(0x5f5a), offsets = *ram_byte(0x5f5b);
-        // a nibble of 0 keeps the font's own size
-        if (sizes & 0x0f) ps.char_w = sizes & 0x0f;
-        if (sizes >> 4) ps.char_h = sizes >> 4;
-        if (widths & 0x0f) ps.char_w2 = widths & 0x0f;
-        if (widths >> 4) ps.tab_w = (widths >> 4) * 4;
-        ps.offset_x = offsets & 0x0f;
-        ps.offset_y = offsets >> 4;
-    }
-    const uint8_t* s = (const uint8_t*)text;
+// where a cart's print draws: at the position it was given, or at the cursor, which can scroll the screen
+typedef enum { PRINT_PLACED, PRINT_AT_CURSOR } PrintPlace;
+
+// what a cart's print leaves: the furthest x drawn to, which print returns, and where the cursor goes, all on screen
+typedef struct {
+    int16_t right;
+    int16_t x, y;
+} PrintEnd;
+
+// Prints P8SCII: control codes below 0x10 change the cursor, colors and modes; everything else is a glyph. Says
+// whether the text ended with \0, which leaves the cursor where printing stopped.
+static PrintStop print_chars(PrintState* ps, const uint8_t* s, uint16_t len) {
     uint16_t repeat = 1;
     uint16_t i = 0;
     while (i < len) {
         uint8_t c = s[i++];
         if (c >= 0x10) {
-            for (uint16_t n = 0; n < repeat; n++) print_glyph(&ps, c);
+            for (uint16_t n = 0; n < repeat; n++) {
+                int16_t advance = glyph_width(ps, c) * ps->scale_x;
+                if (ps->wrap && ps->x + advance > ps->wrap_right && ps->x > ps->home_x) print_newline(ps);
+                print_room(ps);
+                print_glyph(ps, c);
+            }
             repeat = 1;
             continue;
         }
         switch (c) {
-            case 0: return print_end(&ps);
+            case 0: return PRINT_TERMINATED;
             case 1: if (i < len) repeat = print_param(s[i++]); break;               // \*
-            case 2: if (i < len) { ps.bg = print_param(s[i++]) & 0xf; ps.has_bg = true; } break;   // \#
-            case 3: if (i < len) ps.x += print_param(s[i++]) - 16; break;          // \-
-            case 4: if (i < len) ps.y += print_param(s[i++]) - 16; break;          // \|
-            case 5:                                                                // \+
-                if (i + 1 >= len) return print_end(&ps);
-                ps.x += print_param(s[i]) - 16;
-                ps.y += print_param(s[i + 1]) - 16;
+            case 2: if (i < len) { ps->bg = print_param(s[i++]) & 0xf; ps->has_bg = true; } break;   // \#
+            case 3: if (i < len) ps->x += print_param(s[i++]) - 16; break;          // \-
+            case 4: if (i < len) ps->y += print_param(s[i++]) - 16; break;          // \|
+            case 5:                                                                 // \+
+                if (i + 1 >= len) return PRINT_RAN_OUT;
+                ps->x += print_param(s[i]) - 16;
+                ps->y += print_param(s[i + 1]) - 16;
                 i += 2;
                 break;
-            case 6: if (!print_command(&ps, s, len, &i)) return print_end(&ps); break;   // \^
-            case 7:                                                                // \a: sound, which print doesn't play
+            case 6: if (!print_command(ps, s, len, &i)) return PRINT_RAN_OUT; break;   // \^
+            case 7:                                                                 // \a: sound, which print doesn't play
                 while (i < len && s[i] != ' ') i++;
                 break;
-            case 8: ps.x -= glyph_width(&ps, ' ') * ps.scale_x; break;           // \b
+            case 8: ps->x -= glyph_width(ps, ' ') * ps->scale_x; break;            // \b
             // \t: the stops are multiples of the tab width from x 0, not from where the print began, and the
             // division truncates, so every x from -2 widths up to 0 goes to 0
-            case 9: ps.x = (ps.x + ps.tab_w) / ps.tab_w * ps.tab_w; break;
-            case 10: ps.x = ps.home_x; ps.y += line_height(&ps); break;
-            case 11: {                                                             // \v: decorates the last glyph
-                if (i + 1 >= len) return print_end(&ps);
+            case 9: ps->x = (ps->x + ps->tab_w) / ps->tab_w * ps->tab_w; break;
+            case 10: print_newline(ps); break;
+            case 11: {                                                              // \v: decorates the last glyph
+                if (i + 1 >= len) return PRINT_RAN_OUT;
                 int16_t offset = print_param(s[i]);
                 uint8_t mark = s[i + 1];
                 i += 2;
-                int16_t saved_x = ps.x, saved_y = ps.y;
-                ps.x -= glyph_width(&ps, mark) * ps.scale_x;
-                ps.x += offset % 4 - 2;
-                ps.y += offset / 4 - 8;
-                print_glyph(&ps, mark);
-                ps.x = saved_x;
-                ps.y = saved_y;
+                int16_t saved_x = ps->x, saved_y = ps->y;
+                ps->x -= glyph_width(ps, mark) * ps->scale_x;
+                ps->x += offset % 4 - 2;
+                ps->y += offset / 4 - 8;
+                print_glyph(ps, mark);
+                ps->x = saved_x;
+                ps->y = saved_y;
                 break;
             }
-            case 12: if (i < len) ps.fg = print_param(s[i++]) & 0xf; break;     // \f
-            case 13: ps.x = ps.home_x; break;
-            case 14: ps.custom_font = true; break;
-            case 15: ps.custom_font = false; break;
+            case 12: if (i < len) ps->fg = print_param(s[i++]) & 0xf; break;      // \f
+            case 13: ps->x = ps->home_x; break;
+            case 14: ps->custom_font = true; break;
+            case 15: ps->custom_font = false; break;
         }
     }
-    return print_end(&ps);
+    return PRINT_RAN_OUT;
+}
+
+// a print starting at x, y with \n going back to home_x, from the defaults and the attributes poked at 0x5f58..0x5f5b
+static PrintState print_start(int16_t x, int16_t y, int16_t home_x, uint8_t color) {
+    PrintState ps = {.home_x = home_x, .home_y = y, .x = x, .y = y, .right = x, .fg = color & 0xf,
+                     .scale_x = 1, .scale_y = 1, .tab_w = 16, .outline = -1, .wrap_right = SCREEN_WIDTH};
+    // bit 0 turns the attributes on
+    uint8_t attributes = *ram_byte(0x5f58);
+    if (!(attributes & 0x01)) return ps;
+    ps.scale_x = attributes & 0x04 ? 2 : 1;
+    ps.scale_y = attributes & 0x08 ? 2 : 1;
+    ps.has_bg = attributes & 0x10;
+    ps.invert = attributes & 0x20;
+    ps.custom_font = attributes & 0x80;
+    uint8_t sizes = *ram_byte(0x5f59), widths = *ram_byte(0x5f5a), offsets = *ram_byte(0x5f5b);
+    // a nibble of 0 keeps the font's own size
+    if (sizes & 0x0f) ps.char_w = sizes & 0x0f;
+    if (sizes >> 4) ps.char_h = sizes >> 4;
+    if (widths & 0x0f) ps.char_w2 = widths & 0x0f;
+    if (widths >> 4) ps.tab_w = (widths >> 4) * 4;
+    ps.offset_x = offsets & 0x0f;
+    ps.offset_y = offsets >> 4;
+    return ps;
+}
+
+// the console's own text: no wrapping or scrolling, whatever the cart set
+void _print(const char* text, uint16_t len, int16_t x, int16_t y, int16_t paletteIdx) {
+    drawstate.pen_color = paletteIdx;
+    PrintState ps = print_start(x, y, x, paletteIdx);
+    print_chars(&ps, (const uint8_t*)text, len);
+}
+
+// A cart's print, in screen coordinates: at its position, or at the cursor with \n going back to home_x, the left
+// margin. Unless the text ends with \0 or 0x5f36 says otherwise, the cursor goes on to the next line.
+PrintEnd print_cart(const char* text, uint16_t len, int16_t x, int16_t y, int16_t home_x, uint8_t color, PrintPlace place) {
+    drawstate.pen_color = color;
+    PrintState ps = print_start(x, y, home_x, color);
+    ps.wrap = feature_on(FEATURE_PRINT_WRAP);
+    ps.scroll = place == PRINT_AT_CURSOR && !feature_on(FEATURE_PRINT_NO_SCROLL);
+    PrintStop stop = print_chars(&ps, (const uint8_t*)text, len);
+    if (stop == PRINT_RAN_OUT && !feature_on(FEATURE_PRINT_NO_NEWLINE)) print_newline(&ps);
+    return (PrintEnd){.right = ps.right, .x = ps.x, .y = ps.y};
 }
 
 // pico-8's line, read back from pico-8 drawing many: it walks the longer axis from the end where that's smaller, a
@@ -872,12 +956,20 @@ static inline bool layer_draws(MapLayer layer, uint8_t sprite) {
     return layer.kind == LAYER_EVERY_TILE || (graphics.game.flags[sprite] & layer.flags) != 0;
 }
 
+// the sprite map() and tline() take for an empty cell, or none when 0x5f36 has them draw sprite 0 too
+#define NO_EMPTY_SPRITE -1
+
+static int16_t empty_sprite(void) {
+    return feature_on(FEATURE_SPRITE_ZERO) ? NO_EMPTY_SPRITE : 0;
+}
+
 // tline's sampling: a position in cells, as 16.16, wraps within these many cells (0x5f38, 0 meaning 256) and then
 // moves by an offset (0x5f3a)
 typedef struct {
     uint32_t wrap_x, wrap_y;
     int32_t offset_x, offset_y;
     MapLayer layer;
+    int16_t empty;
     const uint8_t* lut;
     // the sprites' sheet when it is packed (see sprite_source_packed), NULL for the cart's own unpacked
     const uint8_t* packed;
@@ -890,6 +982,7 @@ static TlineMap tline_map(MapLayer layer) {
         .offset_x = *ram_byte(TLINE_OFFSET) << 16,
         .offset_y = *ram_byte(TLINE_OFFSET + 1) << 16,
         .layer = layer,
+        .empty = empty_sprite(),
         .lut = draw_colors(),
         .packed = gfx_window,
     };
@@ -922,7 +1015,7 @@ static inline __attribute__((always_inline)) uint8_t tline_texel(const TlineMap*
         // negative cells are past the map's width and height as unsigned ones
         if ((uint32_t)cx < map_layout.width && (uint32_t)cy < map_layout.height) {
             uint8_t sprite = map_cell(cx, cy);
-            if (sprite != 0 && layer_draws(map->layer, sprite)) {
+            if (sprite != map->empty && layer_draws(map->layer, sprite)) {
                 cursor->texels = form == SHEET_PACKED ? &map->packed[(sprite / 16) * 8 * 64 + (sprite % 16) * 4]
                                                       : &graphics.game.sprite_data[(sprite / 16) * 8 * 128 + (sprite % 16) * 8];
             }
@@ -1273,11 +1366,11 @@ typedef enum { TILES_BY_PIXEL, TILES_BY_ROW_AT_EVEN_X, TILES_BY_ROW_AT_ODD_X } M
 // one at a time when cells is NULL. Tiles the clip cuts into at a side go a pixel at a time whichever way
 // the rest do.
 static inline __attribute__((always_inline)) void map_row_cells(const uint8_t* cells, int16_t mapX, int16_t y, int32_t ox,
-        int16_t dy, int16_t ymin, int16_t ymax, int32_t cx0, int32_t cx1, MapLayer layer, ClipBounds clip,
+        int16_t dy, int16_t ymin, int16_t ymax, int32_t cx0, int32_t cx1, MapLayer layer, int16_t empty, ClipBounds clip,
         const uint8_t* packed, const uint8_t* lut, const PairColors* pairs, MapTiles tiles) {
     for (int32_t cx = cx0; cx < cx1; cx++) {
         uint8_t sprite = cells != NULL ? cells[mapX + cx] : map_cell(mapX + cx, y);
-        if (sprite == 0) continue;
+        if (sprite == empty) continue;
         if (!layer_draws(layer, sprite)) continue;
         int16_t dx = ox + cx * 8;
         uint16_t sx = (sprite % 16) * 8, sy = (sprite / 16) * 8;
@@ -1294,7 +1387,8 @@ static inline __attribute__((always_inline)) void map_row_cells(const uint8_t* c
 }
 
 static inline __attribute__((always_inline)) void map_cells(int16_t mapX, int16_t mapY, int32_t ox, int32_t oy, int32_t cx0,
-        int32_t cx1, int32_t cy0, int32_t cy1, MapLayer layer, ClipBounds clip, const uint8_t* packed, MapTiles tiles) {
+        int32_t cx1, int32_t cy0, int32_t cy1, MapLayer layer, int16_t empty, ClipBounds clip, const uint8_t* packed,
+        MapTiles tiles) {
     const uint8_t* lut = draw_colors();
     const PairColors* pairs = tiles == TILES_BY_PIXEL ? NULL : pair_colors();
     for (int32_t cy = cy0; cy < cy1; cy++) {
@@ -1303,10 +1397,10 @@ static inline __attribute__((always_inline)) void map_cells(int16_t mapX, int16_
         int16_t y = mapY + cy;
         // the cart's own map's top half is a row of bytes; anywhere else a cell's place depends on the cell
         if (y < map_layout.own_rows) {
-            map_row_cells(&map_data[y * 128], mapX, y, ox, dy, ymin, ymax, cx0, cx1, layer, clip, packed,
+            map_row_cells(&map_data[y * 128], mapX, y, ox, dy, ymin, ymax, cx0, cx1, layer, empty, clip, packed,
                           lut, pairs, tiles);
         } else {
-            map_row_cells(NULL, mapX, y, ox, dy, ymin, ymax, cx0, cx1, layer, clip, packed, lut, pairs, tiles);
+            map_row_cells(NULL, mapX, y, ox, dy, ymin, ymax, cx0, cx1, layer, empty, clip, packed, lut, pairs, tiles);
         }
     }
 }
@@ -1322,14 +1416,15 @@ void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t c
     int32_t cy1 = MIN(MIN(cellH, map_layout.height - mapY), (clip.y1 - oy + 7) >> 3);
     if (cx0 >= cx1 || cy0 >= cy1) return;
     const uint8_t* packed = sprite_source_packed(&graphics.game);
+    int16_t empty = empty_sprite();
     // A fill pattern on sprites goes a pixel at a time. Rows are read from the cart's own sheet only: another source
     // may be the screen being drawn to, where a row read whole before it's written could differ.
     if (packed != NULL || drawstate.fill_value & FILL_SPRITES) {
-        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layer, clip, packed, TILES_BY_PIXEL);
+        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layer, empty, clip, packed, TILES_BY_PIXEL);
     } else if (ox & 1) {
-        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layer, clip, NULL, TILES_BY_ROW_AT_ODD_X);
+        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layer, empty, clip, NULL, TILES_BY_ROW_AT_ODD_X);
     } else {
-        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layer, clip, NULL, TILES_BY_ROW_AT_EVEN_X);
+        map_cells(mapX, mapY, ox, oy, cx0, cx1, cy0, cy1, layer, empty, clip, NULL, TILES_BY_ROW_AT_EVEN_X);
     }
 }
 
@@ -1473,9 +1568,17 @@ void _pset(int16_t x, int16_t y, int16_t idx) {
     shape_pixel(tx, ty, idx);
 }
 
+// what sget, mget and pget give outside what they read: 0, or with 0x5f36's bit, what the cart poked at reg
+#define SGET_OUT_OF_RANGE 0x5f59
+#define MGET_OUT_OF_RANGE 0x5f5a
+#define PGET_OUT_OF_RANGE 0x5f5b
+
+static uint8_t out_of_range(uint16_t reg) {
+    return feature_on(FEATURE_OUT_OF_RANGE_VALUES) ? ram[reg - 0x4300] : 0;
+}
+
 uint8_t _sget(int16_t x, int16_t y) {
-    if (x < 0 || x > 127 || y < 0 || y > 127)
-        return 0;
+    if (x < 0 || x > 127 || y < 0 || y > 127) return out_of_range(SGET_OUT_OF_RANGE);
     return sheet_pixel(graphics.game.sprite_data, sprite_source_packed(&graphics.game), x, y);
 }
 

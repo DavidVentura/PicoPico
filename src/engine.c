@@ -140,12 +140,21 @@ void draw_state_reset(void) {
 // it for that alone while still playing with btn(), as pico-8 lets them; so the pointer takes the buttons only
 // once the cart has read the mouse with the devkit on, and keeps them until the next cart. The position is kept
 // in half pixels so a 60fps frame moves it half as far as a 30fps one; holding a direction speeds it up.
+// With pointer lock (bit 0x4) pico-8 hides the pointer and stat(38) and stat(39) give how far the mouse moved in the
+// last frame, which here is how far the d-pad moved the pointer, edges or not.
 typedef struct {
     int16_t x2, y2;
+    // the last frame's move, in half pixels
+    int16_t moved_x2, moved_y2;
     uint8_t buttons;
     uint16_t held;
     bool read_by_cart;
 } Pointer;
+
+#define DEVKIT_POINTER_LOCK 0x4
+// pico-8 gives a locked mouse's moves in the desktop's pixels, of which its window at the size it opens with shows 4
+// to each of the screen's
+#define DESKTOP_PIXELS_PER_PIXEL 4
 
 static const Pointer POINTER_AT_START = {.x2 = 128, .y2 = 128};
 static Pointer pointer = POINTER_AT_START;
@@ -227,11 +236,18 @@ void mouse_offer_set(MouseOffered offered) {
     mouse_offered = offered;
 }
 
+static bool pointer_locked(void) {
+    return ram[DEVKIT_REGISTER - 0x4300] & DEVKIT_POINTER_LOCK;
+}
+
 Mouse mouse_read(void) {
-    if (!devkit_on()) return (Mouse){0, 0, 0};
-    if (mouse_offered == MOUSE_NONE) return (Mouse){0, 0, 0};
+    if (!devkit_on() || mouse_offered == MOUSE_NONE) return (Mouse){0};
     pointer.read_by_cart = true;
-    return (Mouse){pointer.x2 / 2, pointer.y2 / 2, pointer.buttons};
+    Mouse mouse = {.x = pointer.x2 / 2, .y = pointer.y2 / 2, .buttons = pointer.buttons};
+    if (!pointer_locked()) return mouse;
+    mouse.moved_x = pointer.moved_x2 * DESKTOP_PIXELS_PER_PIXEL / 2;
+    mouse.moved_y = pointer.moved_y2 * DESKTOP_PIXELS_PER_PIXEL / 2;
+    return mouse;
 }
 
 static ConsoleArea console_area;
@@ -240,8 +256,28 @@ void console_area_set(ConsoleArea area) {
     console_area = area;
 }
 
+#define SCANLINE_MODE_REGISTER 0x5f5f
+#define SCANLINE_ROWS 0x5f70
+// pico-8 0.2.7 takes 0x5f5f as exactly 0x10, or 0x30 with the gradient's color in the low nibble; anything else is off
+#define SCANLINES_SECONDARY_VALUE 0x10
+#define SCANLINES_GRADIENT_VALUE 0x30
+
+static Scanlines scanlines_now(void) {
+    uint8_t reg = ram[SCANLINE_MODE_REGISTER - 0x4300];
+    ScanlineMode mode = reg == SCANLINES_SECONDARY_VALUE             ? SCANLINES_SECONDARY
+                        : (reg & 0xf0) == SCANLINES_GRADIENT_VALUE ? SCANLINES_GRADIENT
+                                                                   : SCANLINES_OFF;
+    Scanlines scanlines = {.mode = mode};
+    if (mode == SCANLINES_OFF) return scanlines;
+    scanlines.color = reg & 0xf;
+    memcpy(scanlines.rows, &ram[SCANLINE_ROWS - 0x4300], sizeof(scanlines.rows));
+    for (uint8_t i = 0; i < 16; i++) scanlines.secondary[i] = screen_entry_color(ram[SECONDARY_PALETTE - 0x4300 + i]);
+    return scanlines;
+}
+
 Presentation presentation_now(void) {
-    return (Presentation){drawstate.screen_mode, pointer_active(), pointer.x2 / 2, pointer.y2 / 2, console_area};
+    return (Presentation){drawstate.screen_mode, pointer_active() && !pointer_locked(), pointer.x2 / 2, pointer.y2 / 2,
+                          console_area, scanlines_now()};
 }
 
 static void pointer_move(void) {
@@ -252,6 +288,8 @@ static void pointer_move(void) {
     pointer.held = (dx || dy) ? MIN(pointer.held + step, 1000) : 0;
     // one pixel a 30fps frame at first, then one more for each 8 frames held, up to 4
     int16_t speed = MIN(1 + pointer.held / 16, 4) * step;
+    pointer.moved_x2 = dx * speed;
+    pointer.moved_y2 = dy * speed;
     pointer.x2 = MAX(0, MIN(pointer.x2 + dx * speed, 2 * (SCREEN_WIDTH - 1)));
     pointer.y2 = MAX(0, MIN(pointer.y2 + dy * speed, 2 * (SCREEN_HEIGHT - 1)));
     pointer.buttons = (buttons[BTN_IDX_A] ? 1 : 0) | (buttons[BTN_IDX_B] ? 2 : 0);
@@ -293,6 +331,8 @@ static void buttons_repeat(void) {
 static void input_poll(void) {
     cartdata_frame();
     wants_to_quit = handle_input();
+    // the other players' buttons a cart poked last frame are let go
+    memset(&ram[BUTTON_STATES + 1 - 0x4300], 0, PLAYER_COUNT - 1);
     for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
         if (!(buttons_awaiting_release >> i & 1)) continue;
         if (!buttons[i]) {

@@ -100,6 +100,8 @@ static void play_frames(void) {
     bool call_update = native_cart_has(CART_UPDATE);
     bool call_update60 = native_cart_has(CART_UPDATE60);
     bool call_draw = native_cart_has(CART_DRAW);
+    // a program with no main loop has ended once its top-level code and _init have run
+    if (!call_update && !call_update60 && !call_draw) stop_screen_run();
 
 
     // the main loop sets its own rate over any _set_fps before it, as pico-8's does

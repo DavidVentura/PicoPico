@@ -33,6 +33,8 @@ static void compare_print(rt_value value, uint16_t nargs) {
     drawstate.camera_y = 2;
     drawstate.cursor_x = 8;
     drawstate.cursor_y = 10;
+    // as cursor(8, 10) leaves it: a new line at the cursor goes back to the margin
+    ram[PRINT_MARGIN - 0x4300] = 8;
     const DrawState_t initial = drawstate;
     rt_value args[] = {value, RT_INT(7), RT_INT(9), RT_INT(8), RT_INT(100)};
     const uint16_t strings = rt_debug_strings_used();
@@ -267,9 +269,10 @@ static void compare_screen_modes(void) {
         mem_write(0x5f2c, cases[c].mode);
         assert(mem_read(0x5f2c) == cases[c].mode);
         uint16_t lit = 0;
+        const Presentation shown = presentation_now();
         for (uint8_t y = 0; y < SCREEN_HEIGHT; y++) {
             for (uint8_t x = 0; x < SCREEN_WIDTH; x++) {
-                if (shown_pixel(frontbuffer, presentation_now(), x, y) != 9) continue;
+                if (shown_pixel(frontbuffer, &shown, x, y) != 9) continue;
                 bool expected = false;
                 for (uint8_t i = 0; i < cases[c].count; i++) {
                     expected |= cases[c].shown[i][0] == x && cases[c].shown[i][1] == y;
@@ -1288,7 +1291,7 @@ static void check_pcm_stream(void) {
 
     const uint8_t samples[] = {255, 0, 160, 128};
     for (uint8_t i = 0; i < sizeof(samples); i++) mem_write(0x8000 + i, samples[i]);
-    ram[PCM_FLAGS_REGISTER - 0x4300] = PCM_UNFILTERED;
+    ram[FEATURES_REGISTER - 0x4300] = FEATURE_PCM_UNFILTERED;
     assert(serial_call(RT_INT(0x808).num.bits, 0x8000, RT_INT(4).num.bits + 0x8000).num.bits == RT_INT(4).num.bits + 0x8000);
     assert(stat_int(108) == 4);
     int16_t out[20];
@@ -1301,12 +1304,31 @@ static void check_pcm_stream(void) {
         assert(out[i] == 32512 && out[4 + i] == INT16_MIN && out[8 + i] == 8192 && out[12 + i] == 0 && out[16 + i] == 0);
     }
 
-    ram[PCM_FLAGS_REGISTER - 0x4300] = 0;
+    ram[FEATURES_REGISTER - 0x4300] = 0;
     serial_call(RT_INT(0x808).num.bits, 0x8000, RT_INT(3).num.bits);
     fill_buffer(out, 14);
     const int16_t filtered[14] = {16256, 32512, 32512, 32512, -128, INT16_MIN, INT16_MIN, INT16_MIN,
                                   -12288, 8192, 8192, 8192, 4096, 0};
     assert(memcmp(out, filtered, sizeof(filtered)) == 0);
+
+    // 0x5f2f at 1 holds what plays where it is, silent, and so does the pause menu unless it's 2
+    serial_call(RT_INT(0x808).num.bits, 0x8000, RT_INT(4).num.bits);
+    for (uint8_t i = 0; i < 3; i++) {
+        const uint8_t hold[] = {1, 0, 0};
+        const PauseMenuState menu[] = {PAUSE_MENU_CLOSED, PAUSE_MENU_OPEN, PAUSE_MENU_OPEN};
+        ram[0x5f2f - 0x4300] = hold[i];
+        sound_pause_menu_set(menu[i]);
+        fill_buffer(out, 8);
+        for (uint8_t j = 0; j < 8; j++) assert(out[j] == 0);
+        assert(stat_int(108) == 4);
+    }
+    ram[0x5f2f - 0x4300] = 2;
+    fill_buffer(out, 8);
+    assert(out[0] != 0 && stat_int(108) == 2);
+    ram[0x5f2f - 0x4300] = 0;
+    sound_pause_menu_set(PAUSE_MENU_CLOSED);
+    fill_buffer(out, 8);
+    assert(stat_int(108) == 0);
 
     // the positions wrap at 16 bits, as pico-8's count does
     serial_call(RT_INT(0x808).num.bits, 0x8000, RT_INT(0x7fff).num.bits);

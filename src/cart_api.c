@@ -277,7 +277,7 @@ void p8_mget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
     // negative coordinates are past the map's width and height as unsigned ones, which are at most 256
     if ((uint16_t)x >= map_layout.width || (uint16_t)y >= map_layout.height) {
-        ret_int(out, nout, 0);
+        ret_int(out, nout, out_of_range(MGET_OUT_OF_RANGE));
         return;
     }
     ret_int(out, nout, map_cell(x, y));
@@ -379,8 +379,26 @@ static uint8_t pen(const rt_value* args, uint16_t nargs, uint8_t i) {
     return pen_arg(args, nargs, i).color;
 }
 
+// 0x5f35 bit 0: the previous line's end isn't one to continue from; line() sets it, and the next line(x1, y1)
+// only starts there
+#define LINE_END_UNSET_REGISTER 0x5f35
+
 void p8_line(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    if (nargs == 0) {
+        ram[LINE_END_UNSET_REGISTER - 0x4300] = 1;
+        ret_none(out, nout);
+        return;
+    }
+    bool unset = ram[LINE_END_UNSET_REGISTER - 0x4300] & 1;
+    ram[LINE_END_UNSET_REGISTER - 0x4300] = 0;
     int16_t x0, y0, x1, y1;
+    if (nargs <= 3 && unset) {
+        drawstate.line_x = rt_arg_opt_int(args, nargs, 0, 0);
+        drawstate.line_y = rt_arg_opt_int(args, nargs, 1, 0);
+        pen(args, nargs, 2);
+        ret_none(out, nout);
+        return;
+    }
     if (nargs <= 3) {
         // line(x1, y1, [col]) continues from the end of the previous line
         x0 = drawstate.line_x;
@@ -443,25 +461,37 @@ void p8_rrectfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t na
     rounded_rect(out, nout, args, nargs, true);
 }
 
+// a circle's radius: its whole part, and with 0x5f36's even circles, the pixel a fraction of .5 or more adds to the
+// circle's width and height
+typedef struct {
+    int16_t whole;
+    int16_t widen;
+} CircleRadius;
+
+static CircleRadius circle_radius(const rt_value* args, uint16_t nargs) {
+    fix32_t r = rt_arg_num(args, nargs, 2, fix32_from_int16(4));
+    return (CircleRadius){.whole = r.i, .widen = feature_on(FEATURE_EVEN_CIRCLES) && (r.f & 0x8000) ? 1 : 0};
+}
+
 void p8_circ(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
-    int16_t r = rt_arg_opt_int(args, nargs, 2, 4);
+    CircleRadius r = circle_radius(args, nargs);
     uint8_t color = pen(args, nargs, 3);
-    gfx_circle(x-drawstate.camera_x, y-drawstate.camera_y, r, color);
+    gfx_circle(x-drawstate.camera_x, y-drawstate.camera_y, r.whole, r.widen, color);
     ret_none(out, nout);
 }
 
 void p8_circfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
-    int16_t r = rt_arg_opt_int(args, nargs, 2, 4);
+    CircleRadius r = circle_radius(args, nargs);
     Pen p = pen_arg(args, nargs, 3);
     // a negative radius draws nothing, inverted or not
-    if (r < 0) {
+    if (r.whole < 0) {
         ret_none(out, nout);
         return;
     }
     if (p.inverted) inverted_begin();
-    gfx_circlefill(x-drawstate.camera_x, y-drawstate.camera_y, r, p.color);
+    gfx_circlefill(x-drawstate.camera_x, y-drawstate.camera_y, r.whole, r.widen, p.color);
     if (p.inverted) inverted_end(p.color);
     ret_none(out, nout);
 }
@@ -484,16 +514,19 @@ void p8_ovalfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nar
     ret_none(out, nout);
 }
 
+// Without coordinates print goes at the cursor, through the camera, and its \n goes back to the left margin.
 int32_t p8_print_cursor(const rt_value* args, uint16_t nargs) {
     // pico-8 prints any value, numbers and booleans included
     rt_value text = RT_NIL_V;
     rt_tostring(&text, rt_arg(args, nargs, 0));
-    // without coordinates, print at the cursor and move it to the next line
     uint8_t color = color_arg(args, nargs, 1, drawstate.pen_color);
-    PrintEnd end = _print((const char*)rt_str_data(text), rt_str_len(text), drawstate.cursor_x, drawstate.cursor_y, color);
-    drawstate.cursor_y = end.below;
+    int16_t cx = drawstate.camera_x, cy = drawstate.camera_y;
+    PrintEnd end = print_cart((const char*)rt_str_data(text), rt_str_len(text), drawstate.cursor_x - cx,
+                              drawstate.cursor_y - cy, ram[PRINT_MARGIN - 0x4300] - cx, color, PRINT_AT_CURSOR);
+    drawstate.cursor_x = end.x + cx;
+    drawstate.cursor_y = end.y + cy;
     rt_release(&text);
-    return RT_INT(end.right).num.bits;
+    return RT_INT(end.right + cx).num.bits;
 }
 
 int32_t p8_print_at(const rt_value* args, uint16_t nargs) {
@@ -502,14 +535,15 @@ int32_t p8_print_at(const rt_value* args, uint16_t nargs) {
     int16_t x = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t y = rt_arg_opt_int(args, nargs, 2, 0);
     uint8_t color = color_arg(args, nargs, 3, drawstate.pen_color);
-    PrintEnd end = _print((const char*)rt_str_data(text), rt_str_len(text),
-                          x-drawstate.camera_x, y-drawstate.camera_y, color);
-    // printing somewhere also moves the cursor and its left margin there, and the cursor under the text
-    drawstate.cursor_x = x;
-    drawstate.cursor_y = end.below + drawstate.camera_y;
+    int16_t cx = drawstate.camera_x, cy = drawstate.camera_y;
+    PrintEnd end = print_cart((const char*)rt_str_data(text), rt_str_len(text), x - cx, y - cy, x - cx, color,
+                              PRINT_PLACED);
+    // printing somewhere also moves the cursor and its left margin there
+    drawstate.cursor_x = end.x + cx;
+    drawstate.cursor_y = end.y + cy;
     ram[PRINT_MARGIN - 0x4300] = x;
     rt_release(&text);
-    return RT_INT(end.right + drawstate.camera_x).num.bits;
+    return RT_INT(end.right + cx).num.bits;
 }
 
 // gives where the text ended: its right edge, and the line below it, where the cursor now is
@@ -647,7 +681,11 @@ void p8_pset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 void p8_pget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0) - drawstate.camera_x;
     int16_t y = rt_arg_opt_int(args, nargs, 1, 0) - drawstate.camera_y;
-    // pixels outside the clip rectangle read as 0
+    if ((uint16_t)x >= SCREEN_WIDTH || (uint16_t)y >= SCREEN_HEIGHT) {
+        ret_int(out, nout, out_of_range(PGET_OUT_OF_RANGE));
+        return;
+    }
+    // pixels on the screen outside the clip rectangle read as 0, whatever reads off the screen give
     if (clipped(x, y)) {
         ret_int(out, nout, 0);
         return;
@@ -750,19 +788,25 @@ void p8_stop(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 
 // ---- input ----
 
-static int32_t buttons_mask(const uint8_t* pressed) {
+static uint8_t buttons_mask(const uint8_t* pressed) {
     uint8_t bitfield = 0;
     for (uint8_t i = 0; i < 6; i++) bitfield |= pressed[i] << i;
-    return RT_INT(bitfield).num.bits;
+    return bitfield;
 }
 
 static bool button_pressed(int16_t idx, int16_t player, const uint8_t* pressed) {
-    // there is only one player on this console; other players never have buttons held
-    return player == 0 && idx >= 0 && idx < BUTTON_COUNT && pressed[idx];
+    if (idx < 0 || idx >= BUTTON_COUNT) return false;
+    if (player == 0) return pressed[idx];
+    // this console has one player; the others hold only what the cart poked at 0x5f4c this frame, which btnp ignores
+    if (pressed != buttons || player < 0 || player >= PLAYER_COUNT) return false;
+    return ram[BUTTON_STATES + player - 0x4300] >> idx & 1;
 }
 
-int32_t p8_btn_mask(void) { return buttons_mask(buttons); }
-int32_t p8_btnp_mask(void) { return buttons_mask(buttons_frame); }
+// btn() also has the second player's buttons, in the next byte
+int32_t p8_btn_mask(void) {
+    return RT_INT(buttons_mask(buttons) | (ram[BUTTON_STATES + 1 - 0x4300] & 0x3f) << 8).num.bits;
+}
+int32_t p8_btnp_mask(void) { return RT_INT(buttons_mask(buttons_frame)).num.bits; }
 
 bool p8_btn_raw(int32_t idx, int32_t player) {
     return button_pressed(((fix32_t){.bits=idx}).i, ((fix32_t){.bits=player}).i, buttons);
@@ -954,6 +998,8 @@ void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
         case 32: ret_int(out, nout, mouse_read().x); return;
         case 33: ret_int(out, nout, mouse_read().y); return;
         case 34: ret_int(out, nout, mouse_read().buttons); return;
+        case 38: ret_int(out, nout, mouse_read().moved_x); return;
+        case 39: ret_int(out, nout, mouse_read().moved_y); return;
         // the wheel, which the d-pad mouse doesn't have
         case 36: ret_int(out, nout, 0); return;
         case 28: case 30:

@@ -152,6 +152,46 @@ static void draw_state_write(uint16_t addr, uint8_t value) {
     drawstate.fill_transparent = (fraction & 0x8000) != 0;
 }
 
+// The hardware state pico-8 shows from 0x5f44: the random number generator's state, its high word then its low one,
+// each little-endian, and then a byte of held buttons for each of 8 players. The engine keeps the first player's in
+// buttons[]; a cart can poke the others' too, which btn() sees until the next frame's input.
+#define RNG_STATE 0x5f44
+#define BUTTON_STATES 0x5f4c
+#define PLAYER_COUNT 8
+
+static bool hardware_held(uint16_t addr) {
+    return addr >= RNG_STATE && addr < BUTTON_STATES + PLAYER_COUNT;
+}
+
+static uint8_t hardware_read(uint16_t addr) {
+    if (addr >= BUTTON_STATES + 1) return ram[addr - 0x4300];
+    if (addr == BUTTON_STATES) {
+        uint8_t held = 0;
+        for (uint8_t i = 0; i < BUTTON_COUNT; i++) held |= (buttons[i] ? 1 : 0) << i;
+        return held;
+    }
+    rt_rng rng = rt_rng_state();
+    uint8_t i = addr - RNG_STATE;
+    return (i < 4 ? rng.hi >> (8 * i) : rng.lo >> (8 * (i - 4))) & 0xff;
+}
+
+static void hardware_write(uint16_t addr, uint8_t value) {
+    if (addr >= BUTTON_STATES + 1) {
+        ram[addr - 0x4300] = value;
+        return;
+    }
+    if (addr == BUTTON_STATES) {
+        for (uint8_t i = 0; i < BUTTON_COUNT; i++) buttons[i] = value >> i & 1;
+        return;
+    }
+    rt_rng rng = rt_rng_state();
+    uint8_t i = addr - RNG_STATE;
+    uint32_t* word = i < 4 ? &rng.hi : &rng.lo;
+    uint8_t shift = 8 * (i % 4);
+    *word = (*word & ~(0xffu << shift)) | (uint32_t)value << shift;
+    rt_rng_state_set(rng);
+}
+
 static CACHE_PROOF uint8_t mem_read(uint16_t addr) {
     if (addr < 0x2000) {
         const uint8_t* window = gfx_window;
@@ -177,6 +217,7 @@ static CACHE_PROOF uint8_t mem_read(uint16_t addr) {
     if (addr >= SCREEN_PALETTE && addr < SCREEN_PALETTE + 16) return screen_palette[addr - SCREEN_PALETTE];
     if (addr == SCREEN_MODE_REGISTER) return drawstate.screen_mode;
     if (draw_state_held(addr)) return draw_state_read(addr);
+    if (hardware_held(addr)) return hardware_read(addr);
     if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {
         return ram[addr - 0x4300];
     }
@@ -234,6 +275,10 @@ static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
     }
     if (draw_state_held(addr)) {
         draw_state_write(addr, value);
+        return;
+    }
+    if (hardware_held(addr)) {
+        hardware_write(addr, value);
         return;
     }
     if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {

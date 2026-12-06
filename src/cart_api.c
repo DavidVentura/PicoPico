@@ -662,12 +662,16 @@ void p8_camera(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
 // clip(x, y, w, h, [clip_previous]): in screen coordinates and kept on the screen; clip_previous narrows the
 // current rectangle to its overlap with this one
 void p8_clip(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    // the rectangle it replaces, as pico-8 gives it
-    rt_value previous[4] = {RT_INT(drawstate.clip.x0), RT_INT(drawstate.clip.y0),
-                            RT_INT(drawstate.clip.x1 - drawstate.clip.x0), RT_INT(drawstate.clip.y1 - drawstate.clip.y0)};
+    // the rectangle it replaces, as pico-8 gives it, which carts drawing in spans call clip() for many times a
+    // frame without wanting
+    if (nout != 0) {
+        rt_value previous[4] = {RT_INT(drawstate.clip.x0), RT_INT(drawstate.clip.y0),
+                                RT_INT(drawstate.clip.x1 - drawstate.clip.x0),
+                                RT_INT(drawstate.clip.y1 - drawstate.clip.y0)};
+        rt_return(out, nout, previous, 4);
+    }
     if (nargs == 0) {
         clip_reset();
-        rt_return(out, nout, previous, 4);
         return;
     }
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
@@ -675,7 +679,7 @@ void p8_clip(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     int16_t x0 = MAX(x, 0), y0 = MAX(y, 0);
     int16_t x1 = MIN(x + rt_arg_opt_int(args, nargs, 2, SCREEN_WIDTH), SCREEN_WIDTH);
     int16_t y1 = MIN(y + rt_arg_opt_int(args, nargs, 3, SCREEN_HEIGHT), SCREEN_HEIGHT);
-    if (rt_arg_opt_bool(args, nargs, 4, false)) {
+    if (nargs > 4 && rt_arg_opt_bool(args, nargs, 4, false)) {
         x0 = MAX(x0, drawstate.clip.x0);
         y0 = MAX(y0, drawstate.clip.y0);
         x1 = MIN(x1, drawstate.clip.x1);
@@ -683,7 +687,6 @@ void p8_clip(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     }
     // an empty rectangle keeps its corners together, so nothing is drawn
     clip_set(x0, y0, MAX(x1, x0), MAX(y1, y0));
-    rt_return(out, nout, previous, 4);
 }
 
 // sixtieths of a second, so a frame of either rate is a whole number of them

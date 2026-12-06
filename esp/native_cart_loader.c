@@ -110,6 +110,10 @@ static bool catalogue_entry(GameCart* cart, StoredCart* where) {
     ESP_ERROR_CHECK(esp_partition_read(carts_partition, at, &assets, sizeof(assets)));
     if (!image_offset_of((uint32_t)assets.name, where->offset, &header, &at)) return false;
     read_string(at, cart->name, sizeof(cart->name));
+    if (!image_offset_of((uint32_t)assets.author, where->offset, &header, &at)) return false;
+    read_string(at, cart->author, sizeof(cart->author));
+    if (!image_offset_of((uint32_t)assets.version, where->offset, &header, &at)) return false;
+    read_string(at, cart->version, sizeof(cart->version));
     if (!image_offset_of((uint32_t)assets.filename, where->offset, &header, &at)) return false;
     read_string(at, cart->filename, sizeof(cart->filename));
     for (uint8_t k = 0; k < CART_SECTION_COUNT; k++) {

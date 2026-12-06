@@ -165,6 +165,10 @@ static uint16_t list_first(uint16_t pos, uint16_t count) {
 
 typedef enum { TAB_CARTS, TAB_CATALOGUE } LauncherTab;
 
+static const char* list_heading(LauncherTab tab) {
+    return tab == TAB_CARTS ? "carts" : "catalogue";
+}
+
 // The list's part of the screen: the picture shows through it two shades darker, as if behind smoked glass, under the
 // tab's heading, whose arrows say left and right move to the other tab.
 static void list_frame(LauncherTab tab) {
@@ -177,9 +181,22 @@ static void list_frame(LauncherTab tab) {
     _print("\x16", 1, 1, LIST_TOP + 2, 6);
     if (tab == TAB_CARTS) _print("\x92", 1, 8, LIST_TOP + 2, 10);
     else _print("\x88", 1, 8, LIST_TOP + 2, 12);
-    launcher_text(tab == TAB_CARTS ? "carts" : "catalogue", 17, LIST_TOP + 2, 7);
+    launcher_text(list_heading(tab), 17, LIST_TOP + 2, 7);
     _print("\x17", 1, SCREEN_WIDTH - 5, LIST_TOP + 2, 6);
     gfx_line(0, LIST_TOP + 9, SCREEN_WIDTH - 1, LIST_TOP + 9, 6);
+}
+
+// The highlighted game's author and version, in the heading between the tab's name and its right arrow; with too
+// little room the author is cut, as the version is the shorter and tells games of one author apart.
+static void list_byline(LauncherTab tab, const char* author, const char* version) {
+    int16_t left = 17 + 4 * (int16_t)strlen(list_heading(tab)) + 8, right = SCREEN_WIDTH - 9;
+    int16_t version_len = strlen(version), gap = author[0] && version[0];
+    int16_t author_len = MIN((int16_t)strlen(author), MAX((right - left) / 4 - version_len - gap, 0));
+    char shown_author[CART_AUTHOR_MAX + 1];
+    snprintf(shown_author, sizeof(shown_author), "%.*s", author_len, author);
+    int16_t version_x = right - 4 * version_len;
+    launcher_text(version, version_x, LIST_TOP + 2, 13);
+    launcher_text(shown_author, version_x - 4 * (gap + author_len), LIST_TOP + 2, 6);
 }
 
 // a row: a cart's icon and the entry's name, and on the right what state it's in, if any; dim for an entry that
@@ -453,6 +470,7 @@ static StoreState launcher_catalogue(void) {
         gfx_cls(0);
         launcher_label(game->cover);
         list_frame(TAB_CATALOGUE);
+        list_byline(TAB_CATALOGUE, game->author, game->version);
         uint16_t first = list_first(pos, page->count);
         for (uint8_t i = 0; i < LAUNCHER_VISIBLE && first + i < page->count; i++) {
             uint8_t at = first + i;
@@ -588,6 +606,7 @@ static void launcher_carts_draw(const CartList* list, uint16_t highlighted) {
         launcher_label(NULL);
     }
     list_frame(TAB_CARTS);
+    list_byline(TAB_CARTS, shown->author, shown->version);
     uint16_t first = list_first(highlighted, list->count);
     for (uint16_t i = 0; i < LAUNCHER_VISIBLE && first + i < list->count; i++) {
         const GameCart* cart = listed_cart(list, first + i);

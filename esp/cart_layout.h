@@ -34,7 +34,7 @@
 #define CART_DIR_SIZE 0x1000
 #define CART_DIR_COPIES 2
 // identifies the image format, header and CartAssets included; bumped when either changes
-#define CART_MAGIC 0x33434350  // "PCC3"
+#define CART_MAGIC 0x34434350  // "PCC4"
 #define CART_DIR_MAGIC 0x34524944  // "DIR4"
 #ifndef CART_LAYOUT_LD
 // CART_ID_LEN

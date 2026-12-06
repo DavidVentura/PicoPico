@@ -77,11 +77,11 @@ static bool cart_listed(const char* id) {
     return false;
 }
 
-// the name the menu lists an installed cart by
-static const char* listed_name(const char* id) {
+// an installed cart as the menu has it
+static const GameCart* listed_cart_by_id(const char* id) {
     assert(cart_catalogue_init());
     for (uint16_t i = 0; i < cart_count(); i++) {
-        if (strcmp(cart_at(i)->id, id) == 0) return cart_at(i)->name;
+        if (strcmp(cart_at(i)->id, id) == 0) return cart_at(i);
     }
     abort();
 }
@@ -157,6 +157,8 @@ static StoreState page_state(const char* magic, const char* game, uint32_t size,
     at += put(page + at, 1, 1);
     at += put_field(page + at, game);
     at += put_field(page + at, "a game");
+    at += put_field(page + at, "by someone");
+    at += put_field(page + at, "1.2");
     at += put(page + at, size, 4);
     at += put(page + at, 0, 2);
     at += put(page + at, count, 1);
@@ -170,6 +172,7 @@ static StoreState page_state(const char* magic, const char* game, uint32_t size,
     StoreState state = read.state;
     if (state == STORE_READY) {
         assert(read.count == 1 && read.games[0].cart_count == count && strcmp(read.games[0].id, game) == 0);
+        assert(strcmp(read.games[0].author, "by someone") == 0 && strcmp(read.games[0].version, "1.2") == 0);
         store_page_free(&read);
     }
     // cut short anywhere, it's refused
@@ -179,20 +182,21 @@ static StoreState page_state(const char* magic, const char* game, uint32_t size,
 
 static void pages_that_dont_read(void) {
     PageCart whole[] = {{"part", 100, 80}, {"game", 50, 40}};
-    assert(page_state("PCP4", "game", 150, whole, 2) == STORE_READY);
-    // a page of the format before games
+    assert(page_state("PCP5", "game", 150, whole, 2) == STORE_READY);
+    // a page of a format before this one
     assert(page_state("PCP2", "game", 150, whole, 2) == STORE_FAILED);
+    assert(page_state("PCP4", "game", 150, whole, 2) == STORE_FAILED);
     // sizes that don't add up to the game's
-    assert(page_state("PCP4", "game", 151, whole, 2) == STORE_FAILED);
+    assert(page_state("PCP5", "game", 151, whole, 2) == STORE_FAILED);
     // the entry, which goes in last, isn't last
     PageCart entry_first[] = {{"game", 50, 40}, {"part", 100, 80}};
-    assert(page_state("PCP4", "game", 150, entry_first, 2) == STORE_FAILED);
+    assert(page_state("PCP5", "game", 150, entry_first, 2) == STORE_FAILED);
     // no carts, a cart twice, a cart mapping more than its file
-    assert(page_state("PCP4", "game", 0, NULL, 0) == STORE_FAILED);
+    assert(page_state("PCP5", "game", 0, NULL, 0) == STORE_FAILED);
     PageCart twice[] = {{"game", 50, 40}, {"game", 50, 40}};
-    assert(page_state("PCP4", "game", 100, twice, 2) == STORE_FAILED);
+    assert(page_state("PCP5", "game", 100, twice, 2) == STORE_FAILED);
     PageCart too_big[] = {{"game", 50, 60}};
-    assert(page_state("PCP4", "game", 50, too_big, 1) == STORE_FAILED);
+    assert(page_state("PCP5", "game", 50, too_big, 1) == STORE_FAILED);
 }
 
 int main(void) {
@@ -230,10 +234,15 @@ int main(void) {
             assert(progress_done == game->size && progress_total == game->size);
             assert(store_installed(game) == INSTALLED_CURRENT && cart_listed(game->id) && menu_lists(game->id));
             assert(carts_stored(game->id) == game->cart_count);
-            // listed by the same name once it's in: its title, the first line's comment, or its id without one
-            assert(strcmp(listed_name(game->id), game->name) == 0);
-            named += strcmp(game->id, "celeste") == 0 && strcmp(game->name, "~celeste~") == 0;
-            named += strcmp(game->id, "hello_world") == 0 && strcmp(game->name, "hello_world") == 0;
+            // shown the same once it's in: the label's title and author, the code's first two lines' comments, or its
+            // id without a title
+            const GameCart* listed = listed_cart_by_id(game->id);
+            assert(strcmp(listed->name, game->name) == 0 && strcmp(listed->author, game->author) == 0 &&
+                   strcmp(listed->version, game->version) == 0);
+            named += strcmp(game->id, "celeste") == 0 && strcmp(game->name, "~celeste~") == 0 &&
+                     strcmp(game->author, "matt thorson + noel berry") == 0 && game->version[0] == 0;
+            named += strcmp(game->id, "hello_world") == 0 && strcmp(game->name, "hello_world") == 0 &&
+                     game->author[0] == 0;
             // the parts are there for load(), but the menu lists the game once
             for (uint8_t k = 0; k + 1 < game->cart_count; k++) {
                 assert(cart_listed(game->carts[k].id) && !menu_lists(game->carts[k].id));

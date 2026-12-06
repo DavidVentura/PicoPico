@@ -5,7 +5,7 @@
 // A cart for a console that loads carts into RAM, as scripts/cart_file.py --loaded makes it: this header, the
 // image, then the words to relocate and the imports to fill in.
 
-#define CART_LOADED_MAGIC 0x314C4350  // "PCL1"
+#define CART_LOADED_MAGIC 0x324C4350  // "PCL2"
 
 typedef struct {
     uint32_t magic;

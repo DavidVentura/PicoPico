@@ -11,8 +11,9 @@
 #define CATALOGUE_CART_LIMIT (1024 * 1024)
 #define CATALOGUE_FIELD_LEN 32
 
-_Static_assert(STORE_ID_MAX == CATALOGUE_FIELD_LEN && STORE_NAME_MAX == CATALOGUE_FIELD_LEN,
-               "a cart's id and name fill their fields with room for the NUL");
+_Static_assert(STORE_ID_MAX == CATALOGUE_FIELD_LEN && STORE_NAME_MAX == CATALOGUE_FIELD_LEN &&
+                   STORE_AUTHOR_MAX == CATALOGUE_FIELD_LEN && STORE_VERSION_MAX == CATALOGUE_FIELD_LEN,
+               "a cart's id, name, author and version fill their fields with room for the NUL");
 _Static_assert(STORE_ID_MAX == CART_ID_LEN, "catalogue ids are cart store ids");
 
 // Reads a downloaded file front to back; any read past its end, or of a field that doesn't hold what it should,
@@ -177,7 +178,7 @@ StorePage catalogue_page_read(const uint8_t* data, uint32_t size) {
     StorePage page = {0};
     Reader r = {.data = data, .size = size};
     uint8_t count = 0;
-    if (read_magic(&r, "PCP4")) {
+    if (read_magic(&r, "PCP5")) {
         read_link(&r, page.prev);
         read_link(&r, page.next);
         count = read_uint(&r, 1);
@@ -188,6 +189,8 @@ StorePage catalogue_page_read(const uint8_t* data, uint32_t size) {
         StoreGame* game = &page.games[page.count++];
         read_field(&r, game->id);
         read_field(&r, game->name);
+        read_field(&r, game->author);
+        read_field(&r, game->version);
         game->size = read_uint(&r, 4);
         game->cover = read_cover(&r);
         if (game->id[0] == 0) r.bad = true;

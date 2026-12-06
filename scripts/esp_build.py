@@ -5,17 +5,19 @@ variant of the firmware for scripts/bench_board.py to compare.
 
 DIR/project is the snapshot and DIR/project/build the build: the working tree as it is, lua-but-worse's included, or
 with --ref the repository at COMMIT and lua-but-worse at the commit it records there. Later runs with the same DIR
-rebuild incrementally. FILE is a patch against the repository, as git diff writes
-it, applied to the snapshot only. CARTS is a directory of .p8 carts, copied in; each --entry is one of them that
-starts a game, built in with the parts it loads (EXTRA_CARTS). GAMES is all, or the ids of the games to build carts
-for separated by commas (ESP_GAMES); CACHE is the compiler's cache, kept on disk across builds and variants. Both
-are required, as leaving either out makes a build slow. It prints the build's CART_ABI.
+rebuild incrementally. FILE is a patch against the repository, as git diff writes it, applied to the snapshot only.
+CARTS is a directory of .p8 carts, copied in with their BBS listings; each --entry is one of them that starts a
+game, built in with the parts it loads (EXTRA_CARTS). GAMES is all, or the ids of the games to build carts for
+separated by commas (ESP_GAMES); CACHE is the compiler's cache, kept on disk across builds and variants. Both are
+required, as leaving either out makes a build slow. It prints the build's CART_ABI.
 """
 import argparse
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+from bbs_listing import LISTING_SUFFIX
 
 REPO = Path(__file__).resolve().parent.parent
 IDF_IMAGE = "espressif/idf:v6.0.1"
@@ -57,7 +59,8 @@ def snapshot(project: Path, ref: str | None, carts: Path, patch: Path | None):
                        check=True)
     extra = project / "extra"
     extra.mkdir(exist_ok=True)
-    for cart in carts.glob("*.p8"):
+    # with what the BBS lists them by, which names their games (scripts/bbs_listing.py)
+    for cart in [*carts.glob("*.p8"), *carts.glob(f"*{LISTING_SUFFIX}")]:
         (extra / cart.name).write_bytes(cart.read_bytes())
     if patch:
         subprocess.run(["patch", "-p1", "--forward", "-d", str(project), "-i", str(patch.resolve())], check=True)

@@ -7,16 +7,17 @@ listed by name, a page at a time; each page links to its neighbours, and the ind
 page each starting letter is on. Links are relative to the catalogue's directory. Integers are little-endian:
 
     <abi>/index.bin     "PCI2"  u16 count  link first
-    <abi>/page-<n>.bin  "PCP4"  link prev  link next  u8 count
-                        {id[32]  name[32]  u32 size  u16 cover_len  cover[cover_len]
+    <abi>/page-<n>.bin  "PCP5"  link prev  link next  u8 count
+                        {id[32]  name[32]  author[32]  version[32]  u32 size  u16 cover_len  cover[cover_len]
                          u8 carts  {id[32]  u32 size  u32 image_size  u32 crc32} * carts} * count
     <abi>/<id>.cart     a cart file, as scripts/cart_file.py makes it
 
 where count is of games, a game's id is its entry's (the cart it starts from) and its size all its cart files'
 together, its carts are listed in the order they install, the parts first and the entry last, a cart's size is
 its file's and image_size the part of it the console maps (its header's), a link is u8 length and its characters
-(length 0 for none), ids and names are NUL-padded, a name is the entry's title in P8SCII or, for a cart without
-one, its id (scripts/compile_native_carts.py), and a cover is the entry's label, 128x128, two pixels to a byte
+(length 0 for none), ids, names, authors and versions are NUL-padded, the name, author and version are what the
+console's menu shows of the entry, in P8SCII (scripts/compile_native_carts.py), empty for what the entry doesn't say,
+and a cover is the entry's label, 128x128, two pixels to a byte
 (the left one in the low nibble), zlib-compressed; cover_len 0 for a game without a label.
 
 A build is the ESP's (its carts linked for the console's flash) or a PC's (cart_file.py --loaded, for that
@@ -31,6 +32,7 @@ import http.server
 import re
 import struct
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 
 PICOPICO = Path(__file__).resolve().parent.parent
@@ -45,7 +47,7 @@ def layout_constant(name: str) -> int:
     return int(re.search(rf"#define {name} (0x[0-9A-Fa-f]+|\d+)", header).group(1), 0)
 
 
-LOADED_MAGIC = 0x314C4350  # "PCL1", scripts/cart_file.py --loaded
+LOADED_MAGIC = 0x324C4350  # "PCL2", scripts/cart_file.py --loaded
 
 
 # the ABI this build's console has and where its cart files are: an ESP build's vector script records its ABI,
@@ -116,7 +118,19 @@ def cart_file(cart_dir: Path, cart_id: str, abi: int) -> bytes:
     return data
 
 
-def game_entry(name: bytes, game: list[str], files: dict[str, bytes], image: bytes) -> bytes:
+@dataclass(frozen=True)
+class Listed:
+    """What the console's menu shows of a game, which scripts/compile_native_carts.py writes next to its entry's C."""
+    name: bytes
+    author: bytes
+    version: bytes
+
+    @staticmethod
+    def read(native: Path, entry: str) -> "Listed":
+        return Listed(*((native / f"{entry}.{part}").read_bytes() for part in ("name", "author", "version")))
+
+
+def game_entry(listed: Listed, game: list[str], files: dict[str, bytes], image: bytes) -> bytes:
     """A game as a page lists it."""
     carts = b""
     for cart_id in game:
@@ -125,7 +139,8 @@ def game_entry(name: bytes, game: list[str], files: dict[str, bytes], image: byt
         carts += field(cart_id.encode()) + struct.pack("<III", len(data), image_size, zlib.crc32(data))
     size = sum(len(files[f"{cart_id}.cart"]) for cart_id in game)
     assert len(game) < 256, f"{game[-1]}: too many carts for one game"
-    return field(game[-1].encode()) + field(name) + struct.pack("<IH", size, len(image)) + image + bytes([len(game)]) + carts
+    return (field(game[-1].encode()) + field(listed.name) + field(listed.author) + field(listed.version) +
+            struct.pack("<IH", size, len(image)) + image + bytes([len(game)]) + carts)
 
 
 def catalogue(build: Path) -> tuple[str, dict[str, bytes], int]:
@@ -138,17 +153,16 @@ def catalogue(build: Path) -> tuple[str, dict[str, bytes], int]:
         for cart_id in game:
             files[f"{cart_id}.cart"] = cart_file(cart_dir, cart_id, abi)
         entry = game[-1]
-        # listed by the name the console's menu lists it by once it's installed
-        name = (native / f"{entry}.name").read_bytes()
-        games.append((name, game, cover((native / f"{entry}.label").read_bytes())))
-    # as the console sorts its own list: ignoring case, which in P8SCII is only ASCII's
-    games.sort(key=lambda g: g[0].lower())
+        # listed as the console's menu lists it once it's installed
+        games.append((Listed.read(native, entry), game, cover((native / f"{entry}.label").read_bytes())))
+    # by name, as the console sorts its own list: ignoring case, which in P8SCII is only ASCII's
+    games.sort(key=lambda g: g[0].name.lower())
     pages = [games[i:i + PAGE_SIZE] for i in range(0, len(games), PAGE_SIZE)] or [[]]
     for n, page in enumerate(pages):
-        body = b"PCP4" + link(page_name(n - 1) if n > 0 else None) + link(page_name(n + 1) if n + 1 < len(pages) else None)
+        body = b"PCP5" + link(page_name(n - 1) if n > 0 else None) + link(page_name(n + 1) if n + 1 < len(pages) else None)
         body += bytes([len(page)])
-        for name, game, image in page:
-            body += game_entry(name, game, files, image)
+        for listed, game, image in page:
+            body += game_entry(listed, game, files, image)
         files[page_name(n)] = body
     files["index.bin"] = b"PCI2" + struct.pack("<H", len(games)) + link(page_name(0))
     return f"{abi:08x}", files, len(games)

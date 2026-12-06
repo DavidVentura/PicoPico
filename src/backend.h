@@ -81,6 +81,8 @@ void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZ
 // which install and go together. Backends without one have nothing to offer (STORE_UNSUPPORTED).
 #define STORE_ID_MAX 32
 #define STORE_NAME_MAX 32
+#define STORE_AUTHOR_MAX 32
+#define STORE_VERSION_MAX 32
 // pages are reached through links the catalogue gives, relative to its directory
 #define STORE_LINK_MAX 64
 // a cover is the game's first cart's label at the size the menu shows it, two pixels to a byte
@@ -96,7 +98,10 @@ typedef struct {
 typedef struct {
     // the id of the cart the game starts from, its entry
     char id[STORE_ID_MAX + 1];
+    // as the menu shows the game once it's installed (CartAssets)
     char name[STORE_NAME_MAX + 1];
+    char author[STORE_AUTHOR_MAX + 1];
+    char version[STORE_VERSION_MAX + 1];
     // all its carts' files together
     uint32_t size;
     // NULL for a game without a label; the page it came with owns it

@@ -7,6 +7,8 @@
 // and repeats, and decoding a few KB when a cart starts is quick. A short one reads as zeros past its end.
 
 #define CART_NAME_MAX 32
+#define CART_AUTHOR_MAX 32
+#define CART_VERSION_MAX 16
 #define CART_FILENAME_MAX 64
 
 typedef struct {
@@ -26,8 +28,11 @@ typedef enum {
 } CartSectionKind;
 
 typedef struct {
-    // what the menu shows
+    // what the menu shows: the game's name, by whom and which version of it, P8SCII; author and version are empty
+    // for a cart that doesn't say
     const char* name;
+    const char* author;
+    const char* version;
     // what load(), reload() and ls() call it
     const char* filename;
     CartSection sections[CART_SECTION_COUNT];

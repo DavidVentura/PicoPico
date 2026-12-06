@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import resource
 import signal
 import sys
@@ -9,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from bbs_listing import BbsListing, read_listing
 from games import loads_json
 from to_c import LUA_HEADER, cart_identifier, cart_sections, process_cart
 
@@ -81,14 +83,45 @@ def c_string(text: bytes) -> str:
     return '"' + "".join(chr(b) if 0x20 <= b < 0x7f and b not in b'"\\?' else f"\\{b:03o}" for b in text) + '"'
 
 
-# the characters a line of pico-8's cartridge label holds; a title longer than that is cut there as the label cuts it
+# the characters a line of pico-8's cartridge label holds; a title longer than that is cut there as the label cuts it,
+# and the console's own fields are as long
 LABEL_LINE_CHARS = 31
+# a version as the console shows it, after the author
+VERSION_CHARS = 15
 
 
 @dataclass(frozen=True)
-class Named:
-    # P8SCII, as pico-8 prints it: lowercase letters are its capitals and uppercase ones its small capitals
-    text: bytes
+class Labelled:
+    """A version the BBS lists the cart with, added to its post's title in its own: "1.2" of "Slimeclimb 1.2"."""
+    text: str
+
+
+@dataclass(frozen=True)
+class Revision:
+    """The upload of the cart the BBS has, for a cart listed with no version of its own: mot_taxi-7's 7."""
+    number: int
+
+
+Version = Labelled | Revision
+
+
+@dataclass(frozen=True)
+class Bbs:
+    """What the BBS lists the cart by (scripts/bbs_listing.py)."""
+    name: str
+    author: str
+    version: Version
+
+
+@dataclass(frozen=True)
+class CodeComment:
+    """The two lines of text pico-8 draws on the cart's label, P8SCII as pico-8 prints it: lowercase letters are its
+    capitals and uppercase ones its small capitals. Empty for a line it draws nothing on; not both."""
+    title: bytes
+    author: bytes
+
+    def __post_init__(self):
+        assert self.title or self.author, "a cart whose label has neither line is Untitled"
 
 
 @dataclass(frozen=True)
@@ -96,44 +129,98 @@ class Untitled:
     pass
 
 
-Title = Named | Untitled
+CartInfo = Bbs | CodeComment | Untitled
+
+# a version added to a title: "1.2", "v1.4.3", "(v1.4.3)"
+VERSION_SUFFIX = re.compile(r"\(?(v?[0-9]+(?:\.[0-9]+)*[a-z]?)\)?", re.IGNORECASE)
 
 
-def cart_title(lua: str) -> Title:
-    """The title pico-8 draws on the cart's label: the first line of its code when that's a comment, without the
-    "--" and one space after it. pico-8 looks at that line only, so a title on a later line, or a comment indented
-    on the first, is none; nor is a comment of nothing but spaces, which draws nothing."""
-    first = lua.split("\n", 1)[0]
-    if not first.startswith("--"):
-        return Untitled()
-    text = first[2:].removeprefix(" ")
+def bbs_info(listing: BbsListing) -> Bbs:
+    """The cart's name is its post's title; the cart's own title adds the version to that, when it has one. A post
+    titled in characters pico-8 has none for names it by the cart's own title, which splore lists it by."""
+    try:
+        p8scii.encode(listing.thread)
+    except ValueError:
+        return Bbs(listing.title, listing.author, Revision(listing.lid.revision))
+    extends = listing.title.casefold().startswith(listing.thread.casefold())
+    version = VERSION_SUFFIX.fullmatch(listing.title[len(listing.thread):].strip(" ")) if extends else None
+    if version is None:
+        return Bbs(listing.thread, listing.author, Revision(listing.lid.revision))
+    return Bbs(listing.thread, listing.author, Labelled(version.group(1)))
+
+
+def label_line(line: str) -> bytes:
+    """What pico-8 draws on the label for a line of code: a comment without the "--" and one space after it. A line
+    that isn't a comment draws nothing, nor does an indented one or a comment of nothing but spaces."""
+    if not line.startswith("--"):
+        return b""
+    text = line[2:].removeprefix(" ")
     if text.strip(" ") == "":
-        return Untitled()
+        return b""
     encoded = p8scii.encode(text)
     if 0 in encoded:
-        raise ValueError(f"the title {text!r} holds a NUL, which ends a C string")
-    return Named(encoded[:LABEL_LINE_CHARS])
+        raise ValueError(f"the label line {text!r} holds a NUL, which ends a C string")
+    return encoded[:LABEL_LINE_CHARS]
 
 
-def shown_name(title: Title, cart_id: str) -> bytes:
-    """What the console's menu and its catalogue list a game as: its title, or its id for a cart without one."""
-    match title:
-        case Named(text):
-            return text
+def code_comment(lua: str) -> CodeComment | Untitled:
+    """The title and author pico-8 0.2.7 draws on the label when it saves a .p8.png: the code's first line and its
+    second, each on its own. It skips no blank lines, so a title on the second line is drawn where the author goes."""
+    lines = lua.split("\n", 2)
+    title, author = label_line(lines[0]), label_line(lines[1]) if len(lines) > 1 else b""
+    if not title and not author:
+        return Untitled()
+    return CodeComment(title, author)
+
+
+def bbs_text(text: str) -> bytes:
+    """The BBS's text in P8SCII, cases swapped so it reads as it does on the BBS: pico-8's capitals are its lowercase
+    letters, as pasting into pico-8 swaps them."""
+    encoded = p8scii.encode(text.swapcase())
+    if 0 in encoded:
+        raise ValueError(f"{text!r} holds a NUL, which ends a C string")
+    return encoded
+
+
+@dataclass(frozen=True)
+class Shown:
+    """What the console's menu and its catalogue show of a game, in P8SCII; empty for what it has none of."""
+    name: bytes
+    author: bytes
+    version: bytes
+
+
+def shown(info: CartInfo, cart_id: str) -> Shown:
+    """The name is the BBS's, or the label's title, or else the cart's id."""
+    match info:
+        case Bbs(name, author, Labelled(text)):
+            return Shown(bbs_text(name)[:LABEL_LINE_CHARS], bbs_text(author)[:LABEL_LINE_CHARS],
+                         bbs_text(text)[:VERSION_CHARS])
+        case Bbs(name, author, Revision(number)):
+            return Shown(bbs_text(name)[:LABEL_LINE_CHARS], bbs_text(author)[:LABEL_LINE_CHARS], f"#{number}".encode())
+        case CodeComment(title, author):
+            return Shown(title or cart_id.encode(), author, b"")
         case Untitled():
-            return cart_id.encode()
+            return Shown(cart_id.encode(), b"", b"")
 
 
-def cart_shown_name(cart: Path) -> bytes:
-    return shown_name(cart_title(cart_lua(cart)), cart_identifier(cart))
+def cart_info(cart: Path) -> CartInfo:
+    listing = read_listing(cart)
+    if listing is not None:
+        return bbs_info(listing)
+    return code_comment(cart_lua(cart))
+
+
+def cart_shown(cart: Path) -> Shown:
+    return shown(cart_info(cart), cart_identifier(cart))
 
 
 def cart_assets(cart: Path) -> str:
     """The cart's assets as C, after its code: a CartAssets named cart_assets that the image header points at."""
     assets = process_cart(cart_identifier(cart), cart.read_bytes())
-    name, filename = cart_shown_name(cart), cart.name.encode()
-    if len(name) > 32 or len(filename) > 64:
-        sys.exit(f"{cart}: name or file name too long for CartAssets (CART_NAME_MAX, CART_FILENAME_MAX)")
+    listed, filename = cart_shown(cart), cart.name.encode()
+    if len(filename) > 64:
+        sys.exit(f"{cart}: file name too long for CartAssets (CART_FILENAME_MAX)")
     sections = {"CART_GFX": assets.gfx, "CART_GFF": assets.gff, "CART_MAP": assets.map, "CART_SOUND": assets.sound,
                 "CART_LABEL": assets.label}
     out = ["", "// ---- assets ----", '#include "cart_assets.h"']
@@ -144,7 +231,9 @@ def cart_assets(cart: Path) -> str:
         out.append(c_bytes(array, packed))
         fields.append(f"        [{kind}] = {{{array}, {len(packed)}, {len(data)}}},")
     out += ["const CartAssets cart_assets = {",
-            f"    .name = {c_string(name)},",
+            f"    .name = {c_string(listed.name)},",
+            f"    .author = {c_string(listed.author)},",
+            f"    .version = {c_string(listed.version)},",
             f"    .filename = {c_string(filename)},",
             "    .sections = {", *fields, "    },", "};", ""]
     return "\n".join(out)
@@ -182,8 +271,11 @@ def main():
         # the label alone, as the cart packs it, for catalogues to show before a cart is downloaded
         label = process_cart(cart_identifier(cart), cart.read_bytes()).label
         write_if_changed(out.with_suffix('.label'), zlib.compress(label, 9) if label else b'')
-        # and the name the menu lists it by, for catalogues to list the game by before it's installed
-        write_if_changed(out.with_suffix('.name'), cart_shown_name(cart))
+        # and what the menu shows of it, for catalogues to list the game by before it's installed
+        listed = cart_shown(cart)
+        write_if_changed(out.with_suffix('.name'), listed.name)
+        write_if_changed(out.with_suffix('.author'), listed.author)
+        write_if_changed(out.with_suffix('.version'), listed.version)
         print(f'{cart} -> {out}', file=sys.stderr)
 
 

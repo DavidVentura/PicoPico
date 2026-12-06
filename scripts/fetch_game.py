@@ -1,7 +1,8 @@
 # /// script
 # dependencies = ["pillow"]
 # ///
-"""Fetches the parts of a game that its entry's directory lacks from the PICO-8 BBS, as .p8 files next to it.
+"""Fetches the parts of a game that its entry's directory lacks from the PICO-8 BBS, as .p8 files next to it, and
+what the BBS lists the game by.
 
   uv run scripts/fetch_game.py CART
 
@@ -10,11 +11,16 @@ scan finds them; each "#id" or "#id-version" that finds no cart is downloaded an
 carts it names are looked for in turn. A name of a file, such as "level.p8", can't be fetched and is reported, as
 is an id the BBS doesn't have; either makes the exit status 1. Configure and build never fetch.
 
+An entry named as the BBS names a cart, id-version.p8, gets its listing (its post's title, its own title and its
+author) saved next to it as id-version.bbs.json (scripts/bbs_listing.py), unless it's there already; the console
+lists the game by it. An entry so named that the BBS doesn't have is reported likewise.
+
 The BBS serves an id's latest version without saying which it is, so the version is the highest one
 carts.lexaloffle.com has, if its image is the same as the one served; otherwise the cart is saved as id.p8.
 """
 import argparse
 import enum
+import html.parser
 import io
 import itertools
 import re
@@ -27,6 +33,7 @@ from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bbs_listing import BbsListing, Lid, listing_path  # noqa: E402
 from games import reach  # noqa: E402
 from to_c import cart_name_stem  # noqa: E402
 
@@ -115,6 +122,89 @@ def download(name: BbsName, get: Get) -> Download | None:
     return Download(name.cart_id if version is None else f"{name.cart_id}-{version}", data)
 
 
+def info_url(lid: Lid) -> str:
+    return f"https://www.lexaloffle.com/bbs/cpost_lister3.php?nfo=1&lid={lid}"
+
+
+def thread_url(lid: Lid) -> str:
+    return f"https://www.lexaloffle.com/bbs/?pid={lid}"
+
+
+@dataclass(frozen=True)
+class CartInfo:
+    """The BBS's info on a cart, as splore asks for it: "key:value" lines."""
+    lid: Lid
+    title: str
+    author: str
+
+    @staticmethod
+    def parse(url: str, body: bytes) -> "CartInfo | None":
+        """None for a cart the BBS doesn't have, which it answers with empty fields."""
+        fields = {}
+        for line in body.decode("utf-8").splitlines():
+            key, colon, value = line.partition(":")
+            if not colon or key in fields:
+                raise FetchError(f"{url}: {line!r} is not a field of a cart's info")
+            fields[key] = value
+        if not {"lid", "title", "author"} <= set(fields):
+            raise FetchError(f"{url}: no lid, title and author in {sorted(fields)}")
+        if fields["lid"] == "":
+            return None
+        lid = Lid.parse(fields["lid"])
+        if lid is None:
+            raise FetchError(f"{url}: {fields['lid']!r} is not a BBS lid")
+        return CartInfo(lid, fields["title"], fields["author"])
+
+
+class ThreadPage(html.parser.HTMLParser):
+    """The title of the post a cart's page shows, and the carts it plays."""
+
+    def __init__(self):
+        super().__init__()
+        self.title: str | None = None
+        self.players: set[str] = set()
+
+    def handle_starttag(self, tag, attrs):
+        found = dict(attrs)
+        if tag == "meta" and found.get("property") == "og:title":
+            self.title = found.get("content")
+        element = found.get("id") or ""
+        if element.startswith("cart_player_"):
+            self.players.add(element.removeprefix("cart_player_"))
+
+
+def thread_title(url: str, body: bytes, lid: Lid) -> str:
+    """The title of the post the cart is in. The BBS answers a cart it has no post for with its front page, whose
+    players are other carts'; a post shows the cart's latest revision, which may not be this one."""
+    page = ThreadPage()
+    page.feed(body.decode("utf-8"))
+    page.close()
+    played = {found.cart_id for found in map(Lid.parse, page.players) if found is not None}
+    if lid.cart_id not in played:
+        raise FetchError(f"{url}: no post with {lid.cart_id} in it")
+    if page.title is None:
+        raise FetchError(f"{url}: the post has no title")
+    return page.title
+
+
+def bbs_listing(lid: Lid, get: Get) -> BbsListing | None:
+    """What the BBS lists the cart by; None if it has no such cart."""
+    url = info_url(lid)
+    body = get(url)
+    if body is None:
+        raise FetchError(f"{url}: not found")
+    info = CartInfo.parse(url, body)
+    if info is None:
+        return None
+    if info.lid != lid:
+        raise FetchError(f"{url}: the BBS answered with {info.lid}")
+    url = thread_url(lid)
+    body = get(url)
+    if body is None:
+        raise FetchError(f"{url}: not found")
+    return BbsListing(lid, thread_title(url, body, lid), info.title, info.author)
+
+
 class Reason(enum.Enum):
     NOT_BBS_ID = "is no BBS id (#id), so it can't be fetched"
     NOT_ON_BBS = "is not on the BBS"
@@ -130,6 +220,19 @@ class Missing:
 class Fetched:
     saved: tuple[Path, ...]
     missing: tuple[Missing, ...]
+
+
+def fetch_listing(entry: Path, get: Get) -> Fetched:
+    """The entry's listing, saved next to it, for an entry the BBS names and that has none yet."""
+    lid = Lid.parse(entry.stem)
+    path = listing_path(entry)
+    if lid is None or path.exists():
+        return Fetched((), ())
+    listing = bbs_listing(lid, get)
+    if listing is None:
+        return Fetched((), (Missing(f"#{lid}".encode(), Reason.NOT_ON_BBS),))
+    path.write_text(listing.to_json(), encoding="utf-8")
+    return Fetched((path,), ())
 
 
 def fetch_game(entry: Path, get: Get, convert: Convert) -> Fetched:
@@ -192,9 +295,12 @@ def main():
         return to_p8(Image.open(io.BytesIO(png)))
 
     try:
-        fetched = fetch_game(entry_p8(args.cart, convert), http_get, convert)
+        entry = entry_p8(args.cart, convert)
+        listed = fetch_listing(entry, http_get)
+        parts = fetch_game(entry, http_get, convert)
     except FetchError as error:
         sys.exit(f"fetch_game.py: {error}")
+    fetched = Fetched(listed.saved + parts.saved, listed.missing + parts.missing)
     for path in fetched.saved:
         print(f"fetched {path}")
     for missing in fetched.missing:

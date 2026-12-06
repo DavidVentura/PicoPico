@@ -32,12 +32,19 @@ function(native_cart_sources out_var cart)
 	set(cart_c ${GENERATED_DIR}/native/${cart_id}.c)
 	# the carts its load() and reload() can name, which games_manifest makes its game of
 	set(cart_loads ${GENERATED_DIR}/native/${cart_id}.loads)
+	# what the BBS lists it by, which names it when it was fetched (scripts/bbs_listing.py); one fetched later
+	# changes the cart's directory, which cart_games watches, so it's found then
+	string(REGEX REPLACE "\\.p8$" ".bbs.json" cart_listing ${cart_path})
+	set(listing_deps)
+	if(EXISTS ${cart_listing})
+		set(listing_deps ${cart_listing})
+	endif()
 	add_custom_command(
 		OUTPUT ${cart_c} ${cart_loads}
 		COMMAND ${PYTHON3} scripts/compile_native_carts.py --out-dir ${GENERATED_DIR}/native --cache ${CMAKE_BINARY_DIR}/lbw ${CHECKED_KINDS_FLAG} ${cart}
 		WORKING_DIRECTORY ${PICOPICO_DIR}
-		DEPENDS ${cart_path} ${PICOPICO_DIR}/scripts/compile_native_carts.py ${PICOPICO_DIR}/scripts/to_c.py
-			${PICOPICO_DIR}/scripts/games.py ${LBW_COMPILER_DEPS}
+		DEPENDS ${cart_path} ${listing_deps} ${PICOPICO_DIR}/scripts/compile_native_carts.py ${PICOPICO_DIR}/scripts/to_c.py
+			${PICOPICO_DIR}/scripts/bbs_listing.py ${PICOPICO_DIR}/scripts/games.py ${LBW_COMPILER_DEPS}
 		)
 	set(${out_var} ${cart_c} PARENT_SCOPE)
 endfunction()

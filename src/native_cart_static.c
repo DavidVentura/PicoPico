@@ -24,6 +24,8 @@ bool cart_catalogue_init(void) {
         // linked in, a cart has nothing to be installed with; each is started by its id, a game of its own
         snprintf(c->game, sizeof(c->game), "%s", s->id);
         snprintf(c->name, sizeof(c->name), "%s", s->assets->name);
+        snprintf(c->author, sizeof(c->author), "%s", s->assets->author);
+        snprintf(c->version, sizeof(c->version), "%s", s->assets->version);
         snprintf(c->filename, sizeof(c->filename), "%s", s->assets->filename);
         for (uint8_t k = 0; k < CART_SECTION_COUNT; k++) c->section_len[k] = s->assets->sections[k].len;
         // linked against these very headers

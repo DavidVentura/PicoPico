@@ -7,7 +7,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import fetch_game  # noqa: E402
-from fetch_game import BbsName, FetchError, Missing, Reason, latest_url, version_url  # noqa: E402
+from bbs_listing import BbsListing, Lid, read_listing  # noqa: E402
+from fetch_game import BbsName, FetchError, Missing, Reason, info_url, latest_url, thread_url, version_url  # noqa: E402
 
 CART_TEXT = "pico-8 cartridge // http://www.pico-8.com\nversion 41\n__lua__\n{lua}\n"
 
@@ -160,6 +161,91 @@ class FetchGame(unittest.TestCase):
         entry.write_text("edited")
         with self.assertRaises(FetchError):
             fetch_game.entry_p8(png, fake_convert)
+
+
+def info(lid: str, title: str, author: str) -> bytes:
+    """The BBS's info on a cart, shaped as it answers."""
+    fields = {"lid": lid, "mid": lid.rpartition("-")[0], "title": title, "author": author, "ts": "2026-11-23 14:04:47",
+              "catsub": "1794"}
+    return "".join(f"{key}:{value}\n" for key, value in fields.items()).encode()
+
+
+# the BBS's info on a cart it doesn't have
+NO_INFO = b"lid:\nmid:gone\ntitle:\nauthor:\nts:\ncatsub:0\n"
+
+
+def thread(title: str, *players: str) -> bytes:
+    """A post's page, as far as its title and the carts it plays."""
+    divs = "".join(f'<div id="cart_player_{lid}" style="overflow:hidden;"></div>' for lid in players)
+    return (f'<html><head><title>{title}</title><meta charset="utf-8"/>\n<meta property="og:title"\n'
+            f'          content="{title}"/></head><body>{divs}</body></html>').encode()
+
+
+class Listing(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.dir = Path(self.temporary.name)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_the_post_s_title_and_the_cart_s_info(self):
+        lid = Lid("uppercasserole_slimeclimb", 2)
+        bbs = {info_url(lid): info("uppercasserole_slimeclimb-2", "Slimeclimb 1.2", "uppercasserole"),
+               thread_url(lid): thread("Slimeclimb", "uppercasserole_slimeclimb-2")}
+        self.assertEqual(fetch_game.bbs_listing(lid, bbs.get),
+                         BbsListing(lid, "Slimeclimb", "Slimeclimb 1.2", "uppercasserole"))
+
+    def test_html_in_the_title_is_read_as_the_page_shows_it(self):
+        lid = Lid("mot_pool", 23)
+        bbs = {info_url(lid): info("mot_pool-23", "Pool", "Mot"),
+               thread_url(lid): thread("Mot&#039;s 8-Ball Pool", "mot_pool-23")}
+        self.assertEqual(fetch_game.bbs_listing(lid, bbs.get).thread, "Mot's 8-Ball Pool")
+
+    def test_an_older_revision_is_in_the_post_of_the_latest(self):
+        lid = Lid("mot_taxi", 5)
+        bbs = {info_url(lid): info("mot_taxi-5", "Whiplash Taxi Co", "Mot"),
+               thread_url(lid): thread("Whiplash Taxi Co", "mot_taxi-7")}
+        self.assertEqual(fetch_game.bbs_listing(lid, bbs.get).lid, lid)
+
+    def test_a_cart_the_bbs_doesn_t_have(self):
+        lid = Lid("gone", 3)
+        self.assertIsNone(fetch_game.bbs_listing(lid, {info_url(lid): NO_INFO}.get))
+
+    def test_pages_that_aren_t_the_cart_s(self):
+        lid = Lid("mot_airpicogame", 3)
+        answer = info("mot_airpicogame-3", "mot_airpicogame", "Mot")
+        # a cart in no post gets the front page, playing others
+        for page in (thread("Lexaloffle BBS", "intoruins-7"), thread("Lexaloffle BBS")):
+            with self.assertRaises(FetchError):
+                fetch_game.bbs_listing(lid, {info_url(lid): answer, thread_url(lid): page}.get)
+        # info on another revision than asked, or not shaped as info
+        for body in (info("mot_airpicogame-4", "t", "a"), b"<html>busy</html>", b"lid:x-1\ntitle:t\n"):
+            with self.assertRaises(FetchError):
+                fetch_game.bbs_listing(lid, {info_url(lid): body}.get)
+
+    def test_saved_next_to_an_entry_the_bbs_names_once(self):
+        entry = write_cart(self.dir, "mot_taxi-7.p8", "")
+        lid = Lid("mot_taxi", 7)
+        pages = {info_url(lid): info("mot_taxi-7", "Whiplash Taxi Co", "Mot"),
+                 thread_url(lid): thread("Whiplash Taxi Co", "mot_taxi-7")}
+        fetched = fetch_game.fetch_listing(entry, pages.get)
+        self.assertEqual(fetched, fetch_game.Fetched((self.dir / "mot_taxi-7.bbs.json",), ()))
+        self.assertEqual(read_listing(entry), BbsListing(lid, "Whiplash Taxi Co", "Whiplash Taxi Co", "Mot"))
+        # kept, so not fetched again
+        asked = []
+        self.assertEqual(fetch_game.fetch_listing(entry, lambda url: asked.append(url)), fetch_game.Fetched((), ()))
+        self.assertEqual(asked, [])
+
+    def test_entries_the_bbs_doesn_t_name_or_have(self):
+        asked = []
+        local = write_cart(self.dir, "celeste.p8", "")
+        self.assertEqual(fetch_game.fetch_listing(local, lambda url: asked.append(url)), fetch_game.Fetched((), ()))
+        self.assertEqual(asked, [])
+        gone = write_cart(self.dir, "gone-3.p8", "")
+        fetched = fetch_game.fetch_listing(gone, {info_url(Lid("gone", 3)): NO_INFO}.get)
+        self.assertEqual(fetched, fetch_game.Fetched((), (Missing(b"#gone-3", Reason.NOT_ON_BBS),)))
+        self.assertIsNone(read_listing(gone))
 
 
 if __name__ == "__main__":

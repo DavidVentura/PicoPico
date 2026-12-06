@@ -23,6 +23,8 @@ typedef struct {
     // there for load()
     char game[CART_ID_MAX + 1];
     char name[CART_NAME_MAX + 1];
+    char author[CART_AUTHOR_MAX + 1];
+    char version[CART_VERSION_MAX + 1];
     char filename[CART_FILENAME_MAX + 1];
     uint16_t section_len[CART_SECTION_COUNT];
     // built against this firmware's console API; outdated carts are listed but don't run

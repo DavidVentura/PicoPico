@@ -130,7 +130,7 @@ def gaps(offsets: list[int], unit: int) -> bytes:
     return bytes(out)
 
 
-LOADED_MAGIC = 0x314C4350  # "PCL1"
+LOADED_MAGIC = 0x324C4350  # "PCL2"
 # per machine: the word size, whether relocations carry their addend (RELA) or find it in place (REL), and
 # which types are the cart's own pointers and which take a symbol's address
 LOADED_MACHINES = {

@@ -55,9 +55,15 @@ static bool catalogue_entry(const uint8_t* file, uint32_t size, GameCart* entry,
     const uint8_t* image = file + sizeof(header);
     CartAssets assets;
     memcpy(&assets, image + header.assets, sizeof(assets));
-    uintptr_t name = (uintptr_t)assets.name, filename = (uintptr_t)assets.filename;
-    if (!in_image(name, 1, &header) || !in_image(filename, 1, &header)) return false;
+    uintptr_t name = (uintptr_t)assets.name, author = (uintptr_t)assets.author, version = (uintptr_t)assets.version;
+    uintptr_t filename = (uintptr_t)assets.filename;
+    if (!in_image(name, 1, &header) || !in_image(author, 1, &header) || !in_image(version, 1, &header) ||
+        !in_image(filename, 1, &header)) {
+        return false;
+    }
     read_string(image, name, &header, entry->name, sizeof(entry->name));
+    read_string(image, author, &header, entry->author, sizeof(entry->author));
+    read_string(image, version, &header, entry->version, sizeof(entry->version));
     read_string(image, filename, &header, entry->filename, sizeof(entry->filename));
     for (uint8_t k = 0; k < CART_SECTION_COUNT; k++) {
         const CartSection* section = &assets.sections[k];

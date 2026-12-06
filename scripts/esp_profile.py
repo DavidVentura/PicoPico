@@ -192,6 +192,9 @@ def instrument_source(source: str, headers: str, config: BuildConfig) -> str:
     for name in (*BOUNDARIES, *constructors):
         if not re.search(r'\b' + name + r'\s*\(', source):
             continue
+        # a helper the header defines inline is compiled into the cart, so there is no call into the runtime to time
+        if re.search(r'^static inline[^;{}]*\b' + name + r'\s*\(', headers, re.M):
+            continue
         prototype = re.search(r'^([\w \t*]+?)\b' + name + r'\s*\(([^;{}]*)\)\s*;', headers, re.M)
         if prototype is None:
             raise ProfileError(f'no declaration for runtime boundary {name}')
@@ -326,7 +329,7 @@ def capture_profile(args):
             if args.perf:
                 port.write(b'perf on\n')
             if args.install:
-                install(port, args.manifest.parent / f'{manifest.config.cart}_prof.cart', log)
+                install(port, [(args.manifest.parent / f'{manifest.config.cart}_prof.cart', f'{manifest.config.cart}_prof')], log)
                 if not any(' installed at ' in line for line in log):
                     raise ProfileError('profiling cart installation failed')
             if args.start:

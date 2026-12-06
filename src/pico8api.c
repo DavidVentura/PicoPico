@@ -224,10 +224,12 @@ void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
 // ((x-1/2)/a)^2 + (y/b)^2 <= 1, as the steep region rounds to the nearest column. Rows are found one from the next
 // with each rule's slack kept in integers, so a row costs the columns it gives up rather than a square root.
 typedef struct {
-    int64_t a2, b2;
-    int32_t b, x, y;
+    int32_t x, y;
     // 4a^2b^2 less each rule's left side, scaled by 4a^2b^2; the rule holds while its slack isn't negative
     int64_t flat, steep;
+    // what each slack gains as x steps in and loses as y steps out, which change by 8b^2 and 8a^2 a step; the
+    // board's core has no 64-bit multiply, so a step adds instead
+    int64_t flat_in, steep_in, flat_out, steep_out, step_b, step_a;
 } OvalRows;
 
 static uint32_t isqrt64(uint64_t n) {
@@ -245,33 +247,43 @@ static uint32_t isqrt64(uint64_t n) {
     return (uint32_t)root;
 }
 
-static void oval_slack(OvalRows* r) {
-    int64_t whole = 4 * r->a2 * r->b2, x = r->x, y = r->y;
-    r->flat = whole - 4 * x * x * r->b2 - r->a2 * (2 * y - 1) * (2 * y - 1);
-    r->steep = whole - (2 * x - 1) * (2 * x - 1) * r->b2 - 4 * r->a2 * y * y;
-}
-
-// the rows from row y on, y no further out than b; the one division and square roots are here, once an oval
+// the rows from row y on, y no further out than b; past the middle row the reach of the first is worked out with
+// square roots, the oval's only division
 static OvalRows oval_rows(int32_t a, int32_t b, int32_t y) {
-    OvalRows r = {.a2 = (int64_t)a * a, .b2 = (int64_t)b * b, .b = b, .x = a, .y = y};
-    if (b > 0) {
-        uint64_t b2 = (uint64_t)r.b2, a2 = (uint64_t)r.a2;
+    int64_t a2 = (int64_t)a * a, b2 = (int64_t)b * b;
+    int64_t x = a;
+    if (y > 0) {
         uint64_t odd = (uint64_t)(2 * y - 1) * (uint64_t)(2 * y - 1);
-        uint32_t flat = isqrt64(a2 * (4 * b2 - odd) / (4 * b2));
-        uint32_t steep = (isqrt64(4 * a2 * (b2 - (uint64_t)y * y) / b2) + 1) / 2;
-        r.x = (int32_t)MAX(flat, steep);
+        uint32_t flat = isqrt64((uint64_t)a2 * (4 * (uint64_t)b2 - odd) / (4 * (uint64_t)b2));
+        uint32_t steep = (isqrt64(4 * (uint64_t)a2 * ((uint64_t)b2 - (uint64_t)y * y) / (uint64_t)b2) + 1) / 2;
+        x = MAX(flat, steep);
     }
-    oval_slack(&r);
-    return r;
+    int64_t whole = 4 * a2 * b2;
+    return (OvalRows){
+        .x = (int32_t)x,
+        .y = y,
+        .flat = whole - 4 * x * x * b2 - a2 * (2 * y - 1) * (2 * y - 1),
+        .steep = whole - (2 * x - 1) * (2 * x - 1) * b2 - 4 * a2 * y * y,
+        .flat_in = 4 * b2 * (2 * x - 1),
+        .steep_in = 8 * b2 * (x - 1),
+        .flat_out = 8 * a2 * y,
+        .steep_out = 4 * a2 * (2 * y + 1),
+        .step_b = 8 * b2,
+        .step_a = 8 * a2,
+    };
 }
 
 static void oval_next_row(OvalRows* r) {
-    r->flat -= 8 * r->a2 * r->y;
-    r->steep -= 4 * r->a2 * (2 * r->y + 1);
+    r->flat -= r->flat_out;
+    r->steep -= r->steep_out;
+    r->flat_out += r->step_a;
+    r->steep_out += r->step_a;
     r->y++;
     while (r->x > 0 && r->flat < 0 && r->steep < 0) {
-        r->flat += 4 * r->b2 * (2 * r->x - 1);
-        r->steep += 8 * r->b2 * (r->x - 1);
+        r->flat += r->flat_in;
+        r->steep += r->steep_in;
+        r->flat_in -= r->step_b;
+        r->steep_in -= r->step_b;
         r->x--;
     }
 }

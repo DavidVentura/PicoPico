@@ -805,13 +805,28 @@ void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const palidx_t col
     int32_t first = MAX((x_major ? clip.x0 : clip.y0) - major0, 0);
     int32_t last = MIN((x_major ? clip.x1 : clip.y1) - 1 - major0, length);
     int64_t minor_low = (int64_t)(x_major ? clip.y0 : clip.x0) << 16;
+    if (inverting || drawstate.fill_pattern != 0 || (drawstate.fill_value & FILL_SECONDARY_GLOBALLY)) {
+        for (int32_t t = first; t <= last; t++) {
+            int64_t position = start + t * step;
+            if (position <= minor_low) continue;
+            int16_t major = (int16_t)(major0 + t);
+            int16_t minor = (int16_t)(position >> 16);
+            if (x_major) shape_pixel(major, minor, color);
+            else shape_pixel(minor, major, color);
+        }
+        return;
+    }
+    // without a pattern every pixel is the same color, and the walk already keeps the longer axis inside the clip
+    uint8_t c = pal_map[color];
+    int16_t minor_high = x_major ? clip.y1 : clip.x1;
     for (int32_t t = first; t <= last; t++) {
         int64_t position = start + t * step;
         if (position <= minor_low) continue;
         int16_t major = (int16_t)(major0 + t);
         int16_t minor = (int16_t)(position >> 16);
-        if (x_major) shape_pixel(major, minor, color);
-        else shape_pixel(minor, major, color);
+        if (minor >= minor_high) continue;
+        if (x_major) plot(major, minor, c);
+        else plot(minor, major, c);
     }
 }
 

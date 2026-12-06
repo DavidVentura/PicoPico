@@ -553,6 +553,33 @@ static void check_patterned_spans(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// a line without a pattern draws what it does through shape_pixel: here the secondary palette maps every color to
+// itself, which sends the line down shape_pixel's path while drawing the same colors
+static void check_plain_lines(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    srand(17);
+    palidx_t plain[sizeof(frontbuffer)];
+    for (uint16_t trial = 0; trial < 4000; trial++) {
+        random_draw_state();
+        drawstate.fill_pattern = 0;
+        drawstate.fill_value = 0;
+        int16_t x0 = rand() % 300 - 86, y0 = rand() % 300 - 86, x1 = rand() % 300 - 86, y1 = rand() % 300 - 86;
+        if (rand() % 4 == 0) x1 = x0;
+        palidx_t color = rand() % 16;
+        memset(frontbuffer, rand() % 256, sizeof(frontbuffer));
+        palidx_t before[sizeof(frontbuffer)];
+        memcpy(before, frontbuffer, sizeof(frontbuffer));
+        gfx_line(x0, y0, x1, y1, color);
+        memcpy(plain, frontbuffer, sizeof(frontbuffer));
+        memcpy(frontbuffer, before, sizeof(frontbuffer));
+        for (uint8_t c = 0; c < 16; c++) mem_write(0x5f60 + c, c);
+        drawstate.fill_value = FILL_SECONDARY_GLOBALLY;
+        gfx_line(x0, y0, x1, y1, color);
+        assert(memcmp(plain, frontbuffer, sizeof(frontbuffer)) == 0);
+    }
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
 // tline's row path draws exactly what the general line does: every direction, clip, wrap, offset, camera and
 // pattern, over random positions and steps, both ways along the row
 static void check_tline_rows(void) {
@@ -932,6 +959,7 @@ int main(void) {
     check_frame_schedule();
     check_fast_sprites();
     check_patterned_spans();
+    check_plain_lines();
     check_tline_rows();
     check_tline_lines();
     check_sprite_tricks();

@@ -9,6 +9,7 @@
 #include "esp_log.h"
 
 #include "ili9340.h"
+#include "cores.h"
 
 #define TAG "ILI9340"
 #define	_DEBUG_ 0
@@ -86,7 +87,7 @@ void spi_master_init(TFT_t * dev, gpio_num_t GPIO_MOSI, gpio_num_t GPIO_SCLK, gp
         .flags = 0,
         // on put_buffer's core: an ISR on the other core can still be leaving the last strip's interrupt when
         // put_buffer, woken by its result, releases the bus, and the driver then reads the released device
-        .isr_cpu_id = ESP_INTR_CPU_AFFINITY_1,
+        .isr_cpu_id = ESP_INTR_CPU_AFFINITY_0 + SYSTEM_CORE,
 	};
 
 	ret = spi_bus_initialize(LCD_HOST, &buscfg, SPI_DMA_CH_AUTO );

@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = Path(__file__).with_name('esp_profile_runtime.h')
 BOUNDARIES = (
-    'rt_table_new', 'rt_get_site', 'rt_setindex_site', 'rt_tonumber_arith',
+    'rt_table_new', 'rt_tonumber_arith',
     'rt_incref_obj', 'rt_decref_obj', 'rt_rawget', 'rt_rawset', 'rt_rawlen', 'rt_std_sin', 'rt_std_cos',
     'rt_all_next', 'rt_std_add', 'rt_call', 'rt_return', 'rt_closure_static', 'rt_get', 'rt_setindex',
     'rt_next', 'rt_box_decref', 'rt_box_incref', 'rt_std_all', 'rt_std_rnd',

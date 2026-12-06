@@ -40,6 +40,13 @@
 //   heap                    print the used heap blocks by size class, internal and PSRAM, with the largest of each,
 //                           then the runtime's pool and table placement (rt_debug_pool) and what its pools and the
 //                           heap handed out since the cart started (rt_debug_heap_use), then "heap end"
+//   crash                   print what the last panic left in esp/crash_record.c's record, kept across the reboot:
+//                             crash boots-since N | reason R | description D | task NAME core C | elf SHA
+//                             crash cart ID PAGE_OFFSET ticks T     (only when a cart was loaded)
+//                             crash regs pc .. ps .. exccause .. excvaddr .. sar .. lbeg .. lend .. lcount ..
+//                             crash a A0..A15
+//                             crash backtrace complete|corrupted|continues PC:SP...
+//                           then "crash end"; "crash none" when there's no record (scripts/esp_console.py decodes it)
 //   tasks                   print each task: "task NAME core C prio P stack-free B", then "tasks end"
 //   ping                    answers "pong": scripts/esp_console.py sends it after changing the baud rate, until the
 //                           console answers at the new rate
@@ -692,6 +699,10 @@ static void console_command(char* line) {
         console_held = 0;
         console_pulse_polls = 0;
         portEXIT_CRITICAL(&console_mux);
+        return;
+    }
+    if (strcmp(line, "crash") == 0) {
+        crash_record_print();
         return;
     }
     if (strcmp(line, "tasks") == 0) {

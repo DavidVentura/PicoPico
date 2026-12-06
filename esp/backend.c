@@ -210,6 +210,7 @@ bool inflate_exact(const uint8_t* packed, size_t packed_len, uint8_t* out, size_
 #include "network.c"
 #include "catalogue.c"
 #include "store.c"
+#include "crash_record.c"
 #include "debug_console.c"
 
 static void speaker_pin(gpio_num_t pin, bool inverted, bool playing) {

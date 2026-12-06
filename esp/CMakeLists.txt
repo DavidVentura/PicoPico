@@ -1,4 +1,4 @@
-set(requires esp_timer esp_psram driver esp_driver_i2s esp_driver_spi esp_driver_gpio esp_driver_uart esp_driver_ledc esp_wifi esp_netif esp_event lwip esp_http_server spi_flash log esp_mm esp_partition hal heap nvs_flash)
+set(requires esp_timer esp_psram driver esp_driver_i2s esp_driver_spi esp_driver_gpio esp_driver_uart esp_driver_ledc esp_wifi esp_netif esp_event lwip esp_http_server spi_flash log esp_mm esp_partition hal heap nvs_flash esp_app_format)
 if(CMAKE_BUILD_EARLY_EXPANSION)
     # IDF first evaluates this file in script mode only to collect requirements; custom commands aren't allowed there
     idf_component_register(REQUIRES ${requires})
@@ -36,6 +36,8 @@ idf_component_register(SRCS "hello_world_main.c" "native_cart_loader.c" "cart_st
 target_compile_options(${COMPONENT_LIB} PRIVATE -std=gnu11)
 # nothing in the firmware calls the vector; the loader only reads its ABI word
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-u cart_vector")
+# esp/crash_record.c keeps what the panic handler reports, for after the reboot
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
 
 set(cart_ld ${CMAKE_CURRENT_BINARY_DIR}/cart.ld)
 add_custom_command(OUTPUT ${cart_ld}

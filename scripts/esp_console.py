@@ -7,6 +7,8 @@ Each argument is a command sent as one line, except:
                     from the sampled call stacks, each function's time with and without its callees, the call tree
                     and the hottest call chains;
                     with --detail FUNCTION, also that function's hot source lines and instructions
+  crash             prints the crash record the console kept from its last panic (esp/crash_record.c), decoded
+                    against --build's ELFs (scripts/crash_report.py)
   install FILE [GAME]
                     sends a cart file (scripts/cart_file.py) to the console's cart store, named after the file, as
                     a cart of the game GAME (by default its own; scripts/install_game.py installs a whole game)
@@ -22,6 +24,7 @@ from pathlib import Path
 
 import serial
 
+from crash_report import ElfMismatch, parse_crash, report_lines
 from profile_stacks import (
     ProfileDump,
     StackEnd,
@@ -199,6 +202,30 @@ def send_cart(port: serial.Serial, path: Path, game: str, log: list[str]) -> boo
     return result.startswith(f"install: {path.stem} installed")
 
 
+def crash(port: serial.Serial, build: Path):
+    port.write(b"crash\n")
+    lines: list[str] = []
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        line = port.readline().decode("utf-8", "replace").strip()
+        if line == "crash end":
+            break
+        # other tasks keep logging while the record prints
+        if line.startswith("crash "):
+            lines.append(line)
+            print(line)
+    else:
+        raise SystemExit("crash: the console stopped before \"crash end\"")
+    record = parse_crash(lines)
+    if record is None:
+        print("no crash recorded")
+        return
+    try:
+        print("\n".join(report_lines(record, build)))
+    except ElfMismatch as e:
+        print(f"crash: not decoded: {e}")
+
+
 def write_png(path: str, width: int, height: int, raw: bytes):
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -254,7 +281,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port", default="/dev/ttyUSB0")
     p.add_argument("--reset", action="store_true", help="reset the board first")
-    p.add_argument("--build", type=Path, default=Path("build"), help="the firmware build, for profile's symbols")
+    p.add_argument("--build", type=Path, default=Path("build"), help="the firmware build, for profile's and crash's symbols")
     p.add_argument("--detail", action="append", default=[], help="a firmware function to break down by line")
     p.add_argument("commands", nargs="*")
     args = p.parse_args()
@@ -267,6 +294,9 @@ def main():
             continue
         if command.startswith("profile "):
             profile(port, float(command.split()[1]), log, args.build, args.detail)
+            continue
+        if command == "crash":
+            crash(port, args.build)
             continue
         if command.startswith("shot "):
             save_shot(port, command.split()[1])

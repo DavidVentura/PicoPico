@@ -33,6 +33,7 @@ void _main(void *pvParameters) {
 
 void app_main(void)
 {
+    crash_record_boot();
     esp_chip_info_t chip_info;
     esp_chip_info(&chip_info);
     uint32_t flash_size;

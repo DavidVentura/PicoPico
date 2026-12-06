@@ -488,6 +488,42 @@ static void check_sprite_tricks(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// a random draw palette and transparency, camera, clip and fill pattern, which the sprite tests draw under
+static void random_draw_state(void) {
+    for (uint8_t c = 0; c < 16; c++) mem_write(0x5f00 + c, rand() % 2 ? c | (c == 0 ? 0x10 : 0) : rand() % 0x20);
+    drawstate.camera_x = rand() % 40 - 20;
+    drawstate.camera_y = rand() % 40 - 20;
+    drawstate.clip = (ClipBounds){rand() % 64, rand() % 64, 64 + rand() % 65, 64 + rand() % 65};
+    bool patterned = rand() % 4 == 0;
+    drawstate.fill_pattern = patterned ? rand() : 0;
+    drawstate.fill_value = (int32_t)((uint32_t)drawstate.fill_pattern << 16 | (patterned ? FILL_SPRITES : 0));
+    drawstate.fill_transparent = rand() % 2;
+}
+
+// the 8x8 sprite path draws exactly what the general one does at that size, from the sheet or upper memory
+static void check_fast_sprites(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    srand(11);
+    for (uint16_t i = 0; i < 128 * 128; i++) graphics.game.sprite_data[i] = rand() % 16;
+    for (uint32_t a = 0x8000; a < 0x10000; a++) mem_write(a, rand() % 256);
+    palidx_t general[sizeof(frontbuffer)];
+    for (uint16_t trial = 0; trial < 4000; trial++) {
+        random_draw_state();
+        mem_write(0x5f54, rand() % 4 == 0 ? 0x80 : 0x00);
+        uint16_t sx = rand() % 121, sy = rand() % 121;
+        int16_t x = rand() % 160 - 16, y = rand() % 160 - 16;
+        memset(frontbuffer, rand() % 256, sizeof(frontbuffer));
+        memcpy(general, frontbuffer, sizeof(frontbuffer));
+        _fast_render(&graphics.game, sx, sy, x, y);
+        palidx_t fast[sizeof(frontbuffer)];
+        memcpy(fast, frontbuffer, sizeof(frontbuffer));
+        memcpy(frontbuffer, general, sizeof(frontbuffer));
+        _render(&graphics.game, sx, sy, x, y, -1, false, false, __ONE, __ONE);
+        assert(memcmp(fast, frontbuffer, sizeof(frontbuffer)) == 0);
+    }
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
 // tline's row path draws exactly what the general line does: every direction, clip, wrap, offset, camera and
 // pattern, over random positions and steps, both ways along the row
 static void check_tline_rows(void) {
@@ -865,6 +901,7 @@ int main(void) {
     check_line_pixels();
     check_shape_default_color_keeps_secondary();
     check_frame_schedule();
+    check_fast_sprites();
     check_tline_rows();
     check_tline_lines();
     check_sprite_tricks();

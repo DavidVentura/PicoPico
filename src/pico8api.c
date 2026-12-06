@@ -1009,10 +1009,36 @@ static inline __attribute__((always_inline)) uint8_t sheet_pixel(const uint8_t* 
 
 static inline __attribute__((always_inline)) void fast_render_rows(const uint8_t* unpacked, const uint8_t* packed, const uint8_t lut[16],
         uint16_t sx, uint16_t sy, int16_t dx, int16_t dy, int16_t xmin, int16_t xmax, int16_t ymin, int16_t ymax) {
+    // fillp's sprite flag is read once here: inside the loop every store to the screen could have changed it
+    if (drawstate.fill_value & FILL_SPRITES) {
+        for (int16_t y = ymin; y < ymax; y++) {
+            for (int16_t x = xmin; x < xmax; x++) {
+                uint8_t c = lut[sheet_pixel(unpacked, packed, sx + x, sy + y)];
+                if (c != SPRITE_TRANSPARENT) plot_secondary(dx + x, dy + y, c);
+            }
+        }
+        return;
+    }
     for (int16_t y = ymin; y < ymax; y++) {
-        for (int16_t x = xmin; x < xmax; x++) {
+        uint8_t* row = &draw_target[(dy + y) * SCREEN_WIDTH / 2];
+        int16_t x = xmin;
+        // odd x is a byte's high nibble; after it, the sprite's pixels go into the screen's bytes in pairs
+        if ((dx + x) & 1) {
             uint8_t c = lut[sheet_pixel(unpacked, packed, sx + x, sy + y)];
-            if (c != SPRITE_TRANSPARENT) sprite_plot(dx + x, dy + y, c);
+            if (c != SPRITE_TRANSPARENT) plot(dx + x, dy + y, c);
+            x++;
+        }
+        for (; x + 1 < xmax; x += 2) {
+            uint8_t left = lut[sheet_pixel(unpacked, packed, sx + x, sy + y)];
+            uint8_t right = lut[sheet_pixel(unpacked, packed, sx + x + 1, sy + y)];
+            uint8_t* b = &row[(dx + x) / 2];
+            if (left != SPRITE_TRANSPARENT && right != SPRITE_TRANSPARENT) *b = left | right << 4;
+            else if (left != SPRITE_TRANSPARENT) *b = (*b & 0xf0) | left;
+            else if (right != SPRITE_TRANSPARENT) *b = (*b & 0x0f) | right << 4;
+        }
+        if (x < xmax) {
+            uint8_t c = lut[sheet_pixel(unpacked, packed, sx + x, sy + y)];
+            if (c != SPRITE_TRANSPARENT) plot(dx + x, dy + y, c);
         }
     }
 }

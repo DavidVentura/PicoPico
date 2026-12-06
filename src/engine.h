@@ -11,10 +11,9 @@
 // pico-8's btn(6): opens the pause menu
 #define BTN_IDX_PAUSE 	6
 
-void render(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int paletteIdx, bool flip_x, bool flip_y);
 void gfx_rrect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, palidx_t color, bool fill);
 void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_t sh, int16_t dx, int16_t dy, int16_t dw, int16_t dh, bool flip_x, bool flip_y);
-void render_many(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int paletteIdx, bool flip_x, bool flip_y, fix32_t width, fix32_t height);
+void render_many(Spritesheet* s, int16_t n, int16_t x0, int16_t y0, int paletteIdx, bool flip_x, bool flip_y, fix32_t width, fix32_t height);
 inline void _fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0);
 void reset_transparency();
 void palettes_reset(void);

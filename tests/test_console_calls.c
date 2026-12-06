@@ -501,7 +501,7 @@ static void check_sprite_tricks(void) {
     graphics.game.sprite_data[1] = 3;
     drawstate.fill_pattern = 0x8000;
     drawstate.fill_value = (int32_t)(0x8000u << 16 | 0x4000);
-    render(&graphics.game, 0, 0, 0, -1, false, false);
+    render_many(&graphics.game, 0, 0, 0, -1, false, false, __ONE, __ONE);
     assert(get_pixel(0, 0) == 8 && get_pixel(1, 0) == 7);
     drawstate.fill_pattern = 0;
     drawstate.fill_value = 0;
@@ -622,19 +622,20 @@ static void stretched_reference(Spritesheet* s, int16_t sx, int16_t sy, int16_t 
                                 int16_t dw, int16_t dh, bool flip_x, bool flip_y) {
     if (dw < 0) { dx += dw; dw = -dw; flip_x = !flip_x; }
     if (dh < 0) { dy += dh; dh = -dh; flip_y = !flip_y; }
-    if (sw <= 0 || sh <= 0 || dw == 0 || dh == 0) return;
+    if (sw <= 0 || sh <= 0 || dw == 0 || dh == 0 || sw > 128 || sh > 128) return;
     uint32_t step_x = ((uint32_t)sw << 16) / dw, step_y = ((uint32_t)sh << 16) / dh;
     const uint8_t* lut = draw_colors();
     const uint8_t* packed = sprite_source_packed(s);
+    int16_t mirror_x = MAX(sx, 0) + MIN(sx + sw, 128) - 1, mirror_y = MAX(sy, 0) + MIN(sy + sh, 128) - 1;
     for (int16_t y = 0; y < dh; y++) {
-        int16_t j = stretched_source(y, step_y);
-        int16_t src_y = sy + (flip_y ? sh - 1 - j : j);
+        int16_t src_y = sy + stretched_source(y, step_y);
         for (int16_t x = 0; x < dw; x++) {
-            int16_t i = stretched_source(x, step_x);
-            int16_t src_x = sx + (flip_x ? sw - 1 - i : i);
+            int16_t src_x = sx + stretched_source(x, step_x);
             int16_t px = dx + x - drawstate.camera_x, py = dy + y - drawstate.camera_y;
             if (src_x < 0 || src_x >= 128 || src_y < 0 || src_y >= 128 || clipped(px, py)) continue;
-            uint8_t c = lut[sheet_pixel(s->sprite_data, packed, src_x, src_y)];
+            // a flip mirrors the part of the source on the sheet
+            uint8_t c = lut[sheet_pixel(s->sprite_data, packed, flip_x ? mirror_x - src_x : src_x,
+                                        flip_y ? mirror_y - src_y : src_y)];
             if (c != SPRITE_TRANSPARENT) sprite_plot(px, py, c);
         }
     }

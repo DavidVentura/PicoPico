@@ -293,28 +293,43 @@ void p8_mset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     ret_none(out, nout);
 }
 
+// pico-8 keeps flags for the sheet's 256 sprites, in bits 0-7: any other sprite number or bit reads none and sets
+// nothing
+static bool flag_sprite(int16_t n) {
+    return n >= 0 && n <= 255;
+}
+
+static bool flag_bit(int16_t bit) {
+    return bit >= 0 && bit <= 7;
+}
+
 void p8_fget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint8_t flags = graphics.game.flags[rt_arg_opt_int(args, nargs, 0, 0) & 0xFF];
+    int16_t n = rt_arg_opt_int(args, nargs, 0, 0);
+    uint8_t flags = flag_sprite(n) ? graphics.game.flags[n] : 0;
     if (nargs < 2) {
         ret_int(out, nout, flags);
         return;
     }
-    uint8_t bit = rt_arg_int(args, nargs, 1);
-    ret_value(out, nout, RT_BOOL_V(flags & (1 << bit)));
+    int16_t bit = rt_arg_int(args, nargs, 1);
+    ret_value(out, nout, RT_BOOL_V(flag_bit(bit) && (flags >> bit & 1)));
 }
 
 void p8_fset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint8_t n = rt_arg_int(args, nargs, 0) & 0xFF;
+    int16_t n = rt_arg_int(args, nargs, 0);
     if (nargs < 3) {
-        graphics.game.flags[n] = rt_arg_int(args, nargs, 1);
-    } else {
-        uint8_t bit = rt_arg_int(args, nargs, 1);
-        if (rt_arg_opt_bool(args, nargs, 2, false)) {
-            graphics.game.flags[n] |= 1 << bit;
-        } else {
-            graphics.game.flags[n] &= ~(1 << bit);
-        }
+        uint8_t flags = rt_arg_int(args, nargs, 1);
+        if (flag_sprite(n)) graphics.game.flags[n] = flags;
+        ret_none(out, nout);
+        return;
     }
+    int16_t bit = rt_arg_int(args, nargs, 1);
+    bool set = rt_arg_opt_bool(args, nargs, 2, false);
+    if (!flag_sprite(n) || !flag_bit(bit)) {
+        ret_none(out, nout);
+        return;
+    }
+    if (set) graphics.game.flags[n] |= 1 << bit;
+    else graphics.game.flags[n] &= ~(1 << bit);
     ret_none(out, nout);
 }
 

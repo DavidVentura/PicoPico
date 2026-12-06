@@ -1168,10 +1168,11 @@ static inline __attribute__((always_inline)) void fast_render_rows(const uint8_t
 
 static inline __attribute__((always_inline)) void fast_render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0,
                                                                 bool flip_x, bool flip_y) {
+    // the position past the camera wraps to 16 bits as pico-8's does; how far it is from the clip can be more
     int16_t dx = x0 - drawstate.camera_x, dy = y0 - drawstate.camera_y;
     ClipBounds clip = clip_bounds();
-    int16_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(8, clip.x1 - dx);
-    int16_t ymin = MAX(0, clip.y0 - dy), ymax = MIN(8, clip.y1 - dy);
+    int32_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(8, clip.x1 - dx);
+    int32_t ymin = MAX(0, clip.y0 - dy), ymax = MIN(8, clip.y1 - dy);
     if (xmin >= xmax || ymin >= ymax) return;
     const uint8_t* lut = draw_colors();
     const uint8_t* packed = sprite_source_packed(s);
@@ -1296,7 +1297,8 @@ static inline __attribute__((always_inline)) void map_cells(int16_t mapX, int16_
 void map(int16_t mapX, int16_t mapY, int16_t screenX, int16_t screenY, int16_t cellW, int16_t cellH, uint8_t layerFlags) {
     // only the cells inside the map that reach into the clip are visited, rather than every cell asked for
     ClipBounds clip = clip_bounds();
-    int32_t ox = screenX - drawstate.camera_x, oy = screenY - drawstate.camera_y;
+    // the position past the camera wraps to 16 bits as pico-8's does, as sprites' do
+    int32_t ox = (int16_t)(screenX - drawstate.camera_x), oy = (int16_t)(screenY - drawstate.camera_y);
     int32_t cx0 = MAX(MAX(0, -mapX), ((clip.x0 - 8 - ox) >> 3) + 1);
     int32_t cx1 = MIN(MIN(cellW, map_layout.width - mapX), (clip.x1 - ox + 7) >> 3);
     int32_t cy0 = MAX(MAX(0, -mapY), ((clip.y0 - 8 - oy) >> 3) + 1);
@@ -1330,14 +1332,16 @@ static inline __attribute__((always_inline)) void render_rows(const uint8_t* unp
 void _render(Spritesheet* s, uint16_t sx, uint16_t sy, int16_t x0, int16_t y0, int paletteIdx, bool flip_x, bool flip_y, fix32_t width, fix32_t height) {
 	//printf("Called render with sx=%d sy=%d x0=%d y0=%d\n", sx, sy, x0, y0);
     if (sx >= 128 || sy >= 128) return;
-    // width and height count sprites and may be fractional; the sheet ends at 128 pixels both ways
-    int16_t pw = MIN(fix32_ceil(fix32_mul(width, fix32_from_int8(8))).i, 128 - sx);
-    int16_t ph = MIN(fix32_ceil(fix32_mul(height, fix32_from_int8(8))).i, 128 - sy);
+    // width and height count sprites and may be fractional, a part of a pixel left out; the sheet ends at 128 pixels
+    // both ways
+    int16_t pw = MIN(fix32_mul(width, fix32_from_int8(8)).i, 128 - sx);
+    int16_t ph = MIN(fix32_mul(height, fix32_from_int8(8)).i, 128 - sy);
     int16_t dx = x0 - drawstate.camera_x;
     int16_t dy = y0 - drawstate.camera_y;
     ClipBounds clip = clip_bounds();
-    int16_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(pw, clip.x1 - dx);
-    int16_t ymin = MAX(0, clip.y0 - dy), ymax = MIN(ph, clip.y1 - dy);
+    int32_t xmin = MAX(0, clip.x0 - dx), xmax = MIN(pw, clip.x1 - dx);
+    int32_t ymin = MAX(0, clip.y0 - dy), ymax = MIN(ph, clip.y1 - dy);
+    if (xmin >= xmax || ymin >= ymax) return;
 
     uint8_t lut[16];
     sprite_colors(lut, paletteIdx);
@@ -1353,8 +1357,8 @@ static int16_t stretched_source(int32_t i, uint32_t step) {
 }
 
 static inline __attribute__((always_inline)) void stretched_rows(const uint8_t* unpacked, const uint8_t* packed, const uint8_t lut[16],
-        int16_t sy, int16_t sh, uint32_t step_y, int16_t screen_x0, int16_t screen_y0, int16_t xmin, int16_t xmax,
-        int16_t ymin, int16_t ymax, const int16_t* src_xs, bool flip_y) {
+        int16_t sy, uint32_t step_y, int16_t screen_x0, int16_t screen_y0, int16_t xmin, int16_t xmax,
+        int16_t ymin, int16_t ymax, const int16_t* src_xs, bool flip_y, int16_t mirror_y) {
     int16_t count = xmax - xmin;
     // a row's colors are made once for every screen row that samples the same sheet row, as a stretched sprite's do
     uint8_t colors[SCREEN_WIDTH];
@@ -1362,10 +1366,10 @@ static inline __attribute__((always_inline)) void stretched_rows(const uint8_t* 
     // fillp's sprite flag is read once here: inside the loop every store to the screen could have changed it
     bool patterned = drawstate.fill_value & FILL_SPRITES;
     for (int16_t y = ymin; y < ymax; y++) {
-        int16_t j = stretched_source(y, step_y);
-        int16_t src_y = sy + (flip_y ? sh - 1 - j : j);
+        int16_t src_y = sy + stretched_source(y, step_y);
         // pixels outside the sheet draw nothing
         if (src_y < 0 || src_y >= 128) continue;
+        if (flip_y) src_y = mirror_y - src_y;
         if (src_y != made_for) {
             for (int16_t k = 0; k < count; k++) colors[k] = lut[sheet_pixel(unpacked, packed, src_xs[k], src_y)];
             made_for = src_y;
@@ -1394,60 +1398,54 @@ void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_
         flip_y = !flip_y;
     }
     if (sw <= 0 || sh <= 0 || dw == 0 || dh == 0) return;
+    // pico-8 draws nothing from a source wider or taller than the sheet, even one partly on it
+    if (sw > 128 || sh > 128) return;
+    if (sx >= 128 || sy >= 128 || sx + sw <= 0 || sy + sh <= 0) return;
+    // the position past the camera wraps to 16 bits as pico-8's does; how far it is from the clip can be more
     int16_t screen_x0 = dx - drawstate.camera_x;
     int16_t screen_y0 = dy - drawstate.camera_y;
     ClipBounds clip = clip_bounds();
-    int16_t xmin = MAX(0, clip.x0 - screen_x0), xmax = MIN(dw, clip.x1 - screen_x0);
-    int16_t ymin = MAX(0, clip.y0 - screen_y0), ymax = MIN(dh, clip.y1 - screen_y0);
+    int32_t xmin = MAX(0, clip.x0 - screen_x0), xmax = MIN(dw, clip.x1 - screen_x0);
+    int32_t ymin = MAX(0, clip.y0 - screen_y0), ymax = MIN(dh, clip.y1 - screen_y0);
     if (xmin >= xmax || ymin >= ymax) return;
 
     // the clip keeps the columns drawn within the screen's width, so each one's source is worked out once
     uint32_t step_x = ((uint32_t)sw << 16) / dw;
     uint32_t step_y = ((uint32_t)sh << 16) / dh;
     int16_t src_xs[SCREEN_WIDTH];
-    // a flip mirrors the source, which isn't the same as mirroring where it lands once it's stretched
-    for (int16_t x = xmin; x < xmax; x++) {
-        int16_t j = stretched_source(x, step_x);
-        src_xs[x - xmin] = sx + (flip_x ? sw - 1 - j : j);
-    }
+    for (int16_t x = xmin; x < xmax; x++) src_xs[x - xmin] = sx + stretched_source(x, step_x);
     // columns outside the sheet draw nothing; the sources only go one way along the row, so those are at its ends
     int16_t skip = 0;
-    while (xmin + skip < xmax && (src_xs[skip] < 0 || src_xs[skip] >= 128)) skip++;
-    while (xmax > xmin + skip && (src_xs[xmax - 1 - xmin] < 0 || src_xs[xmax - 1 - xmin] >= 128)) xmax--;
+    while (xmin + skip < xmax && src_xs[skip] < 0) skip++;
+    while (xmax > xmin + skip && src_xs[xmax - 1 - xmin] >= 128) xmax--;
     if (xmin + skip >= xmax) return;
+    // a flip mirrors the part of the source on the sheet, which isn't the same as mirroring where it lands once it's
+    // stretched, nor the whole source when some is off the sheet
+    int16_t mirror_x = MAX(sx, 0) + MIN(sx + sw, 128) - 1;
+    int16_t mirror_y = MAX(sy, 0) + MIN(sy + sh, 128) - 1;
+    if (flip_x) {
+        for (int16_t x = xmin + skip; x < xmax; x++) src_xs[x - xmin] = mirror_x - src_xs[x - xmin];
+    }
     const int16_t* sources = &src_xs[skip];
     xmin += skip;
     const uint8_t* lut = draw_colors();
     const uint8_t* packed = sprite_source_packed(s);
     if (packed != NULL) {
-        stretched_rows(NULL, packed, lut, sy, sh, step_y, screen_x0, screen_y0, xmin, xmax, ymin, ymax, sources, flip_y);
+        stretched_rows(NULL, packed, lut, sy, step_y, screen_x0, screen_y0, xmin, xmax, ymin, ymax, sources, flip_y, mirror_y);
     } else {
-        stretched_rows(s->sprite_data, NULL, lut, sy, sh, step_y, screen_x0, screen_y0, xmin, xmax, ymin, ymax, sources, flip_y);
+        stretched_rows(s->sprite_data, NULL, lut, sy, step_y, screen_x0, screen_y0, xmin, xmax, ymin, ymax, sources, flip_y,
+                       mirror_y);
     }
 }
 
-void render_many(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int paletteIdx, bool flip_x, bool flip_y, fix32_t width, fix32_t height) {
-    const uint8_t sprite_count = 16;
-    const uint8_t xIndex = n % sprite_count;
-    const uint8_t yIndex = n / sprite_count;
-	if(!flip_x && !flip_y && fix32_equals(width, __ONE) && fix32_equals(height, __ONE)) {
-		_fast_render(s, xIndex*8, yIndex*8, x0, y0);
-	} else if (fix32_equals(width, __ONE) && fix32_equals(height, __ONE)) {
-		fast_render_flipped(s, xIndex*8, yIndex*8, x0, y0, flip_x, flip_y);
-	} else {
-		_render(s, xIndex*8, yIndex*8, x0, y0, paletteIdx, flip_x, flip_y, width, height);
-	}
-}
-
-void render(Spritesheet* s, uint16_t n, int16_t x0, int16_t y0, int paletteIdx, bool flip_x, bool flip_y) {
-    const uint8_t sprite_count = 16;
-    const uint8_t xIndex = n % sprite_count;
-    const uint8_t yIndex = n / sprite_count;
-	if(!flip_x && !flip_y) {
-		_fast_render(s, xIndex*8, yIndex*8, x0, y0);
-	} else {
-		fast_render_flipped(s, xIndex*8, yIndex*8, x0, y0, flip_x, flip_y);
-	}
+// pico-8 draws nothing for a sprite number outside the sheet's 256, negative ones included
+void render_many(Spritesheet* s, int16_t n, int16_t x0, int16_t y0, int paletteIdx, bool flip_x, bool flip_y, fix32_t width, fix32_t height) {
+    if (n < 0 || n > 255) return;
+    uint8_t sx = (n % 16) * 8, sy = (n / 16) * 8;
+    bool one_sprite = fix32_equals(width, __ONE) && fix32_equals(height, __ONE);
+    if (one_sprite && !flip_x && !flip_y) _fast_render(s, sx, sy, x0, y0);
+    else if (one_sprite) fast_render_flipped(s, sx, sy, x0, y0, flip_x, flip_y);
+    else _render(s, sx, sy, x0, y0, paletteIdx, flip_x, flip_y, width, height);
 }
 
 void _pset(int16_t x, int16_t y, int16_t idx) {

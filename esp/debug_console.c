@@ -321,6 +321,9 @@ static void prof_task(void* arg) {
 
 
 // the interrupt is allocated on, and freed from, the core that calls these
+#if CONFIG_ESP_IPC_USES_CALLERS_PRIORITY
+#error "the game core's IPC task would run these at the console's priority, below the game's, which never blocks while it runs over its frame budget, so the console would wait on it forever"
+#endif
 static void prof_stack_attach(void* arg) {
     __asm__ volatile("wsr %0, %1\n rsync" ::"r"(esp_cpu_get_cycle_count() + prof_stack_period), "i"(XT_REG_CCOMPARE_1));
     ESP_ERROR_CHECK(esp_intr_alloc(ETS_INTERNAL_TIMER1_INTR_SOURCE, ESP_INTR_FLAG_LEVEL3, prof_stack_tick, NULL, &prof_stack_intr));

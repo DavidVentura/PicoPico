@@ -48,6 +48,28 @@ PC = re.compile(r"prof ([0-9a-f]{8}) (\d+) (\d+)$")
 STACKS = re.compile(r"prof stacks (\d+) lost (\d+)$")
 STACK = re.compile(r"prof stack (\d+) ([ctb]) (\d+) (\d+)((?: [0-9a-f]{8})*)$")
 
+# the longest line of each kind the console prints, from esp/debug_console.c's formats and limits: CART_ID_LEN,
+# PROF_CARTS and PROF_STACK_DEPTH
+_CART_LINE_BYTES = len("prof cart 255  ffffffff\n") + 32
+_PC_LINE_BYTES = len("prof ffffffff 4294967295 255\n")
+_STACK_LINE_BYTES = len("prof stack 4294967295 c 32 255\n") + 9 * 32
+_CARTS = 16
+# beyond sending its lines, what the console may spend between them: sorting the stacks before it prints them
+_DUMP_WORK_SECONDS = 5
+
+
+def dump_seconds_left(line: str, baud: int) -> float | None:
+    """After one of the dump's count lines, the longest the rest of the dump can take to arrive at that baud rate:
+    every sampled instruction, cart and stack it can still print at its longest line. None for any other line."""
+    bytes_per_second = baud / 10
+    if m := SAMPLES.match(line):
+        # no more sampled instructions than samples, then the carts, and the stacks' count line
+        rest = int(m.group(1)) * _PC_LINE_BYTES + _CARTS * _CART_LINE_BYTES + _STACK_LINE_BYTES
+        return rest / bytes_per_second + _DUMP_WORK_SECONDS
+    if m := STACKS.match(line):
+        return int(m.group(1)) * _STACK_LINE_BYTES / bytes_per_second + _DUMP_WORK_SECONDS
+    return None
+
 
 def parse_dump(lines: list[str]) -> ProfileDump:
     """The dump's "prof ..." lines, up to but not including "prof end"."""

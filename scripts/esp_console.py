@@ -30,6 +30,7 @@ from profile_stacks import (
     ProfileDump,
     StackEnd,
     call_tree,
+    dump_seconds_left,
     inclusive_time,
     name_stacks,
     parse_dump,
@@ -77,22 +78,7 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
     port.write(b"prof on\n")
     pump(port, seconds, log)
     port.write(b"prof off\n")
-    lines: list[str] = []
-    # a line per sampled instruction at 115200 baud outlasts any fixed wait, so only a silent console gives up
-    deadline = time.time() + 5
-    while time.time() < deadline:
-        raw = port.readline()
-        if raw:
-            deadline = time.time() + 5
-        line = raw.decode("utf-8", "replace").strip()
-        if line == "prof end":
-            break
-        # other tasks keep logging while the profile prints
-        if line.startswith("prof "):
-            lines.append(line)
-    else:
-        raise SystemExit("profile: the console stopped before \"prof end\"")
-    dump = parse_dump(lines)
+    dump = parse_dump(read_dump(port))
     firmware = Symbols.read(build / "my_project.elf")
     # each cart's ELF is linked at the start of its window, and the cart runs this far into it
     carts = {generation: MappedCart(Symbols.read(build / "esp-idf" / "esp" / f"{c.id}.elf"), c.page_offset)
@@ -106,6 +92,35 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
     print_stacks(dump, firmware, carts)
     for function in details:
         detail(function, dump.pcs, firmware, build / "my_project.elf", counted)
+
+
+# what the console may go without printing a line of the dump, from prof off to "prof end"
+DUMP_SILENCE_SECONDS = 5
+
+
+def read_dump(port: serial.Serial) -> list[str]:
+    """The dump's "prof ..." lines up to "prof end". Other tasks keep logging while it prints, so only its own lines
+    show the console is getting on with it, and the counts it starts each part with bound how long it may take."""
+    lines: list[str] = []
+    silent_until = deadline = time.time() + DUMP_SILENCE_SECONDS
+    while True:
+        now = time.time()
+        if now > silent_until:
+            raise SystemExit(f"profile: the console printed none of its dump for {DUMP_SILENCE_SECONDS} s "
+                             f"after {len(lines)} lines of it")
+        if now > deadline:
+            raise SystemExit(f"profile: the console didn't finish its dump in the time its counts allow, "
+                             f"after {len(lines)} lines of it")
+        line = port.readline().decode("utf-8", "replace").strip()
+        if not line.startswith("prof "):
+            continue
+        if line == "prof end":
+            return lines
+        lines.append(line)
+        silent_until = now + DUMP_SILENCE_SECONDS
+        left = dump_seconds_left(line, port.baudrate)
+        if left is not None:
+            deadline = now + left
 
 
 def print_stacks(dump: ProfileDump, firmware: Symbols, carts: dict[int, MappedCart]):

@@ -10,6 +10,7 @@ from profile_stacks import (  # noqa: E402
     SampledStack,
     StackEnd,
     call_tree,
+    dump_seconds_left,
     inclusive_time,
     name_stacks,
     parse_dump,
@@ -72,6 +73,24 @@ class ParseDump(unittest.TestCase):
             parse_dump(["prof samples 0 lost 0", "prof stacks 0 lost 0", "prof garbled"])
         with self.assertRaises(ValueError):
             parse_dump(["prof samples 0 lost 0"])
+
+
+class DumpTime(unittest.TestCase):
+    def test_only_the_count_lines_bound_the_rest_of_the_dump(self):
+        self.assertIsNone(dump_seconds_left("prof 400d0010 7 0", 115200))
+        self.assertIsNone(dump_seconds_left("prof stack 1 c 0 0 40080000", 115200))
+
+    def test_the_bound_grows_with_the_count_and_shrinks_with_the_baud_rate(self):
+        few = dump_seconds_left("prof samples 100 lost 0", 115200)
+        many = dump_seconds_left("prof samples 100000 lost 0", 115200)
+        self.assertLess(few, many)
+        self.assertGreater(many, 100000 * len("prof 400d0010 7 0\n") / 11520)
+        self.assertLess(dump_seconds_left("prof stacks 8000 lost 0", 921600),
+                        dump_seconds_left("prof stacks 8000 lost 0", 115200))
+
+    def test_a_deep_stack_line_arrives_within_the_bound(self):
+        deepest = "prof stack 4294967295 t 0 255" + " 400d0000" * 32 + "\n"
+        self.assertGreaterEqual(dump_seconds_left("prof stacks 1 lost 0", 115200) - 5, len(deepest) / 11520)
 
 
 class Folding(unittest.TestCase):

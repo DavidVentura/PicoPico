@@ -979,8 +979,8 @@ static uint32_t steps_in_cell(uint32_t u, uint32_t d) {
     return ((u & 0xffff) + 1 + back - 1) / back;
 }
 
-// a row's samples, left to right on screen: the colors through the draw palette, SPRITE_TRANSPARENT for nothing
-static void tline_row_samples(int16_t count, int16_t step, uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy,
+// a row's or column's samples in screen order: the colors through the draw palette, SPRITE_TRANSPARENT for nothing
+static inline __attribute__((always_inline)) void tline_row_samples(int16_t count, int16_t step, uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy,
                               const TlineMap* map, uint8_t* colors) {
     // The wrap and the offset are whole cells, so a position stays in its cell, wrapped or not, until it reaches
     // another whole cell; the row goes a run at a time, looking up each run's sprite once, and within a run a texel
@@ -1052,6 +1052,33 @@ static void tline_row(int16_t x0, int16_t x1, int16_t y, uint32_t mx, uint32_t m
     }
 }
 
+// a column, which walls drawn a line at a time are: clipped once, and sampled a cell's run at a time like a row
+static void tline_column(int16_t x, int16_t y0, int16_t y1, uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy,
+                         const TlineMap* map) {
+    ClipBounds clip = clip_bounds();
+    if (x < clip.x0 || x >= clip.x1) return;
+    int16_t step = y0 <= y1 ? 1 : -1;
+    int16_t first = step > 0 ? MAX(y0, clip.y0) : MIN(y0, clip.y1 - 1);
+    int16_t last = step > 0 ? MIN(y1, clip.y1 - 1) : MAX(y1, clip.y0);
+    int16_t count = (last - first) * step + 1;
+    if (count <= 0) return;
+    uint32_t skip = (uint32_t)((first - y0) * step);
+    mx += skip * mdx;
+    my += skip * mdy;
+    uint8_t colors[SCREEN_HEIGHT];
+    tline_row_samples(count, step, mx, my, mdx, mdy, map, colors);
+    int16_t top = step > 0 ? first : first - (count - 1);
+    if (!(drawstate.fill_value & FILL_SPRITES)) {
+        for (int16_t k = 0; k < count; k++) {
+            if (colors[k] != SPRITE_TRANSPARENT) plot(x, top + k, colors[k]);
+        }
+        return;
+    }
+    for (int16_t k = 0; k < count; k++) {
+        if (colors[k] != SPRITE_TRANSPARENT) plot_secondary(x, top + k, colors[k]);
+    }
+}
+
 // A line textured from the map: each pixel shows the map at (mx, my), in cells, which then moves by
 // (mdx, mdy). Cells outside the 128x64 map and sprite 0 are empty, as in map().
 void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t my, fix32_t mdx, fix32_t mdy,
@@ -1062,6 +1089,7 @@ void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t m
     y0 -= drawstate.camera_y;
     y1 -= drawstate.camera_y;
     if (y0 == y1) tline_row(x0, x1, y0, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
+    else if (x0 == x1) tline_column(x0, y0, y1, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
     else tline_line(x0, y0, x1, y1, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
 }
 

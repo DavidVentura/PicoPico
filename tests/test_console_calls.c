@@ -95,7 +95,14 @@ static void compare_buttons(void) {
     }
     assert(p8_btn_value(RT_NIL_V, RT_NIL_V));
     assert(p8_btn_value(RT_NIL_V, RT_FALSE_V));
-    assert(!p8_btn_value(RT_NIL_V, RT_TRUE_V));
+    // pico-8 reads a boolean, or text that isn't a number, as 0, and a number's text as that number
+    assert(p8_btn_value(RT_NIL_V, RT_TRUE_V));
+    assert(p8_btn_value(RT_TRUE_V, RT_FALSE_V));
+    rt_value one = rt_str_new((const uint8_t*)"1", 1), word = rt_str_new((const uint8_t*)"x", 1);
+    assert(!p8_btn_value(RT_INT(0), one));
+    assert(p8_btn_value(word, RT_NIL_V));
+    rt_release(&one);
+    rt_release(&word);
 }
 
 static void compare_sprites(void) {

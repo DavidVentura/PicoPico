@@ -28,3 +28,4 @@ build-*
 managed_components/
 __pycache__/
 *.lck
+extra/

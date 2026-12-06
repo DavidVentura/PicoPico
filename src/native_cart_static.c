@@ -52,21 +52,20 @@ static const StaticCart* static_cart_of(const GameCart* c) {
     return &static_carts[i];
 }
 
-void cart_section_read(const GameCart* c, CartSectionKind kind, uint16_t offset, uint8_t* dst, uint16_t len) {
+void cart_section_read(const GameCart* c, CartSectionKind kind, uint8_t* dst, uint16_t len) {
     const CartSection* section = &static_cart_of(c)->assets->sections[kind];
-    uint16_t available = offset < section->len ? section->len - offset : 0;
-    uint16_t n = len < available ? len : available;
-    // a whole section inflates straight into place; part of one comes from a whole copy
-    bool whole_read = offset == 0 && n == section->len;
-    uint8_t* whole = whole_read ? dst : malloc(section->len + 1);
+    uint16_t n = len < section->len ? len : section->len;
+    // a section that fits inflates straight into place; a longer one, which pico-8 cuts short, through a copy
+    bool fits = n == section->len;
+    uint8_t* whole = fits ? dst : malloc(section->len);
     assert(whole != NULL);
     if (section->len > 0) {
         uLongf inflated = section->len;
         int result = uncompress(whole, &inflated, section->data, section->packed_len);
         assert(result == Z_OK && inflated == section->len);
     }
-    if (!whole_read) {
-        if (n > 0) memcpy(dst, whole + offset, n);
+    if (!fits) {
+        memcpy(dst, whole, n);
         free(whole);
     }
     memset(dst + n, 0, len - n);

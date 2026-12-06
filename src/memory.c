@@ -155,7 +155,7 @@ static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
         return;
     }
     if (addr < SOUND_START + SOUND_SIZE) {
-        sound_poke(addr - SOUND_START, value);
+        sound_write(addr - SOUND_START, &value, 1);
         return;
     }
     // a draw palette entry is the color drawn instead, with 0x10 set for a color palt makes transparent
@@ -195,23 +195,88 @@ static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
     // writes to unemulated memory (the draw-state registers) have no effect
 }
 
-// Copies a cart's own bytes from src, below 0x4300, to memory at dst, as reload() does: each range of the
-// cart's memory comes from the section that holds it.
-static void rom_copy(const GameCart* cart, uint16_t dst, uint16_t src, uint16_t len) {
-    static const struct {
-        uint16_t start;
-        CartSectionKind kind;
-    } regions[] = {{0x0000, CART_GFX}, {0x2000, CART_MAP}, {0x3000, CART_GFF}, {SOUND_START, CART_SOUND}, {0x4300, 0}};
-    uint8_t chunk[128];
+// Writes len bytes to memory at dst as that many pokes would, wrapping past 0xffff, with each range the engine
+// keeps as plain bytes copied whole.
+static void mem_write_block(uint16_t dst, const uint8_t* bytes, uint16_t len) {
     while (len > 0) {
-        uint8_t r = 0;
-        while (src >= regions[r + 1].start) r++;
-        assert(regions[r + 1].start <= 0x4300 && src < 0x4300);
-        uint16_t n = MIN(MIN(len, sizeof(chunk)), regions[r + 1].start - src);
-        cart_section_read(cart, regions[r].kind, src - regions[r].start, chunk, n);
-        for (uint16_t i = 0; i < n; i++) mem_write(dst + i, chunk[i]);
-        dst += n;
-        src += n;
+        uint32_t end = dst < 0x2000                     ? 0x2000
+                       : dst < 0x3000                   ? 0x3000
+                       : dst < 0x3100                   ? 0x3100
+                       : dst < SOUND_START + SOUND_SIZE ? SOUND_START + SOUND_SIZE
+                       : dst < CARTDATA_ADDR            ? CARTDATA_ADDR
+                       : dst < 0x6000                   ? 0x6000
+                       : dst < UPPER_RAM_START          ? UPPER_RAM_START
+                                                        : 0x10000;
+        uint16_t n = (uint16_t)MIN((uint32_t)len, end - dst);
+        if (dst < 0x2000) {
+            for (uint16_t i = 0; i < n; i++) {
+                graphics.game.sprite_data[(dst + i) * 2] = bytes[i] & 0x0f;
+                graphics.game.sprite_data[(dst + i) * 2 + 1] = bytes[i] >> 4;
+            }
+        } else if (dst < 0x3000) {
+            memcpy(&map_data[dst - 0x2000], bytes, n);
+        } else if (dst < 0x3100) {
+            memcpy(&graphics.game.flags[dst - 0x3000], bytes, n);
+        } else if (dst < SOUND_START + SOUND_SIZE) {
+            sound_write(dst - SOUND_START, bytes, n);
+        } else if (dst < CARTDATA_ADDR) {
+            memcpy(&ram[dst - 0x4300], bytes, n);
+        } else if (dst < 0x6000) {
+            // cart data and the registers act on what's written, a byte at a time
+            for (uint16_t i = 0; i < n; i++) mem_write(dst + i, bytes[i]);
+        } else if (dst < UPPER_RAM_START) {
+            memcpy(&frontbuffer[dst - 0x6000], bytes, n);
+        } else {
+            memcpy(&upper_ram[dst - UPPER_RAM_START], bytes, n);
+        }
+        dst = (uint16_t)(dst + n);
+        bytes += n;
         len -= n;
     }
+}
+
+// A cart's memory below 0x4300 as it starts, laid out as pico-8's memory map: what reload() copies back from.
+#define ROM_SIZE 0x4300
+static const struct {
+    uint16_t start;
+    uint16_t len;
+    CartSectionKind kind;
+} ROM_SECTIONS[] = {
+    {0x0000, 0x2000, CART_GFX},
+    {0x2000, 0x1000, CART_MAP},
+    {0x3000, 0x0100, CART_GFF},
+    {SOUND_START, SOUND_SIZE, CART_SOUND},
+};
+
+// The loaded cart's memory as it starts, kept for the cart's lifetime so reload() is a copy rather than an inflate
+// of every section it reaches. Allocated by engine_init; on the console its size puts it in PSRAM.
+static uint8_t* loaded_rom;
+
+// Inflates into rom, at their places, the sections of the cart that the range from src reaches, each whole.
+static void rom_fill(const GameCart* cart, uint8_t* rom, uint16_t src, uint16_t len) {
+    for (uint8_t i = 0; i < sizeof(ROM_SECTIONS) / sizeof(ROM_SECTIONS[0]); i++) {
+        uint16_t start = ROM_SECTIONS[i].start, end = start + ROM_SECTIONS[i].len;
+        if (src >= end || src + len <= start) continue;
+        cart_section_read(cart, ROM_SECTIONS[i].kind, &rom[start], ROM_SECTIONS[i].len);
+    }
+}
+
+static void rom_load(const GameCart* cart) {
+    rom_fill(cart, loaded_rom, 0, ROM_SIZE);
+    mem_write_block(0, loaded_rom, ROM_SIZE);
+}
+
+// Copies a cart's own bytes from src, below 0x4300, to memory at dst, as reload() does. Another cart's bytes come
+// from inflating just the sections the range reaches.
+static void rom_copy(const GameCart* cart, uint16_t dst, uint16_t src, uint16_t len) {
+    assert(src + len <= ROM_SIZE);
+    if (cart == loaded_cart) {
+        mem_write_block(dst, &loaded_rom[src], len);
+        return;
+    }
+    uint8_t* rom = malloc(ROM_SIZE);
+    assert(rom != NULL);
+    rom_fill(cart, rom, src, len);
+    mem_write_block(dst, &rom[src], len);
+    free(rom);
 }

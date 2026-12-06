@@ -561,7 +561,7 @@ static void launcher_carts_draw(const CartList* list, uint16_t highlighted) {
     if (shown->section_len[CART_LABEL] > 0) {
         uint8_t* packed = malloc(8192);
         assert(packed != NULL);
-        cart_section_read(shown, CART_LABEL, 0, packed, 8192);
+        cart_section_read(shown, CART_LABEL, packed, 8192);
         launcher_label(packed);
         free(packed);
     } else {

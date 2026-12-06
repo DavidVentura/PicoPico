@@ -196,18 +196,17 @@ static void inflate_section(const StoredCart* where, CartSectionKind kind, uint1
     free(packed);
 }
 
-void cart_section_read(const GameCart* cart, CartSectionKind kind, uint16_t offset, uint8_t* dst, uint16_t len) {
+void cart_section_read(const GameCart* cart, CartSectionKind kind, uint8_t* dst, uint16_t len) {
     const StoredCart* where = &stored[catalogue_index(cart)];
     uint16_t section_len = cart->section_len[kind];
-    uint16_t available = offset < section_len ? section_len - offset : 0;
-    uint16_t n = len < available ? len : available;
-    // a whole section inflates straight into place; part of one comes from a whole copy
-    bool whole_read = offset == 0 && n == section_len;
-    uint8_t* whole = whole_read ? dst : heap_caps_malloc(section_len + 1, MALLOC_CAP_SPIRAM);
+    uint16_t n = len < section_len ? len : section_len;
+    // a section that fits inflates straight into place; a longer one, which pico-8 cuts short, through a copy
+    bool fits = n == section_len;
+    uint8_t* whole = fits ? dst : heap_caps_malloc(section_len, MALLOC_CAP_SPIRAM);
     assert(whole != NULL);
     if (section_len > 0) inflate_section(where, kind, section_len, whole);
-    if (!whole_read) {
-        if (n > 0) memcpy(dst, whole + offset, n);
+    if (!fits) {
+        memcpy(dst, whole, n);
         free(whole);
     }
     memset(dst + n, 0, len - n);

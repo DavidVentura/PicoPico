@@ -37,8 +37,8 @@ bool cart_catalogue_changed(void);
 // the carts, in the order the menu lists them
 uint16_t cart_count(void);
 const GameCart* cart_at(uint16_t i);
-// len bytes of a cart's section from offset, zeros past the section's end
-void cart_section_read(const GameCart* cart, CartSectionKind kind, uint16_t offset, uint8_t* dst, uint16_t len);
+// the first len bytes of a cart's section, zeros past the section's end
+void cart_section_read(const GameCart* cart, CartSectionKind kind, uint8_t* dst, uint16_t len);
 
 // Loads the cart's native code and runs its top-level code. Returns false if it can't be loaded.
 bool native_cart_load(const GameCart* cart);

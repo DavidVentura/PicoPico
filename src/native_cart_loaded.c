@@ -120,23 +120,26 @@ static uint16_t catalogue_index(const GameCart* c) {
     return i;
 }
 
-void cart_section_read(const GameCart* c, CartSectionKind kind, uint16_t offset, uint8_t* dst, uint16_t len) {
+void cart_section_read(const GameCart* c, CartSectionKind kind, uint8_t* dst, uint16_t len) {
     const LoadedPlace* place = &places[catalogue_index(c)];
     uint16_t section_len = c->section_len[kind];
-    uint16_t available = offset < section_len ? section_len - offset : 0;
-    uint16_t n = len < available ? len : available;
+    uint16_t n = len < section_len ? len : section_len;
     if (n > 0) {
         uint32_t size;
         uint8_t* file = cart_store_read(c->id, &size);
         // listed from this very file, which only installing or removing changes, and they list carts again
         assert(file != NULL);
-        uint8_t* whole = malloc(section_len);
+        // a section that fits inflates straight into place; a longer one, which pico-8 cuts short, through a copy
+        bool fits = n == section_len;
+        uint8_t* whole = fits ? dst : malloc(section_len);
         assert(whole != NULL);
         uLongf inflated = section_len;
         int result = uncompress(whole, &inflated, file + place->section_offset[kind], place->section_packed_len[kind]);
         assert(result == Z_OK && inflated == section_len);
-        memcpy(dst, whole + offset, n);
-        free(whole);
+        if (!fits) {
+            memcpy(dst, whole, n);
+            free(whole);
+        }
         free(file);
     }
     memset(dst + n, 0, len - n);

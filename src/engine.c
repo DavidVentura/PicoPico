@@ -125,6 +125,8 @@ void engine_init() {
     drawstate_at_boot = drawstate;
     upper_ram = calloc(0x10000 - UPPER_RAM_START, 1);
     assert(upper_ram != NULL);
+    loaded_rom = malloc(ROM_SIZE);
+    assert(loaded_rom != NULL);
     reset_transparency();
 
     memset(map_data, 0, sizeof(map_data));
@@ -137,25 +139,10 @@ void engine_init() {
 //    init_pink_noise_gen(&osc);
 }
 
-// Pixels stored two to a byte, the left one in the low nibble, spread to a byte each as the engine keeps them.
-// The packed bytes are at the start of buf, and the last are spread first, so none is overwritten unread.
-void unpack_pixels_in_place(uint8_t* buf, uint16_t packed_len) {
-    for (uint16_t i = packed_len; i-- > 0;) {
-        uint8_t two = buf[i];
-        buf[i * 2] = two & 0x0f;
-        buf[i * 2 + 1] = two >> 4;
-    }
-}
-
 void cartParser(const GameCart* parsingCart) {
 	loaded_cart = parsingCart;
 	_Static_assert(sizeof(graphics.game.sprite_data) == 2 * 0x2000, "the sheet holds the cart's 8KB of sprites unpacked");
-	cart_section_read(parsingCart, CART_GFX, 0, graphics.game.sprite_data, 0x2000);
-	// the map's bottom half is the sprite sheet's: the same bytes, from 0x1000
-	cart_section_read(parsingCart, CART_MAP, 0, map_data, sizeof(map_data));
-	unpack_pixels_in_place(graphics.game.sprite_data, 0x2000);
-	cart_section_read(parsingCart, CART_GFF, 0, graphics.game.flags, sizeof(graphics.game.flags));
-	sound_load(parsingCart);
+	rom_load(parsingCart);
 }
 // Buttons that went to the console's own screens, as bits of buttons[]: the cart doesn't see them until they
 // have been let go, so the press that picks a menu entry doesn't also act in what comes next.

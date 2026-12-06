@@ -290,14 +290,21 @@ static void compare_btnp_repeat(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
-// the d-pad drives the devkit mouse while a cart has it on, speeding up while held, and the cart's buttons don't
-// see those presses; the pause menu still does
+// the d-pad drives the devkit mouse while a cart has it on and has read the mouse, speeding up while held, and the
+// cart's buttons don't see those presses; the pause menu still does. A cart that turns the devkit on and never
+// reads the mouse, wanting only the keyboard, keeps its buttons.
 static void compare_dpad_mouse(void) {
     engine_reset_cart(MEMORY_CLEARED);
     fps = 30;
     memset(buttons, 0, sizeof(buttons));
     assert(mouse_read().x == 0 && !presentation_now().pointer);
     mem_write(0x5f2d, 1);
+    buttons[BTN_IDX_RIGHT] = 1;
+    buttons[BTN_IDX_A] = 1;
+    input_poll();
+    assert(buttons[BTN_IDX_RIGHT] == 1 && buttons[BTN_IDX_A] == 1 && !presentation_now().pointer);
+    memset(buttons, 0, sizeof(buttons));
+    input_poll();
     assert(mouse_read().x == 64 && mouse_read().y == 64 && presentation_now().pointer);
     uint8_t moved[3];
     for (uint8_t f = 0; f < 24; f++) {
@@ -320,6 +327,10 @@ static void compare_dpad_mouse(void) {
     memset(buttons, 0, sizeof(buttons));
     engine_reset_cart(MEMORY_CLEARED);
     assert(!presentation_now().pointer);
+    // the next cart starts with the pointer in the middle, its buttons its own until it reads the mouse
+    mem_write(0x5f2d, 1);
+    assert(!presentation_now().pointer && mouse_read().x == 64 && presentation_now().pointer);
+    engine_reset_cart(MEMORY_CLEARED);
 }
 
 // clip's corners read back as poked, even past the screen, while drawing stays on it; crossed corners draw nothing

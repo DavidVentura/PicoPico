@@ -90,6 +90,23 @@ void draw_state_reset(void) {
     ram[0x5f24 - 0x4300] = kept;
 }
 
+#define DEVKIT_REGISTER 0x5f2d
+
+// With the devkit on (0x5f2d bit 0x1) the console has no mouse to give, so the d-pad moves a pointer and O and X
+// are its left and right buttons, which btn() then doesn't see. The bit also turns on the keyboard, and carts set
+// it for that alone while still playing with btn(), as pico-8 lets them; so the pointer takes the buttons only
+// once the cart has read the mouse with the devkit on, and keeps them until the next cart. The position is kept
+// in half pixels so a 60fps frame moves it half as far as a 30fps one; holding a direction speeds it up.
+typedef struct {
+    int16_t x2, y2;
+    uint8_t buttons;
+    uint16_t held;
+    bool read_by_cart;
+} Pointer;
+
+static const Pointer POINTER_AT_START = {.x2 = 128, .y2 = 128};
+static Pointer pointer = POINTER_AT_START;
+
 void engine_reset_cart(StartingMemory memory) {
     engine_boot_look();
     pause_menu_forget();
@@ -99,6 +116,7 @@ void engine_reset_cart(StartingMemory memory) {
         gfx_cls(0);
     }
     memory_registers_boot();
+    pointer = POINTER_AT_START;
     sound_apply((SoundCommand){.kind = SOUND_STOP_ALL_SFX});
     sound_apply((SoundCommand){.kind = SOUND_STOP_MUSIC, .fade_ms = 0});
 }
@@ -151,29 +169,23 @@ void input_ignore_held(void) {
     memset(buttons_frame, 0, sizeof(buttons_frame));
 }
 
-#define DEVKIT_REGISTER 0x5f2d
-
-// With the devkit mouse on (0x5f2d bit 0x1) the console has no mouse to give, so the d-pad moves a pointer and O
-// and X are its left and right buttons, which btn() then doesn't see. The position is kept in half pixels so a
-// 60fps frame moves it half as far as a 30fps one; holding a direction speeds it up.
-static struct {
-    int16_t x2, y2;
-    uint8_t buttons;
-    uint16_t held;
-} pointer = {.x2 = 128, .y2 = 128};
-
 static InputOwner input_owner = INPUT_CART;
 
 void input_owner_set(InputOwner owner) {
     input_owner = owner;
 }
 
-static bool pointer_active(void) {
+static bool devkit_on(void) {
     return input_owner == INPUT_CART && (ram[DEVKIT_REGISTER - 0x4300] & 0x1);
 }
 
+static bool pointer_active(void) {
+    return devkit_on() && pointer.read_by_cart;
+}
+
 Mouse mouse_read(void) {
-    if (!pointer_active()) return (Mouse){0, 0, 0};
+    if (!devkit_on()) return (Mouse){0, 0, 0};
+    pointer.read_by_cart = true;
     return (Mouse){pointer.x2 / 2, pointer.y2 / 2, pointer.buttons};
 }
 

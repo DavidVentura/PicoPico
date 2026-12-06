@@ -165,6 +165,46 @@ void shape_pixel(int16_t x, int16_t y, palidx_t color) {
     put_pixel(x, y, color);
 }
 
+// a run of a shape's pixels under the fill pattern, clipped once and written a byte at a time; kept out of
+// shape_span so the plain fills that call it stay small enough to inline
+static __attribute__((noinline)) void pattern_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
+    ClipBounds clip = clip_bounds();
+    if (y < clip.y0 || y >= clip.y1) return;
+    x0 = MAX(x0, clip.x0);
+    x1 = MIN(x1, clip.x1 - 1);
+    if (x0 > x1) return;
+    // what shape_pixel draws where the pattern is clear and where it's set, which repeats every 4 pixels along a row
+    uint8_t clear = pal_map[color], set = pal_map[drawstate.fill_secondary];
+    if (drawstate.fill_value & FILL_SECONDARY_GLOBALLY) {
+        uint8_t pair = ram[SECONDARY_PALETTE - 0x4300 + clear];
+        clear = pair & 0xf;
+        set = pair >> 4;
+    }
+    uint8_t bits = drawstate.fill_pattern >> (12 - (y & 3) * 4) & 0xf;
+    uint8_t colors[4];
+    for (uint8_t k = 0; k < 4; k++) {
+        colors[k] = !(bits >> (3 - k) & 1) ? clear : drawstate.fill_transparent ? SPRITE_TRANSPARENT : set;
+    }
+    // the two bytes a row's pattern makes, at x % 4 of 0 and 2, with the nibbles a transparent set bit keeps
+    uint8_t value[2], keep[2];
+    for (uint8_t j = 0; j < 2; j++) {
+        uint8_t left = colors[2 * j], right = colors[2 * j + 1];
+        keep[j] = (left == SPRITE_TRANSPARENT ? 0x0f : 0) | (right == SPRITE_TRANSPARENT ? 0xf0 : 0);
+        value[j] = ((left & 0x0f) | right << 4) & ~keep[j];
+    }
+    uint8_t* row = &draw_target[y * SCREEN_WIDTH / 2];
+    int16_t x = x0;
+    if (x & 1) {
+        if (colors[x & 3] != SPRITE_TRANSPARENT) plot(x, y, colors[x & 3]);
+        x++;
+    }
+    for (; x + 1 <= x1; x += 2) {
+        uint8_t j = (x >> 1) & 1;
+        row[x / 2] = (row[x / 2] & keep[j]) | value[j];
+    }
+    if (x <= x1 && colors[x & 3] != SPRITE_TRANSPARENT) plot(x, y, colors[x & 3]);
+}
+
 void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
     if (inverting) {
         inverted_note(x0, x1, y);
@@ -174,8 +214,7 @@ void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
         fill_span(x0, x1, y, color);
         return;
     }
-    ClipBounds clip = clip_bounds();
-    for (int16_t x = MAX(x0, clip.x0); x <= MIN(x1, clip.x1 - 1); x++) shape_pixel(x, y, color);
+    pattern_span(x0, x1, y, color);
 }
 
 void gfx_ovalfill(int16_t x0, int16_t y0, int16_t x1, int16_t y1, palidx_t p){

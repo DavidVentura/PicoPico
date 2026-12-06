@@ -971,14 +971,36 @@ void tline_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_t mx, uin
     }
 }
 
+// how many steps of d a 16.16 position u takes before it reaches another whole cell; at least 1
+static uint32_t steps_in_cell(uint32_t u, uint32_t d) {
+    if (d == 0) return UINT32_MAX;
+    if ((int32_t)d > 0) return (0x10000 - (u & 0xffff) + d - 1) / d;
+    uint32_t back = -(int32_t)d;
+    return ((u & 0xffff) + 1 + back - 1) / back;
+}
+
 // a row's samples, left to right on screen: the colors through the draw palette, SPRITE_TRANSPARENT for nothing
 static void tline_row_samples(int16_t count, int16_t step, uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy,
                               const TlineMap* map, uint8_t* colors) {
-    // a row steps through a cell over several pixels, so a cell's sprite is looked up when the row reaches it
+    // The wrap and the offset are whole cells, so a position stays in its cell, wrapped or not, until it reaches
+    // another whole cell; the row goes a run at a time, looking up each run's sprite once, and within a run a texel
+    // is just the position's pixel in that sprite.
     TlineCursor cursor = TLINE_CURSOR_START;
-    for (int16_t k = 0; k < count; k++, mx += mdx, my += mdy) {
-        // samples go in screen order, so a row drawn right to left fills them from the end
-        colors[step > 0 ? k : count - 1 - k] = tline_texel(map, &cursor, mx, my);
+    // samples go in screen order, so a row drawn right to left fills them from the end
+    uint8_t* out = step > 0 ? colors : colors + count - 1;
+    int16_t k = 0;
+    while (k < count) {
+        uint32_t run = MIN(MIN(steps_in_cell(mx, mdx), steps_in_cell(my, mdy)), (uint32_t)(count - k));
+        *out = tline_texel(map, &cursor, mx, my);
+        out += step;
+        const uint8_t* texels = cursor.texels;
+        uint32_t ux = mx + mdx, uy = my + mdy;
+        for (uint32_t n = 1; n < run; n++, ux += mdx, uy += mdy, out += step) {
+            *out = texels ? map->lut[texels[(uy >> 13 & 7) * 128 + (ux >> 13 & 7)]] : SPRITE_TRANSPARENT;
+        }
+        k += run;
+        mx += run * mdx;
+        my += run * mdy;
     }
 }
 

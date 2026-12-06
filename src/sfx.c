@@ -675,6 +675,13 @@ SoundStatus sound_status(void) {
     return status;
 }
 
+void sound_read(uint16_t offset, uint8_t* bytes, uint16_t len) {
+    assert(offset + len <= SOUND_SIZE);
+    sound_lock();
+    memcpy(bytes, &sound_mem[offset], len);
+    sound_unlock();
+}
+
 void sound_write(uint16_t offset, const uint8_t* bytes, uint16_t len) {
     assert(offset + len <= SOUND_SIZE);
     sound_lock();

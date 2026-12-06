@@ -195,19 +195,56 @@ static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
     // writes to unemulated memory (the draw-state registers) have no effect
 }
 
+// Where the run of memory holding addr ends, among the ranges the block reads and writes treat alike: the sprite
+// sheet, the map, the flags, the sound, general RAM, cart data and the registers, the screen, upper RAM.
+static uint32_t block_region_end(uint16_t addr) {
+    return addr < 0x2000                     ? 0x2000
+           : addr < 0x3000                   ? 0x3000
+           : addr < 0x3100                   ? 0x3100
+           : addr < SOUND_START + SOUND_SIZE ? SOUND_START + SOUND_SIZE
+           : addr < CARTDATA_ADDR            ? CARTDATA_ADDR
+           : addr < 0x6000                   ? 0x6000
+           : addr < UPPER_RAM_START          ? UPPER_RAM_START
+                                             : 0x10000;
+}
+
+// Reads len bytes of memory from src as that many peeks would, wrapping past 0xffff, with each range the engine
+// keeps as plain bytes copied whole.
+static void mem_read_block(uint16_t src, uint8_t* bytes, uint16_t len) {
+    while (len > 0) {
+        uint16_t n = (uint16_t)MIN((uint32_t)len, block_region_end(src) - src);
+        if (src < 0x2000) {
+            for (uint16_t i = 0; i < n; i++) {
+                const uint8_t* pixels = &graphics.game.sprite_data[(src + i) * 2];
+                bytes[i] = pixels[0] | pixels[1] << 4;
+            }
+        } else if (src < 0x3000) {
+            memcpy(bytes, &map_data[src - 0x2000], n);
+        } else if (src < 0x3100) {
+            memcpy(bytes, &graphics.game.flags[src - 0x3000], n);
+        } else if (src < SOUND_START + SOUND_SIZE) {
+            sound_read(src - SOUND_START, bytes, n);
+        } else if (src < CARTDATA_ADDR) {
+            memcpy(bytes, &ram[src - 0x4300], n);
+        } else if (src < 0x6000) {
+            // the registers are read from the engine's state, a byte at a time
+            for (uint16_t i = 0; i < n; i++) bytes[i] = mem_read(src + i);
+        } else if (src < UPPER_RAM_START) {
+            memcpy(bytes, &frontbuffer[src - 0x6000], n);
+        } else {
+            memcpy(bytes, &upper_ram[src - UPPER_RAM_START], n);
+        }
+        src = (uint16_t)(src + n);
+        bytes += n;
+        len -= n;
+    }
+}
+
 // Writes len bytes to memory at dst as that many pokes would, wrapping past 0xffff, with each range the engine
 // keeps as plain bytes copied whole.
 static void mem_write_block(uint16_t dst, const uint8_t* bytes, uint16_t len) {
     while (len > 0) {
-        uint32_t end = dst < 0x2000                     ? 0x2000
-                       : dst < 0x3000                   ? 0x3000
-                       : dst < 0x3100                   ? 0x3100
-                       : dst < SOUND_START + SOUND_SIZE ? SOUND_START + SOUND_SIZE
-                       : dst < CARTDATA_ADDR            ? CARTDATA_ADDR
-                       : dst < 0x6000                   ? 0x6000
-                       : dst < UPPER_RAM_START          ? UPPER_RAM_START
-                                                        : 0x10000;
-        uint16_t n = (uint16_t)MIN((uint32_t)len, end - dst);
+        uint16_t n = (uint16_t)MIN((uint32_t)len, block_region_end(dst) - dst);
         if (dst < 0x2000) {
             for (uint16_t i = 0; i < n; i++) {
                 graphics.game.sprite_data[(dst + i) * 2] = bytes[i] & 0x0f;
@@ -231,6 +268,26 @@ static void mem_write_block(uint16_t dst, const uint8_t* bytes, uint16_t len) {
         }
         dst = (uint16_t)(dst + n);
         bytes += n;
+        len -= n;
+    }
+}
+
+// memcpy(): the whole source is read before anything is written, which gives overlapping ranges memmove's result
+static void mem_move(uint16_t dst, uint16_t src, uint16_t len) {
+    uint8_t* bounce = malloc(len);
+    assert(len == 0 || bounce != NULL);
+    mem_read_block(src, bounce, len);
+    mem_write_block(dst, bounce, len);
+    free(bounce);
+}
+
+static void mem_fill(uint16_t dst, uint8_t value, uint16_t len) {
+    uint8_t run[256];
+    memset(run, value, sizeof(run));
+    while (len > 0) {
+        uint16_t n = MIN(len, sizeof(run));
+        mem_write_block(dst, run, n);
+        dst = (uint16_t)(dst + n);
         len -= n;
     }
 }

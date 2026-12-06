@@ -90,11 +90,7 @@ void p8_memcpy(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
     uint16_t src = (uint16_t)rt_arg_int(args, nargs, 1, "memcpy");
     int16_t len = rt_arg_int(args, nargs, 2, "memcpy");
     // overlapping ranges copy like memmove
-    if (dst <= src) {
-        for (int16_t i = 0; i < len; i++) mem_write(dst + i, mem_read(src + i));
-    } else {
-        for (int16_t i = len - 1; i >= 0; i--) mem_write(dst + i, mem_read(src + i));
-    }
+    if (len > 0) mem_move(dst, src, len);
     ret_none(out, nout);
 }
 
@@ -102,7 +98,7 @@ void p8_memset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
     uint16_t dst = (uint16_t)rt_arg_int(args, nargs, 0, "memset");
     uint8_t value = (uint8_t)rt_arg_int(args, nargs, 1, "memset");
     int16_t len = rt_arg_int(args, nargs, 2, "memset");
-    for (int16_t i = 0; i < len; i++) mem_write(dst + i, value);
+    if (len > 0) mem_fill(dst, value, len);
     ret_none(out, nout);
 }
 

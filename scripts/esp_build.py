@@ -21,13 +21,15 @@ from bbs_listing import LISTING_SUFFIX
 
 REPO = Path(__file__).resolve().parent.parent
 IDF_IMAGE = "espressif/idf:v6.0.1"
+# the machine's own limits, so a build can't take it over
+DOCKER_LIMITS = ["--memory=4g", "--cpus=4"]
 # what a snapshot leaves out: other builds, version control, and the user's board files
 EXCLUDES = ["build-test", "build-pc", "/build", ".git", "board", ".claude", "__pycache__", ".worktrees", ".venv"]
 
 
 def docker(project: Path, ccache: Path, *command: str) -> subprocess.CompletedProcess:
     # every variant's snapshot is /project in the container, so the compiler's cache hits across variants
-    return subprocess.run(["docker", "run", "--rm", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "IDF_CCACHE_ENABLE=1",
+    return subprocess.run(["docker", "run", "--rm", *DOCKER_LIMITS, "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "IDF_CCACHE_ENABLE=1",
                            "-e", "CCACHE_DIR=/ccache", "-v", f"{ccache}:/ccache", "-v", f"{project}:/project",
                            "-w", "/project", IDF_IMAGE, *command], capture_output=True, text=True)
 

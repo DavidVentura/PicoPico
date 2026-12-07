@@ -107,7 +107,7 @@ void p8_reload(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
     ret_none(out, nout);
     const GameCart* cart = loaded_cart;
     if (nargs > 3 && args[3].tag != RT_NIL) {
-        if (args[3].tag != RT_STR) rt_error("reload: the file must be a string");
+        if (!rt_is_str(args[3])) rt_error("reload: the file must be a string");
         cart = cart_by_name(rt_str_data(args[3]), rt_str_len(args[3]));
         // like a file that isn't there: carts probe for the files they might have
         if (cart == NULL) return;
@@ -128,7 +128,7 @@ void p8_cstore(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
 
 // load(file, [breadcrumb], [param]): ends this cart and starts the named one; false when there's no such cart
 void p8_load(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    if (nargs < 1 || args[0].tag != RT_STR) rt_error("load: the file must be a string");
+    if (nargs < 1 || !rt_is_str(args[0])) rt_error("load: the file must be a string");
     const GameCart* cart = cart_by_name(rt_str_data(args[0]), rt_str_len(args[0]));
     if (cart == NULL) {
         ret_value(out, nout, RT_FALSE_V);
@@ -137,13 +137,13 @@ void p8_load(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     rt_value breadcrumb = nargs > 1 ? args[1] : RT_NIL_V;
     rt_value param = RT_NIL_V;
     // carts pass a number as the parameter too, which the next one reads back as its text with stat(6)
-    if (nargs > 2 && (args[2].tag == RT_STR || args[2].tag == RT_NUM)) rt_tostring(&param, args[2]);
+    if (nargs > 2 && (rt_is_str(args[2]) || args[2].tag == RT_NUM)) rt_tostring(&param, args[2]);
     else if (nargs > 2 && args[2].tag != RT_NIL) rt_error("load: the parameter must be a string or a number");
-    if (breadcrumb.tag != RT_STR && breadcrumb.tag != RT_NIL) rt_error("load: the breadcrumb must be a string");
+    if (!rt_is_str(breadcrumb) && breadcrumb.tag != RT_NIL) rt_error("load: the breadcrumb must be a string");
     handoff_load(cart,
-                 param.tag == RT_STR ? rt_str_data(param) : NULL, param.tag == RT_STR ? rt_str_len(param) : 0,
-                 breadcrumb.tag == RT_STR ? rt_str_data(breadcrumb) : NULL,
-                 breadcrumb.tag == RT_STR ? rt_str_len(breadcrumb) : 0);
+                 rt_is_str(param) ? rt_str_data(param) : NULL, rt_is_str(param) ? rt_str_len(param) : 0,
+                 rt_is_str(breadcrumb) ? rt_str_data(breadcrumb) : NULL,
+                 rt_is_str(breadcrumb) ? rt_str_len(breadcrumb) : 0);
 }
 
 // the bundled carts, by the file names load() and reload() take
@@ -1103,7 +1103,7 @@ void p8_t(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
 }
 
 void p8_cartdata(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    if (nargs < 1 || args[0].tag != RT_STR) rt_error("cartdata: the id must be a string");
+    if (nargs < 1 || !rt_is_str(args[0])) rt_error("cartdata: the id must be a string");
     CartdataId id;
     if (!cartdata_id_parse(rt_str_data(args[0]), rt_str_len(args[0]), &id)) {
         rt_error("cartdata: '%.*s' isn't 1 to 64 of a-z, 0-9, _ and -", rt_str_len(args[0]), rt_str_data(args[0]));
@@ -1118,7 +1118,7 @@ void p8_menuitem(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nar
     int16_t index = rt_arg_int(args, nargs, 0) & 0xff;
     // pico-8 has five slots and ignores any other index
     if (index < 1 || index > MENU_ITEM_SLOTS) return;
-    if (nargs < 2 || args[1].tag != RT_STR) {
+    if (nargs < 2 || !rt_is_str(args[1])) {
         pause_menu_clear_item(index - 1);
         return;
     }
@@ -1138,7 +1138,7 @@ void p8_fillp(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
 }
 
 static bool text_is(rt_value v, const char* text) {
-    return v.tag == RT_STR && rt_str_len(v) == strlen(text) && memcmp(rt_str_data(v), text, rt_str_len(v)) == 0;
+    return rt_is_str(v) && rt_str_len(v) == strlen(text) && memcmp(rt_str_data(v), text, rt_str_len(v)) == 0;
 }
 
 // extcmd(command): what the console can do of it, as an exported pico-8 binary does: reset, pause and shutdown at the

@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <string.h>
 #include "src/main.c"
+#include "builtins.h"
 
 void gfx_flip(void) {}
 bool handle_input(void) { return false; }
@@ -1341,8 +1342,9 @@ static void check_pcm_stream(void) {
 
 int main(void) {
     engine_init();
-    // the runtime's strings start with a cart's constants, here those of a cart that has none
+    // the runtime's strings and closures start with a cart's, here those of a cart that has none
     rt_register_cart_strs("", (const uint16_t[]){0}, 0, NULL);
+    rt_register_closures(RT_RUNTIME_CLOSURES);
     check_draw_colors();
     check_cart_clock();
     check_previous_state_results();

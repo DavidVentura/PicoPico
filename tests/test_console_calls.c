@@ -321,6 +321,56 @@ static void compare_btnp_repeat(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// the updates, counted from the press, on which btnp is true while a button stays held and the cart calls
+// _update_buttons() a number of times after each frame's own update
+static uint64_t repeats_with_updates(uint8_t rate, uint8_t calls, uint8_t frames) {
+    engine_reset_cart(MEMORY_CLEARED);
+    fps = rate;
+    uint64_t fired = 0;
+    uint8_t update = 0;
+    for (uint8_t f = 0; f < frames; f++) {
+        buttons[BTN_IDX_UP] = 1;
+        buttons_frame[BTN_IDX_UP] = f == 0;
+        input_poll();
+        for (uint8_t c = 0; c <= calls; c++) {
+            if (c > 0) p8__update_buttons(NULL, 0, NULL, 0);
+            assert(p8_btn_raw(RT_INT(BTN_IDX_UP).num.bits, 0));
+            if (p8_btnp_raw(RT_INT(BTN_IDX_UP).num.bits, 0)) fired |= 1ull << update;
+            update++;
+        }
+    }
+    memset(buttons, 0, sizeof(buttons));
+    input_poll();
+    fps = 30;
+    return fired;
+}
+
+// as pico-8 0.2.7 does it, read from carts held under a key press
+static void compare_update_buttons(void) {
+    assert(repeats_with_updates(30, 0, 20) == (1ull << 0 | 1ull << 15 | 1ull << 19));
+    assert(repeats_with_updates(30, 2, 10) == (1ull << 0 | 1ull << 15 | 1ull << 19 | 1ull << 23 | 1ull << 27));
+    assert(repeats_with_updates(30, 1, 20) == (1ull << 0 | 1ull << 15 | 1ull << 19 | 1ull << 23 | 1ull << 27 |
+                                               1ull << 31 | 1ull << 35 | 1ull << 39));
+    // a 60fps frame is half of one of btnp's
+    assert(repeats_with_updates(60, 1, 25) == (1ull << 0 | 1ull << 30 | 1ull << 38 | 1ull << 46));
+    // what the cart poked goes back to the buttons held, and a press it pokes isn't one
+    engine_reset_cart(MEMORY_CLEARED);
+    buttons[BTN_IDX_RIGHT] = 1;
+    buttons_frame[BTN_IDX_RIGHT] = 1;
+    input_poll();
+    mem_write(0x5f4c, 0x11);
+    mem_write(0x5f4d, 0x5);
+    assert(p8_btn_mask() == RT_INT(0x511).num.bits);
+    rt_value results[2] = {RT_INT(1), RT_INT(2)};
+    p8__update_buttons(results, 2, NULL, 0);
+    assert(results[0].tag == RT_NIL && results[1].tag == RT_NIL);
+    assert(p8_btn_mask() == RT_INT(2).num.bits && p8_btnp_mask() == 0);
+    assert(mem_read(0x5f4c) == 2 && mem_read(0x5f4d) == 0);
+    memset(buttons, 0, sizeof(buttons));
+    input_poll();
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
 // the d-pad drives the devkit mouse while a cart has it on and has read the mouse, speeding up while held, and the
 // cart's buttons don't see those presses; the pause menu still does. A cart that turns the devkit on and never
 // reads the mouse, wanting only the keyboard, keeps its buttons.
@@ -1371,6 +1421,7 @@ int main(void) {
     compare_clip_registers();
     compare_screen_modes();
     compare_btnp_repeat();
+    compare_update_buttons();
     compare_dpad_mouse();
     check_graphics_storage();
     check_shared_map();

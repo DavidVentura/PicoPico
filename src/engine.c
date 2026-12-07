@@ -205,11 +205,16 @@ void cartParser(const GameCart* parsingCart) {
 // have been let go, so the press that picks a menu entry doesn't also act in what comes next.
 static uint8_t buttons_awaiting_release;
 
+// The buttons as the last poll left them for the cart, once the console's own screens and the d-pad pointer have
+// taken theirs: what an update within the frame goes back to, over anything the cart poked at 0x5f4c since.
+static uint8_t buttons_polled[BUTTON_COUNT];
+
 void input_ignore_held(void) {
     for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
         if (buttons[i]) buttons_awaiting_release |= 1 << i;
     }
     memset(buttons, 0, sizeof(buttons));
+    memset(buttons_polled, 0, sizeof(buttons_polled));
     memset(buttons_frame, 0, sizeof(buttons_frame));
 }
 
@@ -328,11 +333,23 @@ static void buttons_repeat(void) {
     }
 }
 
+// one update of what btn() and btnp() see, as pico-8 makes at each frame and at each _update_buttons()
+static void buttons_update(void) {
+    // the other players' buttons a cart poked last frame are let go
+    memset(&ram[BUTTON_STATES + 1 - 0x4300], 0, PLAYER_COUNT - 1);
+    buttons_repeat();
+}
+
+void input_update_buttons(void) {
+    memcpy(buttons, buttons_polled, sizeof(buttons));
+    // the buttons are read once a frame, so they are as the last update found them: none of them newly pressed
+    memset(buttons_frame, 0, sizeof(buttons_frame));
+    buttons_update();
+}
+
 static void input_poll(void) {
     cartdata_frame();
     wants_to_quit = handle_input();
-    // the other players' buttons a cart poked last frame are let go
-    memset(&ram[BUTTON_STATES + 1 - 0x4300], 0, PLAYER_COUNT - 1);
     for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
         if (!(buttons_awaiting_release >> i & 1)) continue;
         if (!buttons[i]) {
@@ -343,7 +360,8 @@ static void input_poll(void) {
         buttons_frame[i] = 0;
     }
     pointer_move();
-    buttons_repeat();
+    memcpy(buttons_polled, buttons, sizeof(buttons_polled));
+    buttons_update();
 }
 
 typedef struct {

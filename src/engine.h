@@ -96,6 +96,8 @@ void engine_boot_look(void);
 void engine_console_look(void);
 // hides the buttons held now from everything that reads input, until each is released
 void input_ignore_held(void);
+// _update_buttons(): another update of btn() and btnp() within the frame, each a step of btnp's repeats
+void input_update_buttons(void);
 //static inline void put_pixel(uint8_t x, uint8_t y, const color_t p);
 //uint16_t get_pixel(uint8_t x, uint8_t y);
 // backend.h ?

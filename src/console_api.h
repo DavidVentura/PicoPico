@@ -62,6 +62,7 @@
     X(rrectfill, 0, NONE, NONE) \
     X(run, 0, NONE, NONE) \
     X(_set_fps, 0, NONE, NONE) \
+    X(_update_buttons, 0, NONE, NONE) \
     X(holdframe, 0, NONE, NONE) \
     X(stop, 0, NONE, NONE) \
     X(serial, 1, NUMBER, NONE) \

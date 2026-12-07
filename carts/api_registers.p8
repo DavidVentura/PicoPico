@@ -127,6 +127,10 @@ poke(0x5f4e, 4)
 assert(btn(2, 2), "third player")
 poke(0x5f4c, 2)
 assert(btn(1) and peek(0x5f4c) == 2, "first player")
+-- _update_buttons() reads the buttons again, as each frame does, over what was poked, and gives nothing
+poke(0x5f4d, 1)
+assert(select("#", _update_buttons()) == 0, "_update_buttons gives nothing")
+assert(btn() == 0 and peek(0x5f4c) == 0 and peek(0x5f4d) == 0 and peek(0x5f4e) == 0, "buttons read again")
 
 -- trace() gives the message and the stack traceback under it, which compiled code has no frames for
 assert(sub(trace("hi"), 1, 19) == "hi\nstack traceback:", "trace")

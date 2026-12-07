@@ -852,6 +852,13 @@ void p8_btnp(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     ret_value(out, nout, p8_btnp_args(args, nargs));
 }
 
+// _update_buttons(): the update pico-8 makes at each frame, which a cart running its own loop calls to have a press it
+// has seen stop being one; each call counts as a frame towards btnp's repeats
+void p8__update_buttons(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    input_update_buttons();
+    ret_none(out, nout);
+}
+
 // ---- sound ----
 
 void p8_sfx_raw(int32_t n_bits, int32_t channel_bits, int32_t offset_bits, int32_t length_bits) {

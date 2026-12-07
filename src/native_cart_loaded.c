@@ -2,7 +2,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <zlib.h>
 #include "cart.h"
 #include "cart_loaded.h"
@@ -204,19 +203,24 @@ bool native_cart_load(const GameCart* c) {
         return false;
     }
     cart_memory_size = header.memory_size;
-    // anonymous memory starts zeroed, which is the bss
-    cart_memory = mmap(NULL, cart_memory_size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    assert(cart_memory != MAP_FAILED);
+    // zeroed, which is the bss
+    cart_memory = cart_code_alloc(cart_memory_size);
+    if (cart_memory == NULL) {
+        free(file);
+        printf("%s: no memory to run it from\n", c->id);
+        return false;
+    }
     memcpy(cart_memory, file + sizeof(header), header.image_size);
     const uint8_t* lists = file + sizeof(header) + ((header.image_size + 3) & ~3u);
     bool relocated = lists <= file + size && relocate(cart_memory, &header, lists, file + size);
     free(file);
     if (!relocated) {
-        munmap(cart_memory, cart_memory_size);
+        cart_code_free(cart_memory, cart_memory_size);
         cart_memory = NULL;
         printf("%s: its relocations don't fit its image\n", c->id);
         return false;
     }
+    cart_code_ready(cart_memory, cart_memory_size);
     const rt_cart* (*entry)(void) = (const rt_cart* (*)(void))(cart_memory + header.entry);
     cart = entry();
     cart->run_main();
@@ -225,7 +229,7 @@ bool native_cart_load(const GameCart* c) {
 
 void native_cart_unload(void) {
     rt_reset();
-    munmap(cart_memory, cart_memory_size);
+    cart_code_free(cart_memory, cart_memory_size);
     cart_memory = NULL;
     cart = NULL;
 }

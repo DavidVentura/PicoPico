@@ -49,10 +49,17 @@ static bool http_connect_within_timeout(int sock, const struct addrinfo* address
     int error = 0;
     socklen_t error_len = sizeof(error);
     if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &error_len) != 0 || error != 0) return false;
-    if (fcntl(sock, F_SETFL, flags) != 0) return false;
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-    return true;
+    return fcntl(sock, F_SETFL, flags) == 0;
+}
+
+// a receive that waits at most HTTP_TIMEOUT_S for something to arrive; the 3DS's sockets take no SO_RCVTIMEO
+static ssize_t http_recv(int sock, void* buffer, size_t size) {
+    fd_set readable;
+    FD_ZERO(&readable);
+    FD_SET(sock, &readable);
+    struct timeval timeout = {.tv_sec = HTTP_TIMEOUT_S};
+    if (select(sock + 1, &readable, NULL, NULL, &timeout) != 1) return -1;
+    return recv(sock, buffer, size, 0);
 }
 
 static int http_connect(const char* host, const char* port) {
@@ -79,7 +86,7 @@ static bool http_read_head(int sock, int* status, long* length) {
     *length = -1;
     for (;;) {
         char c;
-        if (recv(sock, &c, 1, 0) != 1) return false;
+        if (http_recv(sock, &c, 1) != 1) return false;
         if (c != '\n') {
             if (len + 1 < sizeof(line)) line[len++] = c;
             continue;
@@ -117,7 +124,7 @@ static FetchResult http_get(const char* url, uint32_t limit, HttpBody* out, Http
     }
     uint32_t got = 0;
     while (result == FETCH_OK && got < length) {
-        ssize_t n = recv(sock, data + got, MIN(length - got, 4096), 0);
+        ssize_t n = http_recv(sock, data + got, MIN(length - got, 4096));
         if (n <= 0) {
             result = FETCH_FAILED;
             break;

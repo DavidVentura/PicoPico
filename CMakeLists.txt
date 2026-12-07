@@ -100,7 +100,7 @@ if(BACKEND STREQUAL "PC")
 	add_custom_target(host_carts ALL DEPENDS ${host_carts} ${pc_games_txt})
 	set(store_dir ${CMAKE_CURRENT_BINARY_DIR}/store)
 
-	add_executable(pc_pico src/entrypoint.c src/native_cart_loaded.c ${cart_imports} ${LBW_RUNTIME})
+	add_executable(pc_pico src/entrypoint.c src/native_cart_loaded.c src/cart_code_host.c ${cart_imports} ${LBW_RUNTIME})
 	add_dependencies(pc_pico static_game_data)
 	game_stack_bytes(pc_game_stack SANITIZED)
 	target_compile_definitions(pc_pico PRIVATE HOST_STORE PICOPICO_STORE_DIR="${store_dir}" GAME_STACK_BYTES=${pc_game_stack})
@@ -118,44 +118,31 @@ elseif(BACKEND STREQUAL "ESP32")
 	# some day i'll figure out how to merge the 2 projects
 
 elseif(BACKEND STREQUAL "THREEDS")
-	set(CMAKE_C_COMPILER "/opt/devkitpro/devkitARM/bin/arm-none-eabi-g++")
+	# Built with devkitPro's toolchain (scripts/3ds_build.py runs it in docker). Like a PC, the 3DS keeps its carts
+	# as cart files in a store, a directory on its SD card, and downloads games from a catalogue of this build's own
+	# (scripts/serve_carts.py --build), or has them copied there; carts run from memory the kernel makes runnable.
+	file(GLOB THREEDS_CARTS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/carts/*.p8)
+	static_game_data(game_data)
+	set(threeds_games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
+	cart_games(threeds_carts ${threeds_games_plan} all ${THREEDS_CARTS} ${EXTRA_CARTS})
+	loaded_carts(threeds_cart_files cart_imports "${threeds_carts}")
+	games_manifest(threeds_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${threeds_games_plan} ${threeds_carts})
+	add_custom_target(threeds_carts ALL DEPENDS ${threeds_cart_files} ${threeds_games_txt})
 
-	SET(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -O2 -mword-relocations -ffunction-sections -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft")
-	SET(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS}")
-	SET(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -specs=3dsx.specs")
-
-	SET(APPNAME "3ds_pico")
-
-	link_directories(
-		/opt/devkitpro/libctru/lib
-		)
-
-	add_executable("${APPNAME}"
-		src/generated/static_game_data.h
-		src/entrypoint.cpp
-		)
-
-	target_link_libraries("${APPNAME}"
-		citro2d
-		citro3d
-		ctru
-		m
-		)
-
-	target_include_directories("${APPNAME}" PUBLIC
-		${CMAKE_CURRENT_SOURCE_DIR}
-		/opt/devkitpro/libctru/include)
-	target_compile_options("${APPNAME}" PRIVATE -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12 -D__3DS__)
-	add_custom_target(generate_cart ALL
-		BYPRODUCTS "${APPNAME}.3dsx"
-		# ${CMAKE_SOURCE_DIR}/artifacts/3ds_icon.png
-		# in GH actions, getting:
-		# Could not decode PNG: /__w/PicoPico/PicoPico/artifacts/3ds_icon.png
-		COMMAND /opt/devkitpro/tools/bin/smdhtool --create "${APPNAME}" "'Very_alpha'" "'David'" "/opt/devkitpro/libctru/default_icon.png" "${APPNANE}.smdh"
-		COMMAND /opt/devkitpro/tools/bin/3dsxtool "${APPNAME}" "${APPNAME}.3dsx" --smdh=${APPNANE}.smdh #--romfs=/home/david/Downloads/a/romfs
-		COMMAND rm -f "${APPNANE}.smdh"
-		)
-	add_dependencies(generate_cart "${APPNAME}")
+	add_executable(picopico src/3ds_entrypoint.c src/native_cart_loaded.c ${cart_imports} ${LBW_RUNTIME})
+	add_dependencies(picopico static_game_data)
+	# the console's level, as the ESP's (esp/CMakeLists.txt), and its asserts kept, which devkitPro's release flags
+	# turn off: they're how the console stops on a bug, and some do work besides; an SD card has room for far more
+	# than the PC's default
+	target_compile_options(picopico PRIVATE -O2 -g -UNDEBUG -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
+	target_compile_definitions(picopico PRIVATE THREEDS_BACKEND PICOPICO_STORE_DIR="sdmc:/3ds/picopico/carts"
+		HOST_STORE_DEFAULT_KB=262144)
+	target_include_directories(picopico PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
+	find_package(ZLIB REQUIRED)
+	target_link_libraries(picopico PRIVATE ZLIB::ZLIB m)
+	ctr_generate_smdh(${CMAKE_CURRENT_BINARY_DIR}/picopico.smdh NAME "picopico" DESCRIPTION "PICO-8 carts, compiled"
+		AUTHOR "David Ventura" ICON ${CMAKE_SOURCE_DIR}/artifacts/3ds_icon.png)
+	ctr_create_3dsx(picopico SMDH ${CMAKE_CURRENT_BINARY_DIR}/picopico.smdh)
 
 elseif(BACKEND STREQUAL "ANDROID")
 	set(APPNAME "cnfgtest")
@@ -387,7 +374,7 @@ elseif(BACKEND STREQUAL "TEST")
 		DEPENDS ${loaded_test_carts} ${loaded_games_txt} ${CMAKE_CURRENT_BINARY_DIR}/carts/abi ${CMAKE_SOURCE_DIR}/scripts/serve_carts.py
 		VERBATIM)
 	add_custom_target(catalogue_export DEPENDS ${catalogue_export}/stamp)
-	add_executable(test_catalogue tests/test_catalogue.c src/native_cart_loaded.c ${loaded_test_imports} ${LBW_RUNTIME})
+	add_executable(test_catalogue tests/test_catalogue.c src/native_cart_loaded.c src/cart_code_host.c ${loaded_test_imports} ${LBW_RUNTIME})
 	add_dependencies(test_catalogue static_game_data catalogue_export)
 	target_compile_options(test_catalogue PRIVATE ${test_compile_options})
 	target_compile_definitions(test_catalogue PRIVATE HOST_STORE PICOPICO_STORE_DIR="${loaded_test_store}"
@@ -434,7 +421,7 @@ elseif(BACKEND STREQUAL "TEST")
 		native_cart_sources(cart_c ${cart})
 		get_filename_component(id ${cart_c} NAME_WE)
 		set(test_name test_loaded_${id})
-		add_executable(${test_name} tests/test_native_cart.c src/native_cart_loaded.c ${loaded_test_imports} ${LBW_RUNTIME})
+		add_executable(${test_name} tests/test_native_cart.c src/native_cart_loaded.c src/cart_code_host.c ${loaded_test_imports} ${LBW_RUNTIME})
 		add_dependencies(${test_name} static_game_data loaded_test_store)
 		target_compile_options(${test_name} PRIVATE ${test_compile_options})
 		target_compile_definitions(${test_name} PRIVATE CART_ID="${id}" HOST_STORE PICOPICO_STORE_DIR="${loaded_test_store}"

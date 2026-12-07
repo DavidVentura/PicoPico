@@ -1,5 +1,6 @@
 #ifndef CART_LOADED_H
 #define CART_LOADED_H
+#include <stddef.h>
 #include <stdint.h>
 
 // A cart for a console that loads carts into RAM, as scripts/cart_file.py --loaded makes it: this header, the
@@ -27,6 +28,13 @@ typedef struct {
 extern const uint32_t cart_abi;
 extern const void* const cart_imports[];
 extern const uint32_t cart_import_count;
+
+// The memory a loaded cart runs from, which the console gives as its machine allows: cart_code_alloc gives it
+// zeroed and writable, cart_code_ready makes it runnable too once the image is in it and relocated (a cart's data
+// is in the same memory, so it stays writable), and cart_code_free gives it back. NULL when there's none to give.
+uint8_t* cart_code_alloc(size_t size);
+void cart_code_ready(uint8_t* memory, size_t size);
+void cart_code_free(uint8_t* memory, size_t size);
 
 // an installed cart's file, which the caller frees, or NULL if it can't be read; the store keeps the files
 uint8_t* cart_store_read(const char* id, uint32_t* size);

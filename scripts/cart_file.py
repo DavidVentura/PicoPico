@@ -131,13 +131,14 @@ def gaps(offsets: list[int], unit: int) -> bytes:
 
 
 LOADED_MAGIC = 0x324C4350  # "PCL2"
-# per machine: the word size, whether relocations carry their addend (RELA) or find it in place (REL), and
-# which types are the cart's own pointers and which take a symbol's address
+# per machine: the word size, whether relocations carry their addend (RELA) or find it in place (REL), which types
+# are the cart's own pointers, which take a symbol's address plus the addend, and which take the symbol's address
+# alone: a GOT slot's, whose word in place is no addend but what lazy binding would jump to, such as ARM's PLT
 LOADED_MACHINES = {
-    "EM_X86_64": (8, True, {8}, {1, 6, 7}),
-    "EM_AARCH64": (8, True, {1027}, {257, 1025, 1026}),
-    "EM_ARM": (4, False, {23}, {2, 21, 22}),
-    "EM_386": (4, False, {8}, {1, 6, 7}),
+    "EM_X86_64": (8, True, {8}, {1}, {6, 7}),
+    "EM_AARCH64": (8, True, {1027}, {257}, {1025, 1026}),
+    "EM_ARM": (4, False, {23}, {2}, {21, 22}),
+    "EM_386": (4, False, {8}, {1}, {6, 7}),
 }
 
 
@@ -148,7 +149,7 @@ def loaded_cart(elf: ELFFile) -> bytes:
     abi = abi_hash(loaded_symbols(machine), machine)
     if machine not in LOADED_MACHINES:
         raise SystemExit(f"carts can't be loaded on {machine} yet")
-    word, rela, relative_types, symbol_types = LOADED_MACHINES[machine]
+    word, rela, relative_types, absolute_types, slot_types = LOADED_MACHINES[machine]
     word_format = "<Q" if word == 8 else "<I"
     loads = [seg for seg in elf.iter_segments() if seg["p_type"] == "PT_LOAD"]
     image = bytearray(max(seg["p_vaddr"] + seg["p_filesz"] for seg in loads))
@@ -165,12 +166,13 @@ def loaded_cart(elf: ELFFile) -> bytes:
             offset, kind = reloc["r_offset"], reloc["r_info_type"]
             if offset + word > len(image):
                 raise SystemExit(f"a relocation at 0x{offset:x} is outside the image")
-            addend = reloc["r_addend"] if rela else struct.unpack_from(word_format, image, offset)[0]
+            addend = reloc["r_addend"] if rela else 0 if kind in slot_types else \
+                struct.unpack_from(word_format, image, offset)[0]
             if kind in relative_types:
                 struct.pack_into(word_format, image, offset, addend)
                 words.append(offset)
                 continue
-            if kind not in symbol_types:
+            if kind not in absolute_types and kind not in slot_types:
                 raise SystemExit(f"relocation type {kind} at 0x{offset:x} can't be loaded")
             symbol = table.get_symbol(reloc["r_info_sym"])
             if symbol["st_shndx"] != "SHN_UNDEF":

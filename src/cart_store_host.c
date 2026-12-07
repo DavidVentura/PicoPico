@@ -8,7 +8,10 @@
 #include "cart_loaded.h"
 #include "cart_storage.h"
 
+// a build can size the store to its console
+#ifndef HOST_STORE_DEFAULT_KB
 #define HOST_STORE_DEFAULT_KB 8192
+#endif
 #define HOST_STORE_INDEX "carts.txt"
 
 static bool host_store_changed;
@@ -106,7 +109,12 @@ static bool host_store_write(const char* file, const uint8_t* data, size_t size)
     if (out == NULL) return false;
     bool written = fwrite(data, 1, size, out) == size;
     written &= fclose(out) == 0;
-    return written && rename(temporary, path) == 0;
+    if (!written) return false;
+    if (rename(temporary, path) == 0) return true;
+    // the 3DS's SD card doesn't rename over a file, so there the old one goes first; power lost between the two
+    // loses that file, which installing the game again puts back
+    if (errno != EEXIST) return false;
+    return remove(path) == 0 && rename(temporary, path) == 0;
 }
 
 static bool host_store_write_index(const CartStoreEntry* entries, uint32_t count) {

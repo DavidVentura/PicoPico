@@ -1,290 +1,404 @@
-// Simple citro2d untextured shape example
+// The Nintendo 3DS (libctru): the game on the top screen, scaled to its height, and the HUD with the console's log
+// on the bottom one. Sound goes through the DSP, carts and their data live on the SD card, and the store downloads
+// games over the system's own Wi-Fi.
 #include <3ds.h>
-#include <citro3d.h>
-#include <citro2d.h>
+#include <errno.h>
+#include <malloc.h>
+#include <stdarg.h>
+#include <sys/stat.h>
+#include <time.h>
+#include "backend.h"
+#include "network.h"
+#ifndef ENGINE
+#include "engine.c"
+#endif
+#include "data.h"
 
-#include <string.h>
-#include <stdio.h>
-#include <stdlib.h>
+// everything the console keeps on the SD card: settings, cart data, and the installed carts (cart_store_host.c)
+#define THREEDS_DIR "sdmc:/3ds/picopico"
+#define THREEDS_CARTDATA_DIR THREEDS_DIR "/cartdata"
+#define THREEDS_SETTINGS THREEDS_DIR "/settings"
 
+// The top screen is 240 pixels high, so the 128 pixel screen is stretched to 240 square: most pixels become two
+// wide and high, and one in sixteen stays one. The framebuffer is the screen turned a quarter, a column of 240 pixels after another
+// from the left, each from the bottom up.
+#define TOP_WIDTH 400
+#define TOP_HEIGHT 240
+#define SHOWN_SIZE 240
+#define SHOWN_LEFT ((TOP_WIDTH - SHOWN_SIZE) / 2)
+#define BOTTOM_WIDTH 320
+#define BOTTOM_HEIGHT 240
+// the HUD across the bottom screen's top, at twice its size
+#define HUD_SCALE 2
+#define HUD_LEFT ((BOTTOM_WIDTH - SCREEN_WIDTH * HUD_SCALE) / 2)
+// the log takes the bottom screen's text rows under the HUD
+#define LOG_FIRST_ROW ((HUD_HEIGHT * HUD_SCALE + 7) / 8 + 1)
 
-#define COMBINED_IDX(x, y) ((y) << 6) | ((x) >> 1)
-#define BITMASK(n) (1U<<(n))
+// which pixel of the 128 each of the 240 shows
+static uint8_t shown_source[SHOWN_SIZE];
+// the frame as it's shown, row by row, before it's stretched into the framebuffer
+static color_t shown_frame[SCREEN_WIDTH * SCREEN_HEIGHT];
+static PrintConsole log_console;
 
-#define demo_SAMPLESPERBUF (SAMPLE_RATE / 30)
-#define demo_BYTESPERSAMPLE 2
-
-static C2D_Image pico_image;
-
-C3D_Tex *pico_tex;
-Tex3DS_SubTexture *pico_subtex;
-
-C3D_RenderTarget* topTarget;
-C3D_RenderTarget* bottomTarget;
-
-u16* pico_pixel_buffer;
-
-const GPU_TEXCOLOR texColor = GPU_RGB565;
-
-#define CLEAR_COLOR 0xFF000000
-#define BYTES_PER_PIXEL 2
-
-size_t pixel_buffer_size = SCREEN_WIDTH*SCREEN_HEIGHT*BYTES_PER_PIXEL;
-float scaling_factor = 2.f;
-size_t stream_offset = 0;
-u16 *audioBuffer;
-ndspWaveBuf waveBuf[2];
-bool which_buf = false;
-C2D_Text instructions;
-C2D_TextBuf g_staticBuf;
-
-void _render() {
-	//	necessary??
-	GSPGPU_FlushDataCache(pico_pixel_buffer, pixel_buffer_size);
-
-	C3D_SyncDisplayTransfer(
-			(u32*)pico_pixel_buffer, GX_BUFFER_DIM(128, 128),
-			(u32*)(pico_tex->data), GX_BUFFER_DIM(128, 128),
-			(GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(1) | GX_TRANSFER_RAW_COPY(0) |
-			 GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGB565) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB565) |
-			 GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO))
-			);
-
-	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-
-
-	C2D_TargetClear(topTarget, CLEAR_COLOR);
-	C2D_SceneBegin(topTarget);
-
-	/*
-	 * // necessary??
-	 pico_subtex->width = 128;
-	 pico_subtex->height = 128;
-	 pico_subtex->left = 0.0f;
-	 pico_subtex->top = 1.0f;
-	 pico_subtex->right = 1.0f;
-	 pico_subtex->bottom = 0.0f;
-	 */
-
-	C2D_DrawImageAtRotated(
-			pico_image,
-			200,
-			120,
-			.5,
-			0,
-			NULL,
-			scaling_factor,
-			scaling_factor); // losing 16px; fractional scaling is terrible. 1.f is "too small"
-	C2D_Flush();
-
-	// Draw text labels on bottom
-	/*
-	C2D_TargetClear(bottomTarget, CLEAR_COLOR);
-	C2D_SceneBegin(bottomTarget);
-	C2D_DrawText(&instructions, C2D_AtBaseline | C2D_WithColor | C2D_AlignCenter, 150.0f, 40.0f, 0.5f, 0.75f, 0.75f, C2D_Color32f(1.0f,1.0f,1.0f,1.0f));
-	C2D_Flush();
-	*/
-
-	C3D_FrameEnd(0);
+// the frame report prints to the bottom screen's log, where a line a second would push everything else off
+FrameTiming frame_timing(void) {
+    return FRAME_TIMING_OFF;
 }
+
+TaskTime task_time(void) {
+    return (TaskTime){.wall_us = svcGetSystemTick() / (SYSCLOCK_ARM11 / 1000000)};
+}
+
+bool init_platform() {
+    // a New 3DS runs at 804 MHz with its L2 cache once asked to; an old one stays at 268 MHz
+    osSetSpeedupEnable(true);
+    // the backlight and the battery
+    return R_SUCCEEDED(gspLcdInit()) && R_SUCCEEDED(ptmuInit());
+}
+
 bool init_video() {
-
-	//APT_SetAppCpuTimeLimit(35); // apparently 25% is the sweet spot for os core usage?
-	// Init libs
-	gfxInitDefault();
-	consoleInit(GFX_BOTTOM, NULL);
-	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
-	C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
-	C2D_Prepare();
-	
-
-	// Create screens
-	topTarget = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
-	bottomTarget = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
-
-	pico_tex = (C3D_Tex*)linearAlloc(sizeof(C3D_Tex));
-
-
-	C3D_TexInitVRAM(pico_tex, 128, 128, texColor);
-	C3D_TexSetFilter(pico_tex, GPU_NEAREST, GPU_NEAREST);
-
-	
-
-	pico_subtex = (Tex3DS_SubTexture*)linearAlloc(sizeof(Tex3DS_SubTexture));
-	pico_subtex->width = 128;
-	pico_subtex->height = 128;
-	pico_subtex->left = 0.0f;
-	pico_subtex->top = 1.0f;
-	pico_subtex->right = 1.0f;
-	pico_subtex->bottom = 0.0f;
-
-	pico_image.tex = pico_tex;
-	pico_image.subtex = pico_subtex;
-
-	pico_pixel_buffer = (u16*)linearAlloc(pixel_buffer_size);
-
-	g_staticBuf  = C2D_TextBufNew(100);
-	C2D_TextParse(&instructions, g_staticBuf, "SELECT to resize\nSTART to quit");
-	C2D_TextOptimize(&instructions);
-	return true;
+    gfxInit(GSP_RGB565_OES, GSP_RGB565_OES, false);
+    consoleInit(GFX_BOTTOM, &log_console);
+    consoleSetWindow(&log_console, 0, LOG_FIRST_ROW, BOTTOM_WIDTH / 8, BOTTOM_HEIGHT / 8 - LOG_FIRST_ROW);
+    for (uint16_t i = 0; i < SHOWN_SIZE; i++) shown_source[i] = i * SCREEN_WIDTH / SHOWN_SIZE;
+    memset(frontbuffer, 0, sizeof(frontbuffer));
+    return true;
 }
-//---------------------------------------------------------------------------------
-//----------------------------------------------------------------------------
-void _fill_buffer(void *audioBuffer,size_t offset, size_t size, int frequency ) {
-//----------------------------------------------------------------------------
 
-	u16 *dest = (u16*)audioBuffer;
+void video_close() {
+    gfxExit();
+}
 
-	for (int i=0; i<size; i++) {
+void draw_hud() {
+    uint16_t* fb = (uint16_t*)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL);
+    for (uint16_t x = 0; x < SCREEN_WIDTH * HUD_SCALE; x++) {
+        uint16_t* column = &fb[(HUD_LEFT + x) * BOTTOM_HEIGHT];
+        for (uint16_t y = 0; y < HUD_HEIGHT * HUD_SCALE; y++) {
+            uint16_t at = (y / HUD_SCALE * SCREEN_WIDTH + x / HUD_SCALE) * 2;
+            column[BOTTOM_HEIGHT - 1 - y] = (uint16_t)hud_buffer[at] << 8 | hud_buffer[at + 1];
+        }
+    }
+    gfxFlushBuffers();
+}
 
-		s16 sample = INT16_MAX * sin(frequency*(2*M_PI)*(offset+i)/SAMPLE_RATE);
-
-		dest[i] = sample;
-		//dest[i] = (sample<<16) | (sample & 0xffff);
-	}
-
-	DSP_FlushDataCache(audioBuffer,size);
-
+// a frame with no screen mode, pointer or console area is the frontbuffer's pixels through the screen palette, or
+// with the scanline palettes through a palette for each row; any of those moves pixels about, and goes one by one
+static void shown_frame_convert(void) {
+    const Presentation shown = presentation_now();
+    const ConsoleArea console = shown.console;
+    bool plain = shown.screen_mode == 0 && !shown.pointer && console.x0 >= console.x1;
+    if (!plain) {
+        for (uint8_t y = 0; y < SCREEN_HEIGHT; y++) {
+            for (uint8_t x = 0; x < SCREEN_WIDTH; x++) {
+                shown_frame[y * SCREEN_WIDTH + x] = shown_color(frontbuffer, &shown, palette, x, y);
+            }
+        }
+        return;
+    }
+    for (uint8_t y = 0; y < SCREEN_HEIGHT; y++) {
+        color_t scratch[16];
+        const color_t* colors = row_colors(&shown.scanlines, palette, y, scratch);
+        const palidx_t* row = &frontbuffer[y * SCREEN_WIDTH / 2];
+        color_t* out = &shown_frame[y * SCREEN_WIDTH];
+        // even pixels are in the low nibble
+        for (uint8_t x = 0; x < SCREEN_WIDTH / 2; x++) {
+            out[2 * x] = colors[row[x] & 0x0f];
+            out[2 * x + 1] = colors[row[x] >> 4];
+        }
+    }
 }
 
 void gfx_flip() {
-	// 1.5-1.8ms menu frame
-	// 1.0-1.3ms menu without copying the pix buffer
-	// 1.44-1,74ms menu frame no TargetClear
-
-	//write pixel data to to texture
-    const Presentation shown = presentation_now();
-    for(uint8_t y=0; y<SCREEN_HEIGHT; y++) {
-        for(uint8_t x=0; x<SCREEN_WIDTH; x++){
-            color_t color = shown_color(frontbuffer, &shown, palette, x, y);
-			pico_pixel_buffer[y*SCREEN_WIDTH+x] = color;
+    shown_frame_convert();
+    uint16_t* fb = (uint16_t*)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
+    for (uint16_t x = 0; x < SHOWN_SIZE; x++) {
+        uint16_t* column = &fb[(SHOWN_LEFT + x) * TOP_HEIGHT];
+        const color_t* source = &shown_frame[shown_source[x]];
+        for (uint16_t y = 0; y < SHOWN_SIZE; y++) {
+            column[TOP_HEIGHT - 1 - y] = source[shown_source[y] * SCREEN_WIDTH];
         }
-	}
-	_render();
-
-	// FIXME: design is expecting an audio callback. maybe timer?
-	/*
-	for(uint8_t i=0; i<4; i++)
-		fill_buffer((uint16_t*)waveBuf.data_pcm16, &channels[i], waveBuf.nsamples);
-
-	DSP_FlushDataCache(audioBuffer, waveBuf.nsamples); // num samples, but bytes-per-sample? 2?
-	*/
-	if (waveBuf[which_buf].status == NDSP_WBUF_DONE) {
-		//_fill_buffer(waveBuf[which_buf].data_pcm16, stream_offset, waveBuf[which_buf].nsamples,440);
-		fill_buffer((int16_t*)waveBuf[which_buf].data_pcm16, waveBuf[which_buf].nsamples);
-		ndspChnWaveBufAdd(0, &waveBuf[which_buf]);
-		stream_offset += waveBuf[which_buf].nsamples;
-		which_buf = !which_buf;
-	}
-
+    }
+    gfxFlushBuffers();
+    gfxSwapBuffers();
 }
 
+void delay(uint16_t ms) {
+    svcSleepThread((int64_t)ms * 1000000);
+}
 
+// the CPU's tick count: osGetTime is the calendar's clock, which can step (Azahar's does at boot, which stalled the
+// frames paced on it for seconds)
 uint32_t now() {
-	return (uint32_t)osGetTime();
+    return (uint32_t)(svcGetSystemTick() / (SYSCLOCK_ARM11 / 1000));
 }
-uint8_t battery_left() {
-	return 0;
+
+// The d-pad and the circle pad are the arrows; B and Y, on the left, are O, A and X, on the right, are X, as z and
+// x sit on a keyboard. START opens the pause menu, and SELECT with START held quits to the HOME Menu.
+#define KEYS_LEFT (KEY_DLEFT | KEY_CPAD_LEFT)
+#define KEYS_RIGHT (KEY_DRIGHT | KEY_CPAD_RIGHT)
+#define KEYS_UP (KEY_DUP | KEY_CPAD_UP)
+#define KEYS_DOWN (KEY_DDOWN | KEY_CPAD_DOWN)
+#define KEYS_O (KEY_B | KEY_Y)
+#define KEYS_X (KEY_A | KEY_X)
+
+bool handle_input() {
+    // the HOME Menu closing the application, or the system shutting down
+    if (!aptMainLoop()) return true;
+    hidScanInput();
+    uint32_t held = hidKeysHeld();
+    if ((held & KEY_START) && (held & KEY_SELECT)) return true;
+    const uint32_t keys[BUTTON_COUNT] = {
+        [BTN_IDX_LEFT] = KEYS_LEFT, [BTN_IDX_RIGHT] = KEYS_RIGHT, [BTN_IDX_UP] = KEYS_UP, [BTN_IDX_DOWN] = KEYS_DOWN,
+        [BTN_IDX_A] = KEYS_O,       [BTN_IDX_B] = KEYS_X,         [BTN_IDX_PAUSE] = KEY_START,
+    };
+    for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
+        bool was = buttons[i];
+        buttons[i] = (held & keys[i]) != 0;
+        buttons_frame[i] = buttons[i] && !was;
+    }
+    return false;
 }
-void video_close() {
 
-	// free resources
-	C3D_TexDelete(pico_tex);
+// Sound: the DSP plays a ring of buffers, and its thread fills each one that finished as it goes. A buffer is two
+// ticks of sound, so what sfx() starts is heard within a few frames.
+#define AUDIO_BUFFERS 4
+#define AUDIO_BUFFER_SAMPLES (SAMPLES_PER_DURATION * 2)
+static int16_t* audio_samples;
+static ndspWaveBuf audio_waves[AUDIO_BUFFERS];
+static LightLock sound_mutex;
+static volatile bool audio_wanted;
 
-	linearFree(pico_tex);
-	linearFree(pico_subtex);
-    linearFree(pico_pixel_buffer);
+void sound_lock() {
+    LightLock_Lock(&sound_mutex);
+}
 
-	// Deinit libs
-	C2D_Fini();
-	C3D_Fini();
+void sound_unlock() {
+    LightLock_Unlock(&sound_mutex);
+}
 
-	ndspExit();
-	linearFree(audioBuffer);
-	gfxExit();
+void audio_set_active(bool active) {
+    audio_wanted = active;
+}
+
+static void audio_refill(void* unused) {
+    for (uint8_t i = 0; i < AUDIO_BUFFERS; i++) {
+        ndspWaveBuf* wave = &audio_waves[i];
+        if (wave->status != NDSP_WBUF_DONE && wave->status != NDSP_WBUF_FREE) continue;
+        if (audio_wanted) {
+            sound_lock();
+            fill_buffer(wave->data_pcm16, AUDIO_BUFFER_SAMPLES);
+            sound_unlock();
+        } else {
+            memset(wave->data_pcm16, 0, AUDIO_BUFFER_SAMPLES * sizeof(int16_t));
+        }
+        DSP_FlushDataCache(wave->data_pcm16, AUDIO_BUFFER_SAMPLES * sizeof(int16_t));
+        ndspChnWaveBufAdd(0, wave);
+    }
+}
+
+bool init_audio() {
+    LightLock_Init(&sound_mutex);
+    // ndspInit needs the DSP's firmware, which a 3DS with custom firmware has dumped to sdmc:/3ds/dspfirm.cdc
+    Result result = ndspInit();
+    if (R_FAILED(result)) {
+        printf("no sound: ndspInit failed (%08lx); is sdmc:/3ds/dspfirm.cdc there?\n", result);
+        return false;
+    }
+    ndspSetOutputMode(NDSP_OUTPUT_MONO);
+    ndspChnSetInterp(0, NDSP_INTERP_LINEAR);
+    ndspChnSetRate(0, SAMPLE_RATE);
+    ndspChnSetFormat(0, NDSP_FORMAT_MONO_PCM16);
+    float mix[12] = {1.0f, 1.0f};
+    ndspChnSetMix(0, mix);
+    audio_samples = linearAlloc(AUDIO_BUFFERS * AUDIO_BUFFER_SAMPLES * sizeof(int16_t));
+    if (audio_samples == NULL) return false;
+    memset(audio_waves, 0, sizeof(audio_waves));
+    for (uint8_t i = 0; i < AUDIO_BUFFERS; i++) {
+        audio_waves[i].data_pcm16 = &audio_samples[i * AUDIO_BUFFER_SAMPLES];
+        audio_waves[i].nsamples = AUDIO_BUFFER_SAMPLES;
+        audio_waves[i].status = NDSP_WBUF_FREE;
+    }
+    audio_refill(NULL);
+    ndspSetCallback(audio_refill, NULL);
+    return true;
+}
+
+// A level of 0 is the darkest the backlight goes, which still shows the screen; brightness is the system's own
+// setting, so it's put back as it was when the console quits.
+#define BACKLIGHT_DARKEST 0x10
+#define BACKLIGHT_BRIGHTEST 0xAC
+static u32 system_brightness[2];
+static bool brightness_changed;
+
+void video_set_brightness(uint8_t level) {
+    if (!brightness_changed) {
+        GSPLCD_GetBrightness(GSPLCD_SCREEN_TOP, &system_brightness[0]);
+        GSPLCD_GetBrightness(GSPLCD_SCREEN_BOTTOM, &system_brightness[1]);
+        brightness_changed = true;
+    }
+    u32 raw = BACKLIGHT_DARKEST + (BACKLIGHT_BRIGHTEST - BACKLIGHT_DARKEST) * level / SETTING_LEVEL_MAX;
+    GSPLCD_SetBrightnessRaw(GSPLCD_SCREEN_BOTH, raw);
+}
+
+static void brightness_restore(void) {
+    if (!brightness_changed) return;
+    GSPLCD_SetBrightnessRaw(GSPLCD_SCREEN_TOP, system_brightness[0]);
+    GSPLCD_SetBrightnessRaw(GSPLCD_SCREEN_BOTTOM, system_brightness[1]);
+}
+
+static bool directory_make(const char* path) {
+    if (mkdir(path, 0755) == 0 || errno == EEXIST) return true;
+    printf("storage: can't create %s: %s\n", path, strerror(errno));
+    return false;
+}
+
+bool init_storage() {
+    return directory_make("sdmc:/3ds") && directory_make(THREEDS_DIR) && directory_make(THREEDS_CARTDATA_DIR);
+}
+
+static void cartdata_path(const CartdataId* id, char* path, size_t size) {
+    snprintf(path, size, "%s/%s", THREEDS_CARTDATA_DIR, id->text);
+}
+
+bool storage_load_cartdata(const CartdataId* id, uint8_t data[CARTDATA_SIZE]) {
+    char path[128];
+    cartdata_path(id, path, sizeof(path));
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) return false;
+    size_t got = fread(data, 1, CARTDATA_SIZE, f);
+    fclose(f);
+    if (got != CARTDATA_SIZE) rt_error("cartdata: %s is %zu bytes, not %d", path, got, CARTDATA_SIZE);
+    return true;
+}
+
+void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZE]) {
+    char path[128];
+    cartdata_path(id, path, sizeof(path));
+    FILE* f = fopen(path, "wb");
+    if (f == NULL || fwrite(data, 1, CARTDATA_SIZE, f) != CARTDATA_SIZE) rt_error("cartdata: can't write %s", path);
+    fclose(f);
+}
+
+bool storage_load_settings(Settings* out) {
+    FILE* f = fopen(THREEDS_SETTINGS, "rb");
+    if (f == NULL) return false;
+    size_t got = fread(out, 1, sizeof(*out), f);
+    fclose(f);
+    return got == sizeof(*out);
+}
+
+void storage_save_settings(const Settings* settings) {
+    FILE* f = fopen(THREEDS_SETTINGS, "wb");
+    if (f == NULL || fwrite(settings, 1, sizeof(*settings), f) != sizeof(*settings)) {
+        rt_error("settings: can't write " THREEDS_SETTINGS);
+    }
+    fclose(f);
 }
 
 uint8_t current_hour() {
-	return 0;
+    time_t seconds = time(NULL);
+    struct tm parts;
+    localtime_r(&seconds, &parts);
+    return parts.tm_hour;
 }
 
 uint8_t current_minute() {
-	return 0;
+    time_t seconds = time(NULL);
+    struct tm parts;
+    localtime_r(&seconds, &parts);
+    return parts.tm_min;
 }
 
-bool handle_input() {
-	if (!aptMainLoop()) return false;
-	hidScanInput();
-	//hidKeysDown returns information about which buttons have been just pressed (and they weren't in the previous frame)
-	uint32_t kDown = hidKeysDown();
-	//hidKeysHeld returns information about which buttons have are held down in this frame
-	uint32_t kHeld = hidKeysHeld();
-	//hidKeysUp returns information about which buttons have been just released
-	uint32_t kUp = hidKeysUp();
-
-	uint32_t current_down = kDown | kHeld;
-    memset(buttons, 0, sizeof(buttons));
-    memset(buttons_frame, 0, sizeof(buttons_frame));
-
-	if (current_down & KEY_START) return true;
-	if (kDown & KEY_SELECT) {
-		if (scaling_factor == 2.f) {
-			scaling_factor = 1.f;
-		} else {
-			scaling_factor = 2.f;
-		}
-	}
-
-	if (current_down & KEY_LEFT) 		buttons[BTN_IDX_LEFT] 	= 1;
-	if (current_down & KEY_RIGHT) 		buttons[BTN_IDX_RIGHT] 	= 1;
-	if (current_down & KEY_UP) 			buttons[BTN_IDX_UP] 	= 1;
-	if (current_down & KEY_DOWN) 		buttons[BTN_IDX_DOWN] 	= 1;
-	if (current_down & (KEY_A | KEY_X)) buttons[BTN_IDX_A] 		= 1;
-	if (current_down & (KEY_B | KEY_Y)) buttons[BTN_IDX_B] 		= 1;
-
-	if (kDown & KEY_LEFT) 			buttons_frame[BTN_IDX_LEFT] 	= 1;
-	if (kDown & KEY_RIGHT) 			buttons_frame[BTN_IDX_RIGHT] 	= 1;
-	if (kDown & KEY_UP) 			buttons_frame[BTN_IDX_UP] 		= 1;
-	if (kDown & KEY_DOWN) 			buttons_frame[BTN_IDX_DOWN] 	= 1;
-	if (kDown & (KEY_A | KEY_X)) 	buttons_frame[BTN_IDX_A] 		= 1;
-	if (kDown & (KEY_B | KEY_Y)) 	buttons_frame[BTN_IDX_B] 		= 1;
-
-	return false;
-}
-
-void delay(unsigned short ms) {
-	svcSleepThread( ((uint64_t)ms)* 1000000LL);
-}
-bool init_audio() {
-
-	audioBuffer = (u16*)linearAlloc(SAMPLES_PER_DURATION*SAMPLES_PER_BUFFER*demo_BYTESPERSAMPLE*2); // 2 bufs
-	ndspInit();
-
-	ndspSetOutputMode(NDSP_OUTPUT_MONO);
-
-	ndspChnSetInterp(0, NDSP_INTERP_LINEAR);
-	ndspChnSetRate(0, SAMPLE_RATE);
-	ndspChnSetFormat(0, NDSP_FORMAT_MONO_PCM16);
-
-	float mix[12];
-	memset(mix, 0, sizeof(mix));
-	mix[0] = 1.0;
-	mix[1] = 1.0;
-	ndspChnSetMix(0, mix);
-
-	memset(&waveBuf,0,sizeof(waveBuf));
-	waveBuf[0].data_vaddr = &audioBuffer[0];
-	waveBuf[0].nsamples = SAMPLES_PER_DURATION*SAMPLES_PER_BUFFER;
-	waveBuf[1].data_vaddr = &audioBuffer[SAMPLES_PER_DURATION*SAMPLES_PER_BUFFER*demo_BYTESPERSAMPLE];
-	waveBuf[1].nsamples = SAMPLES_PER_DURATION*SAMPLES_PER_BUFFER;
-	// 6 * 183 = 1092. example uses 5512 for 2 channels
-	ndspChnWaveBufAdd(0, &waveBuf[0]);
-	ndspChnWaveBufAdd(0, &waveBuf[1]);
-	return true;
-}
 uint8_t wifi_strength() {
-	return osGetWifiStrength();
-}
-void draw_hud() {
+    // the system's 0 to 3 bars, which it reports with or without the store's screens
+    return osGetWifiStrength();
 }
 
+uint8_t battery_left() {
+    u8 level;
+    if (R_FAILED(PTMU_GetBatteryLevel(&level))) return 0;
+    // 0 to 5, 1 being nearly empty
+    return level >= 5 ? 3 : level >= 3 ? 2 : level >= 2 ? 1 : 0;
+}
+
+// what the console shows when it has to stop: the message on the bottom screen until START is pressed
+_Noreturn static void stop_with(const char* fmt, va_list ap) {
+    vprintf(fmt, ap);
+    printf("\n\npress START to quit\n");
+    while (aptMainLoop()) {
+        hidScanInput();
+        if (hidKeysDown() & KEY_START) break;
+        gspWaitForVBlank();
+    }
+    brightness_restore();
+    exit(1);
+}
+
+// A cart's error ends the console, as on the others; here it's shown rather than lost, as abort() shows nothing.
+_Noreturn void rt_error(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    printf("runtime error: ");
+    stop_with(fmt, ap);
+}
+
+_Noreturn static void stop_saying(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    stop_with(fmt, ap);
+}
+
+
+// A loaded cart (native_cart_loaded.c) runs from heap memory the kernel is asked to make runnable, which only
+// homebrew the system lets call svcControlProcessMemory can do: Luma3DS gives that to every .3dsx.
+#define CART_CODE_PAGE 0x1000
+static Handle own_process;
+
+static size_t cart_code_pages(size_t size) {
+    return (size + CART_CODE_PAGE - 1) & ~(size_t)(CART_CODE_PAGE - 1);
+}
+
+uint8_t* cart_code_alloc(size_t size) {
+    uint8_t* memory = memalign(CART_CODE_PAGE, cart_code_pages(size));
+    if (memory != NULL) memset(memory, 0, cart_code_pages(size));
+    return memory;
+}
+
+static void cart_code_protect(uint8_t* memory, size_t size, u32 permissions) {
+    // the calls take a real handle, not the pseudo-handle for the process itself
+    if (own_process == 0 && R_FAILED(svcDuplicateHandle(&own_process, CUR_PROCESS_HANDLE))) {
+        stop_saying("can't run carts: no handle to this process");
+    }
+    Result result = svcControlProcessMemory(own_process, (u32)memory, 0, cart_code_pages(size), MEMOP_PROT, permissions);
+    if (R_FAILED(result)) {
+        stop_saying("can't run carts: the system won't let memory be run (%08lx); start this through the "
+                    "Homebrew Launcher on Luma3DS", result);
+    }
+}
+
+// in the kernel, through svcBackdoor: a new cart can land where the last one ran, whose code the instruction cache
+// may still hold
+static s32 instruction_cache_invalidate(void) {
+    __asm__ volatile("mcr p15, 0, %0, c7, c5, 0" : : "r"(0) : "memory");
+    return 0;
+}
+
+void cart_code_ready(uint8_t* memory, size_t size) {
+    cart_code_protect(memory, size, MEMPERM_READ | MEMPERM_WRITE | MEMPERM_EXECUTE);
+    svcFlushProcessDataCache(own_process, (u32)memory, cart_code_pages(size));
+    svcBackdoor(instruction_cache_invalidate);
+}
+
+void cart_code_free(uint8_t* memory, size_t size) {
+    cart_code_protect(memory, size, MEMPERM_READ | MEMPERM_WRITE);
+    free(memory);
+}
+
+// what the console started that outlives the frontend, given back before going back to the HOME Menu
+static void threeds_shutdown(void) {
+    network_disconnect();
+    ndspExit();
+    brightness_restore();
+    ptmuExit();
+    gspLcdExit();
+}

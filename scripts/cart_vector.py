@@ -24,8 +24,11 @@ LIBC = ["memset", "memcpy"]
 # firmware links the ROM's. A PC's compiler has instructions for it.
 ESP32_HELPERS = ["__divdi3", "__moddi3", "__udivdi3", "__umoddi3"]
 # A RAM-loading console's carts link no library either, so they import the helpers their machine's compiler calls:
-# 32-bit x86's are the ESP32's, which such a console links from libgcc.
-LOADED_HELPERS = {"EM_386": ESP32_HELPERS}
+# 32-bit x86's are the ESP32's, which such a console links from libgcc; the 3DS's ARM11 has no divide instruction at
+# all, so its carts call the ARM EABI's division helpers.
+ARM_EABI_HELPERS = ["__aeabi_idiv", "__aeabi_idivmod", "__aeabi_uidiv", "__aeabi_uidivmod", "__aeabi_ldivmod",
+                    "__aeabi_uldivmod"]
+LOADED_HELPERS = {"EM_386": ESP32_HELPERS, "EM_ARM": ARM_EABI_HELPERS}
 # l32r + jx, padded so every stub is a word-aligned call8 target
 STUB_SIZE = 8
 

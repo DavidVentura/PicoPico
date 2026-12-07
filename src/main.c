@@ -13,12 +13,18 @@
 #include "test_backend.c"
 #elif defined(ESP_BACKEND)
 //#include "esp/backend.c"
-#elif defined(__3DS__)
+#elif defined(THREEDS_BACKEND)
 #include "3ds_backend.c"
 #endif
-// the store screens, where the console has a network and a cart store; HOST_STORE is a PC's
+// the store screens, where the console has a network and a cart store; HOST_STORE is a PC's, and the 3DS keeps its
+// carts the same way, on its SD card
 #if defined(HOST_STORE)
 #include "network_host.c"
+#include "cart_store_host.c"
+#include "catalogue.c"
+#include "store.c"
+#elif defined(THREEDS_BACKEND)
+#include "3ds_network.c"
 #include "cart_store_host.c"
 #include "catalogue.c"
 #include "store.c"

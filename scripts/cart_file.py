@@ -143,7 +143,7 @@ LOADED_MACHINES = {
 
 
 def loaded_cart(elf: ELFFile) -> bytes:
-    from cart_vector import abi_hash, loaded_symbols
+    from cart_vector import DIVISION_HELPERS, abi_hash, division_helper_error, loaded_symbols
     machine = elf["e_machine"]
     # the hash the console built for this machine has (cart_vector.py --machine)
     abi = abi_hash(loaded_symbols(machine), machine)
@@ -179,6 +179,8 @@ def loaded_cart(elf: ELFFile) -> bytes:
                 struct.pack_into(word_format, image, offset, symbol["st_value"] + addend)
                 words.append(offset)
                 continue
+            if symbol.name in DIVISION_HELPERS:
+                raise SystemExit(division_helper_error(symbol.name))
             if symbol.name not in imports:
                 raise SystemExit(f"the cart calls {symbol.name}, which the console doesn't give carts")
             struct.pack_into(word_format, image, offset, addend)

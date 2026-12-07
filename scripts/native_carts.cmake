@@ -83,7 +83,8 @@ function(link_static_carts target variant carts)
 				OUTPUT ${obj}
 				COMMAND ${CMAKE_OBJCOPY} --redefine-sym cart_exports=cart_exports_${id} --redefine-sym cart_assets=cart_assets_${id}
 					--keep-global-symbol=cart_exports_${id} --keep-global-symbol=cart_assets_${id} $<TARGET_OBJECTS:${lib}> ${obj}
-				DEPENDS ${lib} $<TARGET_OBJECTS:${lib}>
+				COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/check_cart_object.py ${obj}
+				DEPENDS ${lib} $<TARGET_OBJECTS:${lib}> ${PICOPICO_DIR}/scripts/check_cart_object.py ${PICOPICO_DIR}/scripts/cart_vector.py
 				COMMAND_EXPAND_LISTS
 				)
 			# one target owns the command; executables depending on the output directly could run it concurrently

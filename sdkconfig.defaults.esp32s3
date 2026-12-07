@@ -1,0 +1,26 @@
+# v3 board (ESP32-S3-WROOM-1-N16R8); ESP-IDF applies this on top of the defaults when the target is esp32s3.
+# board/picopico/check_netlist_vs_kconfig.py checks the GPIOs below against the schematic.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+# 120MHz is experimental and limited in temperature
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+CONFIG_GPIO_UP=15
+CONFIG_GPIO_DOWN=16
+CONFIG_GPIO_LEFT=17
+CONFIG_GPIO_RIGHT=12
+CONFIG_GPIO_A=8
+CONFIG_GPIO_B=18
+CONFIG_GPIO_SELECT=13
+# GPIO0 is also the download-mode strap: hold START while resetting to recover a board whose USB died
+CONFIG_GPIO_START=0
+
+CONFIG_MOSI_GPIO=40
+CONFIG_SCLK_GPIO=39
+CONFIG_CS_GPIO=38
+CONFIG_DC_GPIO=41
+CONFIG_RESET_GPIO=42
+CONFIG_BL_GPIO=-1
+CONFIG_GPIO_BACKLIGHT=47

@@ -162,7 +162,7 @@
       fd187bef-d04f-4e91-b156-5619b09be6fb
     )
   )
-  (model "${KICAD6_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x08_P2.54mm_Vertical_SMD_Pin1Left.wrl"
+  (model "${KICAD7_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x08_P2.54mm_Vertical_SMD_Pin1Left.step"
     (offset (xyz -3.5 0 0))
     (scale (xyz 1 1 1))
     (rotate (xyz 0 0 0))

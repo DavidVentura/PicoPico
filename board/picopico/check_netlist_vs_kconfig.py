@@ -1,164 +1,120 @@
-import sexpdata
-import re
+"""Check that the GPIOs in sdkconfig.defaults.esp32s3 match the nets on the ESP32-S3 module in the schematic, and
+that nothing is wired to the pins the module's octal PSRAM uses.
 
+    python3 check_netlist_vs_kconfig.py
+"""
+import re
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
 from pathlib import Path
-from kconfiglib import Kconfig, Symbol
+
+import sexpdata
 
 THIS_DIR = Path(__file__).parent.resolve()
+SCHEMATIC = THIS_DIR / "picopico.kicad_sch"
+SDKCONFIG = THIS_DIR / "../../sdkconfig.defaults.esp32s3"
+MODULE_REF = "U1"
 
-SCHEM_TO_KCONFIG = {
-    "UNDEF":    "UNDEF",
-    "SW_T":     "UP",
-    "SW_L":     "LEFT",
-    "SW_R":     "RIGHT",
-    "SW_U":     "UP",
-    "SW_BOT":   "DOWN",
-    "SW_A":     "A",
-    "SW_B":     "B",
-    "SW_START": "START",
-    "SW_SEL":   "SELECT",
-    "LED/BL":   "BL",
-    "DIN":      "AUDIO_DATA_OUT",
-    "CS":       "CS",
-    "DC/RS":    "DC",
-    "RESET":    "RESET",
-    "SDA":      "MOSI",
-    "SCK":      "SCLK",
-    "LRC":      "AUDIO_WS",
-    "BCLK":     "AUDIO_BCLK",
+NET_TO_KCONFIG = {
+    "BTN_UP": "GPIO_UP",
+    "BTN_DOWN": "GPIO_DOWN",
+    "BTN_LEFT": "GPIO_LEFT",
+    "BTN_RIGHT": "GPIO_RIGHT",
+    "BTN_O": "GPIO_A",
+    "BTN_X": "GPIO_B",
+    "BTN_SELECT": "GPIO_SELECT",
+    "BTN_START": "GPIO_START",
+    "LCD_MOSI": "MOSI_GPIO",
+    "LCD_SCLK": "SCLK_GPIO",
+    "LCD_CS": "CS_GPIO",
+    "LCD_DC": "DC_GPIO",
+    "LCD_RST": "RESET_GPIO",
+    "LCD_BL": "GPIO_BACKLIGHT",
 }
-
-PIN_MAPPING = {
-    1:  "3v3",
-    2:  "RST",
-    3:  "VP",
-    4:  "VN",
-    5:  "34",
-    6:  "35",
-    7:  "32",
-    8:  "33",
-    9:  "25",
-    10: "26",
-    11: "27",
-    12: "14",
-    13: "12",
-    14: "13",
-    15: "GND",
-    16: "VBAT",
-    17: "GND",
-    18: "3v3",
-    19: "VIN",
-    20: "5V",
-    21: "GND",
-    22: "15",
-    23: "2",
-    24: "0",
-    25: "4",
-    26: "5",
-    27: "18",
-    28: "19",
-    29: "21",
-    30: "RX",
-    31: "TX",
-    32: "22",
-    33: "23",
-    34: "GND",
-}
-
-PIN_NAME_TO_NUMBER = {v: k for k, v in PIN_MAPPING.items()}
+# the N16R8's octal PSRAM is wired to these inside the module, though 35-37 still come out on pads
+OCTAL_PSRAM_GPIOS = range(33, 38)
+# on the module but not (yet) configurable in the firmware
+NOT_IN_FIRMWARE = {"I2S_BCLK", "I2S_WS", "I2S_DOUT", "AMP_EN", "LCD_TE", "VBAT_SENSE", "CHG_DONE", "CHARGING",
+                   "USB_D+", "USB_D-", "UART_TX", "UART_RX", "EN", "GND", "+3.3V"}
 
 
-def main():
-    from_schem = parse_netlist(THIS_DIR / "./picopico.orcad.net")
-    from_kconfig = parse_kconfig(THIS_DIR / "../../esp/Kconfig.projbuild")
-    bad = print_comparison_table(from_kconfig, from_schem)
-    if bad:
-        exit(1)
-
-def remove_orcad_netlist_crap(data: str) -> str:
-    ret = []
-    for line in data.splitlines():
-        line = line.strip()
-        if 'EESchema' in line:
-            # ( { EESchema Netlist Version 1.1 created  ma 06 feb 2023 12:04:30 CET }
-            # ->
-            # (
-            line = re.sub('{ EESchema Netlist.*?}', '', line)
-        if line == '*':
-            # last line is '*'
-            continue
-        ret.append(line)
-    return '\n'.join(ret)
-
-def parse_netlist(p: Path):
-    from_schem = {}
-
-    with p.open() as f:
-        raw_data = f.read()
-
-    processed_data = remove_orcad_netlist_crap(raw_data)
-    data = sexpdata.loads(processed_data)
-
-    for item in data:
-        is_next = False
-        if isinstance(item, list):
-            for i in item:
-                if isinstance(i, sexpdata.Symbol) and i.value() == "DollaTekESP32":
-                    is_next = True
-                    continue
-                if is_next:
-                    assert isinstance(i, list)
-                    if len(i) == 2:
-                        pin, sym = i
-                        from_schem[pin] = sym.value()
-
-    return from_schem
+@dataclass(frozen=True)
+class ModulePin:
+    gpio: int
+    net: str
 
 
-def parse_kconfig(p: Path):
-    kconf = Kconfig(str(p))
+def export_netlist(schematic: Path) -> list:
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "netlist.net"
+        subprocess.run(["kicad-cli", "sch", "export", "netlist", "--format", "kicadsexpr", "-o", str(out), str(schematic)],
+                       check=True, capture_output=True)
+        return sexpdata.loads(out.read_text())
+
+
+def field(node: list, name: str) -> list:
+    for item in node:
+        if isinstance(item, list) and item and item[0] == sexpdata.Symbol(name):
+            return item
+    raise KeyError(name)
+
+
+def module_pins(netlist: list) -> list[ModulePin]:
+    pins = []
+    for net in field(netlist, "nets")[1:]:
+        net_name = field(net, "name")[1]
+        for node in net[1:]:
+            if not (isinstance(node, list) and node[0] == sexpdata.Symbol("node")):
+                continue
+            if field(node, "ref")[1] != MODULE_REF:
+                continue
+            function = field(node, "pinfunction")[1]
+            match = re.fullmatch(r"IO(\d+)", function)
+            if match:
+                pins.append(ModulePin(int(match.group(1)), net_name.lstrip("/")))
+            elif function in ("TXD0", "RXD0"):
+                pins.append(ModulePin({"TXD0": 43, "RXD0": 44}[function], net_name.lstrip("/")))
+    return pins
+
+
+def parse_sdkconfig(path: Path) -> dict[str, int]:
     result = {}
-    parse_kconf(kconf.top_node, result)
+    for line in path.read_text().splitlines():
+        match = re.fullmatch(r"CONFIG_(\w+)=(-?\d+)", line.strip())
+        if match:
+            result[match.group(1)] = int(match.group(2))
     return result
 
 
-def parse_kconf(node, kconfig):
-    """
-    returns Pin NAME -> Kconfig symbol
-    """
-    while node:
-        if isinstance(node.item, Symbol):
-            if 'GPIO' in node.item.name:
-                name = node.item.name.replace('_GPIO', '').replace('GPIO_', '')
-                pin_num = PIN_NAME_TO_NUMBER[node.item.str_value] # name here may be "0" which maps to the pin#24
-                kconfig[pin_num] = name
-
-        if node.list:
-            parse_kconf(node.list, kconfig)
-
-        node = node.next
-
-
-
-def print_comparison_table(from_kconfig, from_schem):
-    bad = False
-    print(f'{"GPIO":10}\t{"kconfig":15}\t{"schem":10}\tmatching')
-
-    for k, gpio_name in PIN_MAPPING.items():
-        kc = from_kconfig.get(k, "UNDEF")
-        schem = from_schem.get(k, "UNDEF").replace('/', '').replace('{slash}', '/')
-        matching = kc == SCHEM_TO_KCONFIG.get(schem, schem)
-        name_col = f'{k:02d} ({gpio_name})'
-
-        if gpio_name == "3v3" and schem in ("+3V3", "+3.3V") and kc == "UNDEF":
+def main():
+    pins = module_pins(export_netlist(SCHEMATIC))
+    config = parse_sdkconfig(SDKCONFIG)
+    problems = []
+    for pin in sorted(pins, key=lambda p: p.gpio):
+        if pin.net.startswith("unconnected-"):
             continue
-        if gpio_name == "GND" and schem == "GND" and kc == "UNDEF":
+        if pin.gpio in OCTAL_PSRAM_GPIOS:
+            problems.append(f"GPIO{pin.gpio}: net {pin.net} is on a pin the octal PSRAM uses")
             continue
+        if pin.net in NOT_IN_FIRMWARE:
+            continue
+        if pin.net not in NET_TO_KCONFIG:
+            problems.append(f"GPIO{pin.gpio}: net {pin.net} has no Kconfig mapping")
+            continue
+        option = NET_TO_KCONFIG[pin.net]
+        if config.get(option) != pin.gpio:
+            problems.append(f"GPIO{pin.gpio}: net {pin.net}, but CONFIG_{option}={config.get(option)}")
+    wired = {p.net for p in pins}
+    for net, option in NET_TO_KCONFIG.items():
+        if net not in wired:
+            problems.append(f"CONFIG_{option}: net {net} is not on {MODULE_REF}")
+    for problem in problems:
+        print(problem)
+    if problems:
+        sys.exit(1)
+    print(f"{len(NET_TO_KCONFIG)} GPIOs match")
 
-        if not matching:
-            bad = True
-            print(f'{name_col:10}\t{kc:15}\t{schem:10}\t{matching}')
-
-    return bad
 
 main()

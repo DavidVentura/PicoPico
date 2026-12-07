@@ -1,0 +1,40 @@
+Refs,Qty,Value,Manufacturer,MPN,LCSC
+"BT1,LS1",2,"JST SH 2p socket (battery, speaker)",JST,SM02B-SRSS-TB(LF)(SN),C160402
+"C1,C11,C13,C8,C9",5,10uF,Samsung,CL31A106KAHNNNE,C9807
+"C10,C14,C4,C5",4,100nF,Samsung,CL31B104KBCNNNC,C24497
+"C12,C3",2,1uF,Samsung,CL31B105KBHNNNE,C1848
+C2,1,22uF,Samsung,CL31A226KAHNNNE,C12891
+D2,1,B5819W,JSCJ,B5819W SL,C8598
+J2,1,STP0177B ZIF 14p 0.5mm dual contact,Hirose,FH12-14S-0.5SH(55),C5378715
+J3,1,GT-USB-7107B,G-Switch,GT-USB-7107B,C49302689
+L1,1,2.2uH,YOUCHI,HNRS4012A-2R2M,C56152156
+Q3,1,BC817,Nexperia,"BC817-40,215",C52801
+Q4,1,AO3401A,AOS,AO3401A,C15127
+R10,1,2.4k,UNI-ROYAL,1206W4F2401T5E,C17949
+"R18,R26",2,100k,UNI-ROYAL,1206W4F1003T5E,C17900
+R19,1,22k,UNI-ROYAL,1206W4F2202T5E,C25830
+"R24,R25",2,1M,UNI-ROYAL,1206W4F1004T5E,C17927
+R27,1,1k,UNI-ROYAL,1206W4F1001T5E,C4410
+R28,1,47k,UNI-ROYAL,1206W4F4702T5E,C25833
+R29,1,0,UNI-ROYAL,1206W4F0000T5E,C17888
+"R30,R31",2,5.1k,UNI-ROYAL,1206W4F5101T5E,C26033
+"R32,R9",2,10k,UNI-ROYAL,1206W4F1002T5E,C17902
+
+SW1,1,SW_SPDT,C&K,OS102011MA1QN1,C226259
+"SW3,SW5,SW6,SW_B1,SW_L1,SW_T1",6,SW_Push,Panasonic,EVQ-Q2P01W,have (TME)
+"SW7,SW8",2,SW_Push,Omron,B3U-1100P-B,have (TME)
+U1,1,ESP32-S3-WROOM-1-N16R8,Espressif,ESP32-S3-WROOM-1-N16R8,C2913202
+U3,1,TLV62569DBVR,TI,TLV62569DBVR,C141836
+U4,1,NS4168,Nsiway,NS4168,C910588
+U5,1,TP4056-MS,MSKSEMI,TP4056-MS,C7473158
+U6,1,BM8563ESA,GATEMODE,BM8563ESA,C269877
+Y1,1,32.768kHz 12.5pF,Epson,Q13FC13500004,C32346
+LS1,1,"speaker 14mm round x3, bare leads",,,have
+(cable),3,"1.0mm 2p cable 200mm double-ended, cut in half: speaker pigtail (+spares, battery if needed)",hanxia,HX 1.0-2P ST 200mm 28AWG CABLE ASSY,C49384113
+(display),1,"STP0177B-128160 1.77in ST7735S, 14-pin 0.5 mm tail",,,elsewhere
+J5,1,"ER-TP018-2 resistive touch, stuck tail-up on the display, tail soldered to J5",BuyDisplay,ER-TP018-2,elsewhere
+(case),4,"M2 heat-set insert, OD <=3.2, L <=3.2",,,elsewhere
+(case),4,"M2x12 screw, head <=4.2",,,elsewhere
+(battery),1,"LiPo 26x45x7, leads to a JST SH 1.0 2p plug",MakerFocus,,have
+(battery),1,"thin double-sided tape, cell straight onto the back of the board",,,elsewhere
+(display),1,"0.8 mm double-sided foam tape under the glass, beside the folded flex",,,elsewhere

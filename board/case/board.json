@@ -1,0 +1,723 @@
+{
+ "outline": {
+  "x0": 106.795,
+  "y0": 73.41,
+  "x1": 193.205,
+  "y1": 126.589999,
+  "corner_radius": 4.999999
+ },
+ "holes": [
+  {
+   "ref": "H1",
+   "x": 188.405,
+   "y": 77.71
+  },
+  {
+   "ref": "H2",
+   "x": 111.76,
+   "y": 75.692
+  },
+  {
+   "ref": "H3",
+   "x": 113.284,
+   "y": 124.714
+  },
+  {
+   "ref": "H5",
+   "x": 188.405,
+   "y": 122.289999
+  }
+ ],
+ "switches": [
+  {
+   "ref": "SW3",
+   "kind": "evqq2",
+   "x": 120.4918375,
+   "y": 106.7361655
+  },
+  {
+   "ref": "SW5",
+   "kind": "evqq2",
+   "x": 176.505,
+   "y": 102.589
+  },
+  {
+   "ref": "SW6",
+   "kind": "evqq2",
+   "x": 184.59699999999998,
+   "y": 99.033
+  },
+  {
+   "ref": "SW7",
+   "kind": "b3u",
+   "x": 126.074,
+   "y": 119.405
+  },
+  {
+   "ref": "SW8",
+   "kind": "b3u",
+   "x": 118.838,
+   "y": 119.405
+  },
+  {
+   "ref": "SW_B1",
+   "kind": "evqq2",
+   "x": 126.4761665,
+   "y": 100.5681615
+  },
+  {
+   "ref": "SW_L1",
+   "kind": "evqq2",
+   "x": 119.9681625,
+   "y": 94.88383250000001
+  },
+  {
+   "ref": "SW_T1",
+   "kind": "evqq2",
+   "x": 114.0238335,
+   "y": 101.05183650000001
+  }
+ ],
+ "display_silk": {
+  "x0": 132.94,
+  "y0": 74.46,
+  "x1": 167.06,
+  "y1": 120.41
+ },
+ "display_rotation": 0.0,
+ "touch": {
+  "x0": 133.083,
+  "y0": 79.798,
+  "x1": 166.913,
+  "y1": 123.218
+ },
+ "touch_tail": {
+  "x0": 136.695,
+  "y0": 120.62,
+  "x1": 140.395,
+  "y1": 123.218
+ },
+ "speaker": {
+  "x": 177.9,
+  "y": 116.8,
+  "r": 7.0
+ },
+ "usb": {
+  "x0": 145.505,
+  "y0": 119.811,
+  "x1": 154.495,
+  "y1": 129.031
+ },
+ "power_knob": {
+  "x0": 203.256,
+  "y0": 105.776,
+  "x1": 207.376,
+  "y1": 107.896
+ },
+ "battery": {
+  "x0": 109.29,
+  "y0": 77.759999,
+  "x1": 135.89,
+  "y1": 123.359999
+ },
+ "battery_connector": {
+  "x": 139.976,
+  "y": 95.452
+ },
+ "keepouts": [
+  {
+   "ref": "BT1",
+   "footprint": "picopico:SM02B-SRSS-TB",
+   "side": "back",
+   "x0": 137.07500000000002,
+   "y0": 93.395,
+   "x1": 142.875,
+   "y1": 99.955
+  },
+  {
+   "ref": "BT1",
+   "footprint": "picopico:SM02B-SRSS-TB",
+   "side": "back",
+   "x0": 137.875,
+   "y0": 99.955,
+   "x1": 142.07500000000002,
+   "y1": 101.95
+  },
+  {
+   "ref": "C1",
+   "footprint": "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder",
+   "side": "back",
+   "x0": 154.85,
+   "y0": 114.52,
+   "x1": 157.15,
+   "y1": 119.48
+  },
+  {
+   "ref": "C10",
+   "footprint": "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder",
+   "side": "back",
+   "x0": 161.05,
+   "y0": 74.52,
+   "x1": 163.35,
+   "y1": 79.48
+  },
+  {
+   "ref": "C11",
+   "footprint": "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder",
+   "side": "back",
+   "x0": 173.79,
+   "y0": 109.59,
+   "x1": 178.75,
+   "y1": 111.89
+  },
+  {
+   "ref": "C12",
+   "footprint": "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder",
+   "side": "back",
+   "x0": 173.79,
+   "y0": 112.39,
+   "x1": 178.75,
+   "y1": 114.69
+  },
+  {
+   "ref": "C13",
+   "footprint": "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder",
+   "side": "back",
+   "x0": 189.605,
+   "y0": 79.31,
+   "x1": 191.905,
+   "y1": 84.27
+  },
+  {
+   "ref": "C14",
+   "footprint": "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder",
+   "side": "back",
+   "x0": 186.495,
+   "y0": 105.53,
+   "x1": 191.455,
+   "y1": 107.83
+  },
+  {
+   "ref": "C2",
+   "footprint": "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder",
+   "side": "back",
+   "x0": 163.02,
+   "y0": 120.85000000000001,
+   "x1": 167.98,
+   "y1": 123.15
+  },
+  {
+   "ref": "C3",
+   "footprint": "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder",
+   "side": "back",
+   "x0": 186.75,
+   "y0": 87.75,
+   "x1": 191.71,
+   "y1": 90.05
+  },
+  {
+   "ref": "C4",
+   "footprint": "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder",
+   "side": "back",
+   "x0": 186.555,
+   "y0": 79.31,
+   "x1": 188.855,
+   "y1": 84.27
+  },
+  {
+   "ref": "C5",
+   "footprint": "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder",
+   "side": "back",
+   "x0": 145.35,
+   "y0": 114.42,
+   "x1": 150.31,
+   "y1": 116.72
+  },
+  {
+   "ref": "C8",
+   "footprint": "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder",
+   "side": "back",
+   "x0": 176.895,
+   "y0": 120.18,
+   "x1": 179.195,
+   "y1": 125.14
+  },
+  {
+   "ref": "C9",
+   "footprint": "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder",
+   "side": "back",
+   "x0": 146.58,
+   "y0": 80.385,
+   "x1": 151.54,
+   "y1": 82.685
+  },
+  {
+   "ref": "D2",
+   "footprint": "Diode_SMD:D_SOD-123",
+   "side": "back",
+   "x0": 194.32500000000002,
+   "y0": 109.375,
+   "x1": 199.025,
+   "y1": 111.675
+  },
+  {
+   "ref": "H1",
+   "footprint": "MountingHole:MountingHole_2.2mm_M2",
+   "side": "front",
+   "x0": 185.945,
+   "y0": 75.255,
+   "x1": 190.855,
+   "y1": 80.165
+  },
+  {
+   "ref": "H2",
+   "footprint": "MountingHole:MountingHole_2.2mm_M2",
+   "side": "front",
+   "x0": 109.3,
+   "y0": 73.235,
+   "x1": 114.21000000000001,
+   "y1": 78.145
+  },
+  {
+   "ref": "H3",
+   "footprint": "MountingHole:MountingHole_2.2mm_M2",
+   "side": "front",
+   "x0": 110.825,
+   "y0": 122.26,
+   "x1": 115.735,
+   "y1": 127.17
+  },
+  {
+   "ref": "H5",
+   "footprint": "MountingHole:MountingHole_2.2mm_M2",
+   "side": "front",
+   "x0": 185.945,
+   "y0": 119.83500000000001,
+   "x1": 190.855,
+   "y1": 124.745
+  },
+  {
+   "ref": "J2",
+   "footprint": "picopico:LCD_1.8in_STP0177B_FH12-14S_Back",
+   "side": "front",
+   "x0": 132.75,
+   "y0": 74.27,
+   "x1": 167.25,
+   "y1": 120.60000000000001
+  },
+  {
+   "ref": "J2",
+   "footprint": "picopico:LCD_1.8in_STP0177B_FH12-14S_Back",
+   "side": "back",
+   "x0": 145.45000000000002,
+   "y0": 86.37,
+   "x1": 154.55,
+   "y1": 97.47500000000001
+  },
+  {
+   "ref": "J2",
+   "footprint": "picopico:LCD_1.8in_STP0177B_FH12-14S_Back",
+   "side": "back",
+   "x0": 143.45000000000002,
+   "y0": 97.47500000000001,
+   "x1": 156.55,
+   "y1": 105.375
+  },
+  {
+   "ref": "J3",
+   "footprint": "picopico:USB-C-TH_GT-USB-7107B",
+   "side": "back",
+   "x0": 145.53,
+   "y0": 119.83500000000001,
+   "x1": 154.47,
+   "y1": 129.005
+  },
+  {
+   "ref": "J5",
+   "footprint": "picopico:Touch_ER-TP018-2_Tail",
+   "side": "front",
+   "x0": 136.945,
+   "y0": 120.57000000000001,
+   "x1": 140.145,
+   "y1": 122.77
+  },
+  {
+   "ref": "L1",
+   "footprint": "Inductor_SMD:L_Sunlord_SWPA4012S",
+   "side": "back",
+   "x0": 163.20000000000002,
+   "y0": 114.75,
+   "x1": 167.8,
+   "y1": 119.25
+  },
+  {
+   "ref": "LS1",
+   "footprint": "picopico:Speaker_Round_14mm",
+   "side": "front",
+   "x0": 170.66,
+   "y0": 109.54,
+   "x1": 185.15,
+   "y1": 124.06
+  },
+  {
+   "ref": "LS1",
+   "footprint": "picopico:Speaker_Round_14mm",
+   "side": "front",
+   "x0": 186.4,
+   "y0": 106.5,
+   "x1": 190.20000000000002,
+   "y1": 108.75
+  },
+  {
+   "ref": "LS1",
+   "footprint": "picopico:Speaker_Round_14mm",
+   "side": "front",
+   "x0": 185.65,
+   "y0": 108.75,
+   "x1": 190.95000000000002,
+   "y1": 114.85000000000001
+  },
+  {
+   "ref": "Q3",
+   "footprint": "Package_TO_SOT_SMD:SOT-23",
+   "side": "back",
+   "x0": 160.1,
+   "y0": 93.33,
+   "x1": 163.5,
+   "y1": 97.17
+  },
+  {
+   "ref": "Q4",
+   "footprint": "Package_TO_SOT_SMD:SOT-23",
+   "side": "back",
+   "x0": 194.07500000000002,
+   "y0": 104.605,
+   "x1": 197.475,
+   "y1": 108.44500000000001
+  },
+  {
+   "ref": "R10",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 137.48,
+   "y0": 89.56,
+   "x1": 142.38,
+   "y1": 91.8
+  },
+  {
+   "ref": "R18",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 156.55,
+   "y0": 120.88,
+   "x1": 161.45000000000002,
+   "y1": 123.12
+  },
+  {
+   "ref": "R19",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 156.55,
+   "y0": 123.48,
+   "x1": 161.45000000000002,
+   "y1": 125.72
+  },
+  {
+   "ref": "R24",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 156.08,
+   "y0": 74.55,
+   "x1": 158.32,
+   "y1": 79.45
+  },
+  {
+   "ref": "R25",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 158.58,
+   "y0": 74.55,
+   "x1": 160.82,
+   "y1": 79.45
+  },
+  {
+   "ref": "R26",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 170.07500000000002,
+   "y0": 101.94500000000001,
+   "x1": 172.315,
+   "y1": 106.845
+  },
+  {
+   "ref": "R27",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 161.89000000000001,
+   "y0": 101.24000000000001,
+   "x1": 166.79,
+   "y1": 103.48
+  },
+  {
+   "ref": "R28",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 161.89000000000001,
+   "y0": 103.78,
+   "x1": 166.79,
+   "y1": 106.02
+  },
+  {
+   "ref": "R29",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 157.375,
+   "y0": 97.12,
+   "x1": 159.615,
+   "y1": 102.02
+  },
+  {
+   "ref": "R30",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 137.73,
+   "y0": 117.75,
+   "x1": 142.63,
+   "y1": 119.99000000000001
+  },
+  {
+   "ref": "R31",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 137.76,
+   "y0": 120.8,
+   "x1": 142.66,
+   "y1": 123.04
+  },
+  {
+   "ref": "R32",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 173.425,
+   "y0": 120.21000000000001,
+   "x1": 175.665,
+   "y1": 125.11
+  },
+  {
+   "ref": "R9",
+   "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
+   "side": "back",
+   "x0": 186.78,
+   "y0": 84.73,
+   "x1": 191.68,
+   "y1": 86.97
+  },
+  {
+   "ref": "SW1",
+   "footprint": "picopico:switch_slide_OS102011MA1QN1",
+   "side": "back",
+   "x0": 198.615,
+   "y0": 99.97500000000001,
+   "x1": 203.51500000000001,
+   "y1": 101.845
+  },
+  {
+   "ref": "SW1",
+   "footprint": "picopico:switch_slide_OS102011MA1QN1",
+   "side": "back",
+   "x0": 198.615,
+   "y0": 101.845,
+   "x1": 207.29500000000002,
+   "y1": 107.845
+  },
+  {
+   "ref": "SW1",
+   "footprint": "picopico:switch_slide_OS102011MA1QN1",
+   "side": "back",
+   "x0": 198.615,
+   "y0": 107.845,
+   "x1": 203.51500000000001,
+   "y1": 109.075
+  },
+  {
+   "ref": "SW3",
+   "footprint": "picopico:evqq2_compact",
+   "side": "front",
+   "x0": 114.48,
+   "y0": 100.72500000000001,
+   "x1": 126.5,
+   "y1": 112.745
+  },
+  {
+   "ref": "SW5",
+   "footprint": "picopico:evqq2_compact",
+   "side": "front",
+   "x0": 173.255,
+   "y0": 97.34,
+   "x1": 179.755,
+   "y1": 107.84
+  },
+  {
+   "ref": "SW6",
+   "footprint": "picopico:evqq2_compact",
+   "side": "front",
+   "x0": 181.345,
+   "y0": 93.785,
+   "x1": 187.845,
+   "y1": 104.285
+  },
+  {
+   "ref": "SW7",
+   "footprint": "Button_Switch_SMD:SW_SPST_B3U-1100P-B",
+   "side": "front",
+   "x0": 125.425,
+   "y0": 116.95,
+   "x1": 126.72500000000001,
+   "y1": 117.76
+  },
+  {
+   "ref": "SW7",
+   "footprint": "Button_Switch_SMD:SW_SPST_B3U-1100P-B",
+   "side": "front",
+   "x0": 123.675,
+   "y0": 117.76,
+   "x1": 128.475,
+   "y1": 121.05
+  },
+  {
+   "ref": "SW8",
+   "footprint": "Button_Switch_SMD:SW_SPST_B3U-1100P-B",
+   "side": "front",
+   "x0": 118.19,
+   "y0": 116.95,
+   "x1": 119.49000000000001,
+   "y1": 117.76
+  },
+  {
+   "ref": "SW8",
+   "footprint": "Button_Switch_SMD:SW_SPST_B3U-1100P-B",
+   "side": "front",
+   "x0": 116.44,
+   "y0": 117.76,
+   "x1": 121.24000000000001,
+   "y1": 121.05
+  },
+  {
+   "ref": "SW_B1",
+   "footprint": "picopico:evqq2_compact",
+   "side": "front",
+   "x0": 120.465,
+   "y0": 94.56,
+   "x1": 132.485,
+   "y1": 106.58
+  },
+  {
+   "ref": "SW_L1",
+   "footprint": "picopico:evqq2_compact",
+   "side": "front",
+   "x0": 113.96000000000001,
+   "y0": 88.875,
+   "x1": 125.98,
+   "y1": 100.895
+  },
+  {
+   "ref": "SW_T1",
+   "footprint": "picopico:evqq2_compact",
+   "side": "front",
+   "x0": 108.015,
+   "y0": 95.04,
+   "x1": 120.035,
+   "y1": 107.06
+  },
+  {
+   "ref": "TP1",
+   "footprint": "TestPoint:TestPoint_Pad_D2.0mm",
+   "side": "back",
+   "x0": 118.885,
+   "y0": 73.935,
+   "x1": 121.895,
+   "y1": 76.94500000000001
+  },
+  {
+   "ref": "TP2",
+   "footprint": "TestPoint:TestPoint_Pad_D2.0mm",
+   "side": "back",
+   "x0": 115.33,
+   "y0": 73.935,
+   "x1": 118.34,
+   "y1": 76.94500000000001
+  },
+  {
+   "ref": "TP3",
+   "footprint": "TestPoint:TestPoint_Pad_D2.0mm",
+   "side": "back",
+   "x0": 126.0,
+   "y0": 73.935,
+   "x1": 129.01,
+   "y1": 76.94500000000001
+  },
+  {
+   "ref": "TP4",
+   "footprint": "TestPoint:TestPoint_Pad_D2.0mm",
+   "side": "back",
+   "x0": 122.44,
+   "y0": 73.935,
+   "x1": 125.45,
+   "y1": 76.94500000000001
+  },
+  {
+   "ref": "U1",
+   "footprint": "picopico:ESP32-S3-WROOM-1_AntennaKeepout",
+   "side": "back",
+   "x0": 165.75,
+   "y0": 73.959999,
+   "x1": 183.85,
+   "y1": 99.559999
+  },
+  {
+   "ref": "U3",
+   "footprint": "Package_TO_SOT_SMD:SOT-23-5_HandSoldering",
+   "side": "back",
+   "x0": 157.62,
+   "y0": 115.2,
+   "x1": 162.38,
+   "y1": 118.8
+  },
+  {
+   "ref": "U4",
+   "footprint": "picopico:SOIC-8-1EP_3.9x4.9mm_P1.27mm_EP2.29x3mm_ThermalVias_D0.3",
+   "side": "back",
+   "x0": 173.45000000000002,
+   "y0": 101.42,
+   "x1": 178.85,
+   "y1": 108.82000000000001
+  },
+  {
+   "ref": "U5",
+   "footprint": "picopico:SOIC-8-1EP_3.9x4.9mm_P1.27mm_EP2.29x3mm_ThermalVias_D0.3",
+   "side": "back",
+   "x0": 137.635,
+   "y0": 81.375,
+   "x1": 145.035,
+   "y1": 86.775
+  },
+  {
+   "ref": "U6",
+   "footprint": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+   "side": "back",
+   "x0": 185.77,
+   "y0": 109.84,
+   "x1": 191.17000000000002,
+   "y1": 117.24000000000001
+  },
+  {
+   "ref": "Y1",
+   "footprint": "Crystal:Crystal_SMD_3215-2Pin_3.2x1.5mm",
+   "side": "back",
+   "x0": 187.74,
+   "y0": 118.23,
+   "x1": 191.74,
+   "y1": 120.53
+  }
+ ]
+}

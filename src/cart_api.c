@@ -1162,3 +1162,10 @@ void p8_extcmd(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
         handoff_load(handoff.breadcrumb_cart, NULL, 0, NULL, 0);
     }
 }
+
+// scoresub(): pico-8's submission of a score to the BBS, which offline, as the console always is, gives nil and 0
+// whatever it is passed, as pico-8 0.2.7 does, and does nothing else
+void p8_scoresub(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    rt_value offline[2] = {RT_NIL_V, RT_INT(0)};
+    rt_return(out, nout, offline, 2);
+}

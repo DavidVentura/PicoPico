@@ -61,6 +61,7 @@
     X(rrect, 0, NONE, NONE) \
     X(rrectfill, 0, NONE, NONE) \
     X(run, 0, NONE, NONE) \
+    X(scoresub, 2, NIL|NUMBER, NONE) \
     X(_set_fps, 0, NONE, NONE) \
     X(_update_buttons, 0, NONE, NONE) \
     X(holdframe, 0, NONE, NONE) \

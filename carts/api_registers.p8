@@ -138,6 +138,13 @@ assert(btnp() == 0 and not btnp(4) and not btnp(0, 1), "a poke isn't a press")
 _update_buttons()
 assert(btn() == 0 and btnp() == 0 and not btnp(0, 1), "nor is it after an update")
 
+-- scoresub() is offline, as pico-8 is without the BBS: nil and 0, whatever it's given
+local function offline(...)
+  local a, b = ...
+  return select("#", ...) == 2 and a == nil and b == 0
+end
+assert(offline(scoresub()) and offline(scoresub("level", 100)) and offline(scoresub(5, -1, {}, true)), "scoresub")
+
 -- trace() gives the message and the stack traceback under it, which compiled code has no frames for
 assert(sub(trace("hi"), 1, 19) == "hi\nstack traceback:", "trace")
 assert(sub(trace(), 1, 16) == "stack traceback:", "trace without a message")

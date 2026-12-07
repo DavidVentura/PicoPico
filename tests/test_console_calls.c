@@ -414,6 +414,25 @@ static void compare_poked_buttons(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// offline, as pico-8 0.2.7 is under any arguments: nil and 0
+static void compare_scoresub(void) {
+    rt_value text = rt_str_new((const uint8_t*)"level", 5);
+    rt_value args[] = {text, RT_INT(100), RT_TRUE_V};
+    for (uint16_t n = 0; n <= 3; n++) {
+        rt_value results[3] = {RT_INT(7), RT_INT(7), RT_INT(7)};
+        p8_scoresub(results, 3, args, n);
+        assert(results[0].tag == RT_NIL && results[1].tag == RT_NUM && results[1].num.bits == 0);
+        assert(results[2].tag == RT_NIL);
+        p8_scoresub(NULL, RT_MULTRET, args, n);
+        rt_value inline_values[RT_EXPAND_INLINE];
+        uint16_t count;
+        rt_value* values = rt_expand_results(inline_values, 0, &count);
+        assert(count == 2 && values[0].tag == RT_NIL && values[1].tag == RT_NUM && values[1].num.bits == 0);
+        rt_expand_end(values, inline_values, 0, count);
+    }
+    rt_release(&text);
+}
+
 // the d-pad drives the devkit mouse while a cart has it on and has read the mouse, speeding up while held, and the
 // cart's buttons don't see those presses; the pause menu still does. A cart that turns the devkit on and never
 // reads the mouse, wanting only the keyboard, keeps its buttons.
@@ -1468,6 +1487,7 @@ int main(void) {
     compare_btnp_repeat();
     compare_update_buttons();
     compare_poked_buttons();
+    compare_scoresub();
     compare_dpad_mouse();
     check_graphics_storage();
     check_shared_map();

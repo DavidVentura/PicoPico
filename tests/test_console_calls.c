@@ -4,7 +4,9 @@
 #include "builtins.h"
 
 void gfx_flip(void) {}
-bool handle_input(void) { return false; }
+// what the tests hold on the hardware at the next read
+static InputRead hardware;
+InputRead handle_input(void) { return hardware; }
 
 // the defaults the compiler passes for missing arguments, from the same list it reads them from
 #define NUM(number) ((int32_t)((number) * 65536))
@@ -329,8 +331,7 @@ static uint64_t repeats_with_updates(uint8_t rate, uint8_t calls, uint8_t frames
     uint64_t fired = 0;
     uint8_t update = 0;
     for (uint8_t f = 0; f < frames; f++) {
-        buttons[BTN_IDX_UP] = 1;
-        buttons_frame[BTN_IDX_UP] = f == 0;
+        hardware.held[BTN_IDX_UP] = true;
         input_poll();
         for (uint8_t c = 0; c <= calls; c++) {
             if (c > 0) p8__update_buttons(NULL, 0, NULL, 0);
@@ -339,7 +340,7 @@ static uint64_t repeats_with_updates(uint8_t rate, uint8_t calls, uint8_t frames
             update++;
         }
     }
-    memset(buttons, 0, sizeof(buttons));
+    hardware = (InputRead){0};
     input_poll();
     fps = 30;
     return fired;
@@ -355,8 +356,7 @@ static void compare_update_buttons(void) {
     assert(repeats_with_updates(60, 1, 25) == (1ull << 0 | 1ull << 30 | 1ull << 38 | 1ull << 46));
     // what the cart poked goes back to the buttons held, and a press it pokes isn't one
     engine_reset_cart(MEMORY_CLEARED);
-    buttons[BTN_IDX_RIGHT] = 1;
-    buttons_frame[BTN_IDX_RIGHT] = 1;
+    hardware.held[BTN_IDX_RIGHT] = true;
     input_poll();
     mem_write(0x5f4c, 0x11);
     mem_write(0x5f4d, 0x5);
@@ -366,7 +366,50 @@ static void compare_update_buttons(void) {
     assert(results[0].tag == RT_NIL && results[1].tag == RT_NIL);
     assert(p8_btn_mask() == RT_INT(2).num.bits && p8_btnp_mask() == 0);
     assert(mem_read(0x5f4c) == 2 && mem_read(0x5f4d) == 0);
-    memset(buttons, 0, sizeof(buttons));
+    hardware = (InputRead){0};
+    input_poll();
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
+// A press is the hardware's alone, as pico-8 0.2.7 has it under real key presses: what a cart pokes at 0x5f4c lasts
+// until the next frame's read and neither makes nor hides one, for the first player or any other.
+static void compare_poked_buttons(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    fps = 30;
+    hardware = (InputRead){0};
+    input_poll();
+    // a held button poked off goes on being held, its repeats where they were, and a button poked on isn't pressed
+    uint32_t fired = 0;
+    hardware.held[BTN_IDX_RIGHT] = true;
+    for (uint8_t f = 0; f < 28; f++) {
+        input_poll();
+        assert(p8_btn_mask() == RT_INT(2).num.bits);
+        if (p8_btnp_raw(RT_INT(BTN_IDX_RIGHT).num.bits, 0)) fired |= 1u << f;
+        assert(!p8_btnp_raw(RT_INT(BTN_IDX_A).num.bits, 0));
+        if (f == 6) mem_write(0x5f4c, 0);
+        if (f == 24) mem_write(0x5f4c, 0x12);
+    }
+    assert(fired == (1u << 0 | 1u << 15 | 1u << 19 | 1u << 23 | 1u << 27));
+    // a button kept poked on is pressed when it goes down, and only the hardware's are held at each frame
+    hardware = (InputRead){0};
+    input_poll();
+    mem_write(0x5f4c, 0x12);
+    input_poll();
+    assert(p8_btn_mask() == 0 && p8_btnp_mask() == 0);
+    mem_write(0x5f4c, 0x12);
+    hardware.held[BTN_IDX_RIGHT] = true;
+    input_poll();
+    assert(p8_btn_mask() == RT_INT(2).num.bits && p8_btnp_mask() == RT_INT(2).num.bits);
+    // the same within a frame, through _update_buttons()
+    mem_write(0x5f4c, 0);
+    p8__update_buttons(NULL, 0, NULL, 0);
+    assert(p8_btn_mask() == RT_INT(2).num.bits && p8_btnp_mask() == 0);
+    // the other players' poked buttons are never pressed, and are let go at the next frame
+    mem_write(0x5f4d, 1);
+    assert(p8_btn_raw(0, RT_INT(1).num.bits) && !p8_btnp_raw(0, RT_INT(1).num.bits));
+    input_poll();
+    assert(!p8_btn_raw(0, RT_INT(1).num.bits) && !p8_btnp_raw(0, RT_INT(1).num.bits));
+    hardware = (InputRead){0};
     input_poll();
     engine_reset_cart(MEMORY_CLEARED);
 }
@@ -377,43 +420,45 @@ static void compare_update_buttons(void) {
 static void compare_dpad_mouse(void) {
     engine_reset_cart(MEMORY_CLEARED);
     fps = 30;
-    memset(buttons, 0, sizeof(buttons));
+    hardware = (InputRead){0};
     // offering no mouse, a cart that reads it gets nothing and keeps all its buttons
     mem_write(0x5f2d, 1);
-    buttons[BTN_IDX_A] = 1;
+    hardware.held[BTN_IDX_A] = true;
     input_poll();
     assert(mouse_read().x == 0 && mouse_read().buttons == 0 && buttons[BTN_IDX_A] == 1 && !presentation_now().pointer);
-    memset(buttons, 0, sizeof(buttons));
+    hardware = (InputRead){0};
     engine_reset_cart(MEMORY_CLEARED);
     mouse_offer_set(MOUSE_DPAD_POINTER);
     assert(mouse_read().x == 0 && !presentation_now().pointer);
     mem_write(0x5f2d, 1);
-    buttons[BTN_IDX_RIGHT] = 1;
-    buttons[BTN_IDX_A] = 1;
+    hardware.held[BTN_IDX_RIGHT] = true;
+    hardware.held[BTN_IDX_A] = true;
     input_poll();
     assert(buttons[BTN_IDX_RIGHT] == 1 && buttons[BTN_IDX_A] == 1 && !presentation_now().pointer);
-    memset(buttons, 0, sizeof(buttons));
+    hardware = (InputRead){0};
     input_poll();
     assert(mouse_read().x == 64 && mouse_read().y == 64 && presentation_now().pointer);
     uint8_t moved[3];
     for (uint8_t f = 0; f < 24; f++) {
-        buttons[BTN_IDX_RIGHT] = 1;
+        hardware.held[BTN_IDX_RIGHT] = true;
         input_poll();
         assert(buttons[BTN_IDX_RIGHT] == 0 && buttons_frame[BTN_IDX_RIGHT] == 0);
         if (f % 8 == 7) moved[f / 8] = mouse_read().x;
     }
     // a pixel a frame at first, then 2, 3 and 4 as the hold goes on
     assert(moved[0] == 73 && moved[1] == 90 && moved[2] == 115);
-    buttons[BTN_IDX_A] = 1;
-    buttons[BTN_IDX_B] = 1;
+    hardware = (InputRead){0};
+    hardware.held[BTN_IDX_A] = true;
+    hardware.held[BTN_IDX_B] = true;
     input_poll();
     assert(mouse_read().buttons == 3 && buttons[BTN_IDX_A] == 0 && buttons_frame[BTN_IDX_B] == 0);
     input_owner_set(INPUT_CONSOLE);
-    buttons[BTN_IDX_UP] = 1;
+    hardware = (InputRead){0};
+    hardware.held[BTN_IDX_UP] = true;
     input_poll();
     assert(buttons[BTN_IDX_UP] == 1 && !presentation_now().pointer);
     input_owner_set(INPUT_CART);
-    memset(buttons, 0, sizeof(buttons));
+    hardware = (InputRead){0};
     engine_reset_cart(MEMORY_CLEARED);
     assert(!presentation_now().pointer);
     // the next cart starts with the pointer in the middle, its buttons its own until it reads the mouse
@@ -1422,6 +1467,7 @@ int main(void) {
     compare_screen_modes();
     compare_btnp_repeat();
     compare_update_buttons();
+    compare_poked_buttons();
     compare_dpad_mouse();
     check_graphics_storage();
     check_shared_map();

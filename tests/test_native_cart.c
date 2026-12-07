@@ -25,20 +25,15 @@ void gfx_flip() {
     assert(max_ref < REFCOUNT_LIMIT);
 }
 
-bool handle_input() {
-    uint8_t previous[BUTTON_COUNT];
-    memcpy(previous, buttons, sizeof(previous));
+InputRead handle_input(void) {
     frame++;
     if (frame >= FRAMES) {
         printf("ok\n");
         exit(0);
     }
-    random_input(frame, buttons);
-
-    for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
-        buttons_frame[i] = buttons[i] && !previous[i];
-    }
-    return false;
+    InputRead read = {.quit = false};
+    random_input(frame, read.held);
+    return read;
 }
 
 static const GameCart* find_cart(const char* id) {

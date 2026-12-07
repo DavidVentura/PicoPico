@@ -144,117 +144,55 @@ void delay(uint16_t ms) {
     host_call(delay_on_host, &ms);
 }
 
-static bool events_poll(void) {
-    memset(buttons_frame, 0, sizeof(buttons_frame));
-    while( SDL_PollEvent( &e ) != 0 )
-    {
-	//User requests quit
-	if( e.type == SDL_QUIT )
-	{
-	    return true;
-	} else if (e.type == SDL_KEYDOWN) {
-	    switch( e.key.keysym.sym )
-	    {
-		case SDLK_LEFT:
-		    buttons_frame[BTN_IDX_LEFT] = buttons[BTN_IDX_LEFT] == 0 && buttons_frame[BTN_IDX_LEFT] == 0;
-		    buttons[BTN_IDX_LEFT] = 1;
-		    break;
+// SDL tells of keys as they go down and up, so which are held lasts from one read to the next
+static bool keys_held[BUTTON_COUNT];
 
-		case SDLK_RIGHT:
-		    buttons_frame[BTN_IDX_RIGHT] = buttons[BTN_IDX_RIGHT] == 0 && buttons_frame[BTN_IDX_RIGHT] == 0;
-		    buttons[BTN_IDX_RIGHT] = 1;
-		    break;
+static const struct {
+    SDL_Keycode key;
+    uint8_t button;
+} key_buttons[] = {
+    {SDLK_LEFT, BTN_IDX_LEFT}, {SDLK_RIGHT, BTN_IDX_RIGHT}, {SDLK_UP, BTN_IDX_UP},          {SDLK_DOWN, BTN_IDX_DOWN},
+    {SDLK_z, BTN_IDX_A},       {SDLK_x, BTN_IDX_B},         {SDLK_RETURN, BTN_IDX_PAUSE},
+};
 
-		case SDLK_UP:
-		    buttons_frame[BTN_IDX_UP] = (buttons[BTN_IDX_UP] == 0 && buttons_frame[BTN_IDX_UP] == 0);
-		    buttons[BTN_IDX_UP] = 1;
-		    break;
-
-		case SDLK_DOWN:
-		    buttons_frame[BTN_IDX_DOWN] = buttons[BTN_IDX_DOWN] == 0 && buttons_frame[BTN_IDX_DOWN] == 0;
-		    buttons[BTN_IDX_DOWN] = 1;
-		    break;
-
-		case SDLK_z:
-		    buttons_frame[BTN_IDX_A] = buttons[BTN_IDX_A] == 0 && buttons_frame[BTN_IDX_A] == 0;
-		    buttons[BTN_IDX_A] = 1;
-		    break;
-
-		case SDLK_x:
-		    buttons_frame[BTN_IDX_B] = buttons[BTN_IDX_B] == 0 && buttons_frame[BTN_IDX_B] == 0;
-		    buttons[BTN_IDX_B] = 1;
-		    break;
-
-		case SDLK_RETURN:
-		    buttons_frame[BTN_IDX_PAUSE] = buttons[BTN_IDX_PAUSE] == 0 && buttons_frame[BTN_IDX_PAUSE] == 0;
-		    buttons[BTN_IDX_PAUSE] = 1;
-		    break;
-
-		case SDLK_p: {
-		    char path[32];
-		    snprintf(path, sizeof(path), "screenshot-%u.png", screenshots_taken++);
-		    save_screenshot(path, 4);
-		    printf("saved %s\n", path);
-		    break;
-		}
-
-		case SDLK_ESCAPE:
-		case SDLK_q:
-		    return true;
-
-	    }
-	} else if (e.type == SDL_KEYUP) {
-	    switch( e.key.keysym.sym )
-	    {
-		case SDLK_LEFT:
-		    buttons[BTN_IDX_LEFT] = 0;
-		    buttons_frame[BTN_IDX_LEFT] = 0;
-		    break;
-
-		case SDLK_RIGHT:
-		    buttons[BTN_IDX_RIGHT] = 0;
-		    buttons_frame[BTN_IDX_RIGHT] = 0;
-		    break;
-
-		case SDLK_UP:
-		    buttons[BTN_IDX_UP] = 0;
-		    buttons_frame[BTN_IDX_UP] = 0;
-		    break;
-
-		case SDLK_DOWN:
-		    buttons[BTN_IDX_DOWN] = 0;
-		    buttons_frame[BTN_IDX_DOWN] = 0;
-		    break;
-
-		case SDLK_z:
-		    buttons[BTN_IDX_A] = 0;
-		    buttons_frame[BTN_IDX_A] = 0;
-		    break;
-
-		case SDLK_x:
-		    buttons[BTN_IDX_B] = 0;
-		    buttons_frame[BTN_IDX_B] = 0;
-		    break;
-
-		case SDLK_RETURN:
-		    buttons[BTN_IDX_PAUSE] = 0;
-		    buttons_frame[BTN_IDX_PAUSE] = 0;
-		    break;
-
-	    }
-	}
+static void key_set(SDL_Keycode key, bool down) {
+    for (uint8_t k = 0; k < sizeof(key_buttons) / sizeof(key_buttons[0]); k++) {
+        if (key_buttons[k].key == key) keys_held[key_buttons[k].button] = down;
     }
-    return false;
 }
 
-static void input_on_host(void* quit) {
-    *(bool*)quit = events_poll();
+static InputRead events_poll(void) {
+    while (SDL_PollEvent(&e) != 0) {
+        if (e.type == SDL_QUIT) return (InputRead){.quit = true};
+        if (e.type == SDL_KEYUP) {
+            key_set(e.key.keysym.sym, false);
+            continue;
+        }
+        if (e.type != SDL_KEYDOWN) continue;
+        SDL_Keycode key = e.key.keysym.sym;
+        if (key == SDLK_ESCAPE || key == SDLK_q) return (InputRead){.quit = true};
+        if (key == SDLK_p) {
+            char path[32];
+            snprintf(path, sizeof(path), "screenshot-%u.png", screenshots_taken++);
+            save_screenshot(path, 4);
+            printf("saved %s\n", path);
+            continue;
+        }
+        key_set(key, true);
+    }
+    InputRead read = {.quit = false};
+    memcpy(read.held, keys_held, sizeof(read.held));
+    return read;
 }
 
-bool handle_input() {
-    bool quit;
-    host_call(input_on_host, &quit);
-    return quit;
+static void input_on_host(void* read) {
+    *(InputRead*)read = events_poll();
+}
+
+InputRead handle_input(void) {
+    InputRead read;
+    host_call(input_on_host, &read);
+    return read;
 }
 
 uint32_t now() {

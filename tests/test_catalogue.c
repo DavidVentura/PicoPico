@@ -13,7 +13,7 @@
 // games are several carts (tests/carts/mc_title.p8), which go in whole or not at all.
 
 void gfx_flip(void) {}
-bool handle_input(void) { return false; }
+InputRead handle_input(void) { return (InputRead){.quit = false}; }
 
 static uint8_t* read_file(const char* dir, const char* name, uint32_t* size) {
     char path[512];

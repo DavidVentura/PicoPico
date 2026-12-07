@@ -93,7 +93,7 @@ bool init_video() {
     return true;
 }
 
-bool handle_input() {
+InputRead handle_input(void) {
     int c = getchar_timeout_us(0);
     switch (c) {
 	case 'r':
@@ -109,13 +109,14 @@ bool handle_input() {
 
     // printf("X: %d, Y: %d\n", xval, yval);
     // range is 0-4k
-    buttons[0] = (xval < 500);
-    buttons[1] = (xval > 3500);
-    buttons[2] = (yval < 500);
-    buttons[3] = (yval > 3500);
-    buttons[4] = !gpio_get(A_BUTTON_GPIO);
-    buttons[5] = !gpio_get(B_BUTTON_GPIO);
-    return false;
+    InputRead read = {.quit = false};
+    read.held[0] = (xval < 500);
+    read.held[1] = (xval > 3500);
+    read.held[2] = (yval < 500);
+    read.held[3] = (yval > 3500);
+    read.held[4] = !gpio_get(A_BUTTON_GPIO);
+    read.held[5] = !gpio_get(B_BUTTON_GPIO);
+    return read;
 }
 
 uint32_t now(){

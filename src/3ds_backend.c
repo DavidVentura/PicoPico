@@ -141,22 +141,19 @@ uint32_t now() {
 #define KEYS_O (KEY_B | KEY_Y)
 #define KEYS_X (KEY_A | KEY_X)
 
-bool handle_input() {
+InputRead handle_input(void) {
     // the HOME Menu closing the application, or the system shutting down
-    if (!aptMainLoop()) return true;
+    if (!aptMainLoop()) return (InputRead){.quit = true};
     hidScanInput();
     uint32_t held = hidKeysHeld();
-    if ((held & KEY_START) && (held & KEY_SELECT)) return true;
+    if ((held & KEY_START) && (held & KEY_SELECT)) return (InputRead){.quit = true};
     const uint32_t keys[BUTTON_COUNT] = {
         [BTN_IDX_LEFT] = KEYS_LEFT, [BTN_IDX_RIGHT] = KEYS_RIGHT, [BTN_IDX_UP] = KEYS_UP, [BTN_IDX_DOWN] = KEYS_DOWN,
         [BTN_IDX_A] = KEYS_O,       [BTN_IDX_B] = KEYS_X,         [BTN_IDX_PAUSE] = KEY_START,
     };
-    for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
-        bool was = buttons[i];
-        buttons[i] = (held & keys[i]) != 0;
-        buttons_frame[i] = buttons[i] && !was;
-    }
-    return false;
+    InputRead read = {.quit = false};
+    for (uint8_t i = 0; i < BUTTON_COUNT; i++) read.held[i] = (held & keys[i]) != 0;
+    return read;
 }
 
 // Sound: the DSP plays a ring of buffers, and its thread fills each one that finished as it goes. A buffer is two

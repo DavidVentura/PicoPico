@@ -1,4 +1,6 @@
+#include <stdbool.h>
 #include <stdint.h>
+#include "data.h"
 // these must be implemented by each specific backend
 #ifndef BACKEND_H
 #define BACKEND_H
@@ -7,7 +9,14 @@ void video_close();
 void draw_hud();
 void gfx_flip();
 void delay(uint16_t ms);
-bool handle_input();
+// The controls as the hardware has them at one read. What the cart sees, and which buttons are newly pressed, is the
+// engine's to work out: a cart can poke the buttons it sees at 0x5f4c, and that mustn't change what the next read
+// takes as already held.
+typedef struct {
+    bool quit;
+    bool held[BUTTON_COUNT];
+} InputRead;
+InputRead handle_input(void);
 uint32_t now(); // in millis
 bool init_audio();
 // sound only plays while a cart runs; the menu stays silent

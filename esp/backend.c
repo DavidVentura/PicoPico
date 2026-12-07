@@ -38,7 +38,6 @@ static SemaphoreHandle_t display_lock;
 uint32_t bytesTX = 0;
 // static uint16_t backbuffer[SCREEN_WIDTH*SCREEN_HEIGHT];
 
-uint8_t buttons_prev[BUTTON_COUNT];
 
 //static inline void put_pixel(uint8_t x, uint8_t y, const uint8_t* p);
 void put_buffer();
@@ -477,7 +476,7 @@ bool init_video() {
     return true;
 }
 
-bool handle_input() {
+InputRead handle_input(void) {
     int up = gpio_get_level((gpio_num_t)CONFIG_GPIO_UP);
     int down = gpio_get_level((gpio_num_t)CONFIG_GPIO_DOWN);
     int left = gpio_get_level((gpio_num_t)CONFIG_GPIO_LEFT);
@@ -487,24 +486,18 @@ bool handle_input() {
     // printf("left %d, right %d, a %d\n", left, right, a);
     int start = gpio_get_level((gpio_num_t)CONFIG_GPIO_START);
 
-    memcpy(buttons_prev, buttons, sizeof(buttons_prev));
-
     // buttons short the line to GND against the pull-ups, so pressed reads 0
     uint8_t remote = debug_console_buttons();
-    buttons[BTN_IDX_LEFT] = left == 0;
-    buttons[BTN_IDX_RIGHT] = right == 0;
-    buttons[BTN_IDX_UP] = up == 0;
-    buttons[BTN_IDX_DOWN] = down == 0;
-    buttons[BTN_IDX_A] = a == 0;
-    buttons[BTN_IDX_B] = b == 0;
-    buttons[BTN_IDX_PAUSE] = start == 0;
-    for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
-        buttons[i] |= remote >> i & 1;
-        buttons_frame[i] = buttons[i] && !buttons_prev[i];
-    }
-
-    // TODO
-    return false;
+    InputRead read = {.quit = false};
+    read.held[BTN_IDX_LEFT] = left == 0;
+    read.held[BTN_IDX_RIGHT] = right == 0;
+    read.held[BTN_IDX_UP] = up == 0;
+    read.held[BTN_IDX_DOWN] = down == 0;
+    read.held[BTN_IDX_A] = a == 0;
+    read.held[BTN_IDX_B] = b == 0;
+    read.held[BTN_IDX_PAUSE] = start == 0;
+    for (uint8_t i = 0; i < BUTTON_COUNT; i++) read.held[i] |= remote >> i & 1;
+    return read;
 }
 
 // The task's running time comes from FreeRTOS's run time stats, kept against esp_timer, which both cores share,

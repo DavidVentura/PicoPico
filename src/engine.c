@@ -209,9 +209,15 @@ static uint8_t buttons_awaiting_release;
 // taken theirs: what an update within the frame goes back to, over anything the cart poked at 0x5f4c since.
 static uint8_t buttons_polled[BUTTON_COUNT];
 
+// What the hardware held at its last read, and at the one before it. A press is a button down at the last read and
+// not at the one before: pico-8 0.2.7 takes neither from what a cart poked at 0x5f4c in between, so a held button
+// the cart poked off isn't pressed again at the next frame, and one it kept poked on still is when it goes down.
+static bool hardware_buttons[BUTTON_COUNT];
+static bool hardware_buttons_before[BUTTON_COUNT];
+
 void input_ignore_held(void) {
     for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
-        if (buttons[i]) buttons_awaiting_release |= 1 << i;
+        if (hardware_buttons[i]) buttons_awaiting_release |= 1 << i;
     }
     memset(buttons, 0, sizeof(buttons));
     memset(buttons_polled, 0, sizeof(buttons_polled));
@@ -298,10 +304,7 @@ static void pointer_move(void) {
     pointer.x2 = MAX(0, MIN(pointer.x2 + dx * speed, 2 * (SCREEN_WIDTH - 1)));
     pointer.y2 = MAX(0, MIN(pointer.y2 + dy * speed, 2 * (SCREEN_HEIGHT - 1)));
     pointer.buttons = (buttons[BTN_IDX_A] ? 1 : 0) | (buttons[BTN_IDX_B] ? 2 : 0);
-    for (uint8_t i = BTN_IDX_LEFT; i <= BTN_IDX_B; i++) {
-        buttons[i] = 0;
-        buttons_frame[i] = 0;
-    }
+    for (uint8_t i = BTN_IDX_LEFT; i <= BTN_IDX_B; i++) buttons[i] = 0;
 }
 
 #define BTNP_DELAY_REGISTER 0x5f5c
@@ -324,7 +327,7 @@ static void buttons_repeat(void) {
             buttons_held[i] = 0;
             continue;
         }
-        // the press itself is the backend's; this counts from it
+        // the press itself is buttons_update's; this counts from it
         uint16_t since = buttons_held[i];
         if (delay != 255 && since >= first && (since - first) % every == 0) buttons_frame[i] = 1;
         // past the delay only the place within the interval matters, which keeps a long hold from overflowing
@@ -335,29 +338,35 @@ static void buttons_repeat(void) {
 
 // one update of what btn() and btnp() see, as pico-8 makes at each frame and at each _update_buttons()
 static void buttons_update(void) {
+    for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
+        buttons[i] = buttons_polled[i];
+        buttons_frame[i] = buttons_polled[i] && !hardware_buttons_before[i];
+    }
     // the other players' buttons a cart poked last frame are let go
     memset(&ram[BUTTON_STATES + 1 - 0x4300], 0, PLAYER_COUNT - 1);
     buttons_repeat();
 }
 
 void input_update_buttons(void) {
-    memcpy(buttons, buttons_polled, sizeof(buttons));
-    // the buttons are read once a frame, so they are as the last update found them: none of them newly pressed
-    memset(buttons_frame, 0, sizeof(buttons_frame));
+    // the hardware is read once a frame, so this update has the last read's buttons, none of them newly pressed
+    memcpy(hardware_buttons_before, hardware_buttons, sizeof(hardware_buttons_before));
     buttons_update();
 }
 
 static void input_poll(void) {
     cartdata_frame();
-    wants_to_quit = handle_input();
+    InputRead read = handle_input();
+    wants_to_quit = read.quit;
+    memcpy(hardware_buttons_before, hardware_buttons, sizeof(hardware_buttons_before));
+    memcpy(hardware_buttons, read.held, sizeof(hardware_buttons));
     for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
+        buttons[i] = read.held[i];
         if (!(buttons_awaiting_release >> i & 1)) continue;
         if (!buttons[i]) {
             buttons_awaiting_release &= ~(1 << i);
             continue;
         }
         buttons[i] = 0;
-        buttons_frame[i] = 0;
     }
     pointer_move();
     memcpy(buttons_polled, buttons, sizeof(buttons_polled));

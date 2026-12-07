@@ -48,6 +48,9 @@ typedef struct {
     uint32_t color;
 } button_coords_t;
 
+// for each button, a bit for each touch on it, and the keyboard's own
+static uint8_t controls_held[BUTTON_COUNT];
+
 const button_coords_t button_coords[] = {
     { 1 << BTN_IDX_UP,    {200, 1200}, {195, 195}, 0x00000000},
     { 1 << BTN_IDX_LEFT,  {  0, 1400}, {195, 195}, 0x00000000},
@@ -142,9 +145,6 @@ void gfx_flip() {
 		return;
 	}
 
-    for(uint8_t i = 0; i<sizeof(buttons_frame)/ sizeof(buttons_frame[0]); i++) {
-        buttons_frame[i] = buttons[i] > 0 && (buttons_frame[i] == 0);
-    }
     uint8_t r,g,b,a;
     a = 0xff ;
 
@@ -204,7 +204,7 @@ void draw_onscreen_controls() {
         while (mask != 0) {
             if (mask & 1) {
                 //printf("bitindex %d \n", bitIndex);
-                set &= buttons[bitIndex] > 0;
+                set &= controls_held[bitIndex] > 0;
             }
             mask >>= 1;
             bitIndex++;
@@ -237,9 +237,10 @@ void draw_hud() {
 void delay(uint16_t ms) {
     OGUSleep(ms*1000);
 }
-bool handle_input() {
-    // not polling, idk
-    return !CNFGHandleInput();
+InputRead handle_input(void) {
+    InputRead read = {.quit = !CNFGHandleInput()};
+    for (uint8_t i = 0; i < BUTTON_COUNT; i++) read.held[i] = controls_held[i] != 0;
+    return read;
 }
 uint32_t now() {
     double milliseconds = OGGetAbsoluteTime() * 1000.0;
@@ -269,28 +270,22 @@ void HandleKey( int keycode, int bDown ) {
     if( keycode == 27 ) exit( 0 );
     switch(keycode) {
         case 65361: // left
-            buttons_frame[BTN_IDX_LEFT] = bDown == 2;
-            buttons[BTN_IDX_LEFT] = bDown;
+            controls_held[BTN_IDX_LEFT] = bDown;
             break;
         case 65362: // up
-            buttons_frame[BTN_IDX_UP] = bDown == 2;
-            buttons[BTN_IDX_UP] = bDown;
+            controls_held[BTN_IDX_UP] = bDown;
             break;
         case 65363: // right
-            buttons_frame[BTN_IDX_RIGHT] = bDown == 2;
-            buttons[BTN_IDX_RIGHT] = bDown;
+            controls_held[BTN_IDX_RIGHT] = bDown;
             break;
         case 65364: // down
-            buttons_frame[BTN_IDX_DOWN] = buttons[BTN_IDX_DOWN] == 0 && (buttons_frame[BTN_IDX_DOWN] == 0);
-            buttons[BTN_IDX_DOWN] = bDown;
+            controls_held[BTN_IDX_DOWN] = bDown;
             break;
         case 122: // z
-            buttons_frame[BTN_IDX_A] = bDown == 2;
-            buttons[BTN_IDX_A] = bDown;
+            controls_held[BTN_IDX_A] = bDown;
             break;
         case 120: // x
-            buttons_frame[BTN_IDX_B] = bDown == 2;
-            buttons[BTN_IDX_B] = bDown;
+            controls_held[BTN_IDX_B] = bDown;
             break;
     }
 
@@ -301,18 +296,17 @@ void HandleKey( int keycode, int bDown ) {
 }
 void deal_with_button( int x, int y, int button, int bDown) {
     if(!bDown) {
-        for(uint8_t i = 0; i<sizeof(buttons)/sizeof(uint8_t); i++) {
-            buttons[i] &= ~(1 << button);
+        for(uint8_t i = 0; i<sizeof(controls_held)/sizeof(uint8_t); i++) {
+            controls_held[i] &= ~(1 << button);
         }
     } else {
         for(uint8_t i = 0; i<sizeof(button_coords)/sizeof(button_coords_t); i++) {
             if (x>=button_coords[i].coords.x && x<=(button_coords[i].coords.x+button_coords[i].size.x) && y>=button_coords[i].coords.y && y<=(button_coords[i].coords.y+button_coords[i].size.y)) {
-                //buttons_frame[i] = bDown && !buttons[i];
                 int bitIndex = 0;
                 int mask = button_coords[i].buttonMask; // this is something like (1 << UP) | (1 << LEFT)
                 while (mask != 0) {
                     if (mask & 1) {
-                        buttons[bitIndex] |= (1 << button); // bitIndex = "UP" or "LEFT"
+                        controls_held[bitIndex] |= (1 << button); // bitIndex = "UP" or "LEFT"
                     }
                     mask >>= 1;
                     bitIndex++;

@@ -185,23 +185,18 @@ void gfx_flip() {
     }
 }
 
-bool handle_input() {
-    uint8_t previous[BUTTON_COUNT];
-    memcpy(previous, buttons, sizeof(previous));
-    memset(buttons, 0, sizeof(buttons));
+InputRead handle_input(void) {
+    InputRead read = {.quit = false};
     if (script.random) {
         // test_native_cart counts polls from 1
-        random_input(frame + 1, buttons);
+        random_input(frame + 1, read.held);
     }
     for (uint16_t i = 0; i < script.press_count; i++) {
         const Press* p = &script.presses[i];
         if (frame < p->frame || frame >= p->frame + p->hold) continue;
         for (uint8_t b = 0; b < BUTTON_COUNT; b++) {
-            if (p->buttons & (1 << b)) buttons[b] = 1;
+            if (p->buttons & (1 << b)) read.held[b] = true;
         }
-    }
-    for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
-        buttons_frame[i] = buttons[i] && !previous[i];
     }
     frame++;
     // carts with their own flip() loops end here too
@@ -213,7 +208,7 @@ bool handle_input() {
         printf("played %u frames\n", script.frames);
         exit(0);
     }
-    return false;
+    return read;
 }
 
 static const GameCart* find_cart(const char* id) {

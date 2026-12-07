@@ -131,6 +131,12 @@ assert(btn(1) and peek(0x5f4c) == 2, "first player")
 poke(0x5f4d, 1)
 assert(select("#", _update_buttons()) == 0, "_update_buttons gives nothing")
 assert(btn() == 0 and peek(0x5f4c) == 0 and peek(0x5f4d) == 0 and peek(0x5f4e) == 0, "buttons read again")
+-- a press is the hardware's alone: buttons poked on are pressed neither in the frame nor at the next update
+poke(0x5f4c, 0x12)
+poke(0x5f4d, 1)
+assert(btnp() == 0 and not btnp(4) and not btnp(0, 1), "a poke isn't a press")
+_update_buttons()
+assert(btn() == 0 and btnp() == 0 and not btnp(0, 1), "nor is it after an update")
 
 -- trace() gives the message and the stack traceback under it, which compiled code has no frames for
 assert(sub(trace("hi"), 1, 19) == "hi\nstack traceback:", "trace")

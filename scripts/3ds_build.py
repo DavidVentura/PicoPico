@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 from bbs_listing import LISTING_SUFFIX
-from esp_build import EXCLUDES, _uid, export
+from esp_build import EXCLUDES, _uid, export, lbw_cache_options
 from install_game import game_carts, install_to_store
 from serve_carts import LOADED_MAGIC, build_carts, build_games
 
@@ -67,7 +67,8 @@ def build(project: Path, entries: list[str]) -> Path:
     script = ("cmake -S /project -B /project/build -DBACKEND=THREEDS -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/cmake/3DS.cmake"
               f" '-DEXTRA_CARTS={extra}' && make -C /project/build -j4 picopico_3dsx threeds_carts")
     result = subprocess.run(["docker", "run", "--rm", *DOCKER_LIMITS, "-u", _uid(), "-e", "HOME=/tmp",
-                             "-e", "PYTHONDONTWRITEBYTECODE=1", "-v", f"{project}:/project", "-w", "/project", image(),
+                             "-e", "PYTHONDONTWRITEBYTECODE=1", "-v", f"{project}:/project", *lbw_cache_options(),
+                             "-w", "/project", image(),
                              "bash", "-c", script], capture_output=True, text=True)
     if result.returncode != 0:
         # make's progress lines say nothing about what went wrong, and the scripts' own errors match no pattern

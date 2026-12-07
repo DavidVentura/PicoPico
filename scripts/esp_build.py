@@ -9,9 +9,11 @@ rebuild incrementally. FILE is a patch against the repository, as git diff write
 CARTS is a directory of .p8 carts, copied in with their BBS listings; each --entry is one of them that starts a
 game, built in with the parts it loads (EXTRA_CARTS). GAMES is all, or the ids of the games to build carts for
 separated by commas (ESP_GAMES); CACHE is the compiler's cache, kept on disk across builds and variants. Both are
-required, as leaving either out makes a build slow. It prints the build's CART_ABI.
+required, as leaving either out makes a build slow. It prints the build's CART_ABI. With LBW_CACHE set, the build
+shares lbw's compiles with every other build on the machine (lua-but-worse/lbw/compile_cache.py).
 """
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -27,11 +29,24 @@ DOCKER_LIMITS = ["--memory=4g", "--cpus=4"]
 EXCLUDES = ["build-test", "build-pc", "/build", ".git", "board", ".claude", "__pycache__", ".worktrees", ".venv"]
 
 
-def docker(project: Path, ccache: Path, *command: str) -> subprocess.CompletedProcess:
+def docker(project: Path, ccache: Path, options: list[str], *command: str) -> subprocess.CompletedProcess:
     # every variant's snapshot is /project in the container, so the compiler's cache hits across variants
     return subprocess.run(["docker", "run", "--rm", *DOCKER_LIMITS, "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "IDF_CCACHE_ENABLE=1",
-                           "-e", "CCACHE_DIR=/ccache", "-v", f"{ccache}:/ccache", "-v", f"{project}:/project",
+                           "-e", "CCACHE_DIR=/ccache", "-v", f"{ccache}:/ccache", "-v", f"{project}:/project", *options,
                            "-w", "/project", IDF_IMAGE, *command], capture_output=True, text=True)
+
+
+def lbw_cache_options() -> list[str]:
+    """The docker options that give a build in a container the compile cache LBW_CACHE names on this machine
+    (lua-but-worse/lbw/compile_cache.py), so it compiles no cart the host's builds have compiled, nor they its."""
+    setting = os.environ.get("LBW_CACHE")
+    if setting is None:
+        return []
+    directory = Path(setting)
+    if not directory.is_absolute():
+        raise SystemExit(f"LBW_CACHE must be an absolute directory, not {setting!r}")
+    directory.mkdir(parents=True, exist_ok=True)
+    return ["-e", "LBW_CACHE=/lbw-cache", "-v", f"{directory}:/lbw-cache"]
 
 
 def export(project: Path, ref: str):
@@ -70,10 +85,10 @@ def snapshot(project: Path, ref: str | None, carts: Path, patch: Path | None):
 
 def build(project: Path, entries: list[str], games: str, ccache: Path) -> str:
     extra = ";".join(f"/project/extra/{entry}" for entry in entries)
-    result = docker(project, ccache, "idf.py", "-DBACKEND=ESP32", f"-DEXTRA_CARTS={extra}", f"-DESP_GAMES={games}",
-                    "build")
+    result = docker(project, ccache, lbw_cache_options(), "idf.py", "-DBACKEND=ESP32", f"-DEXTRA_CARTS={extra}",
+                    f"-DESP_GAMES={games}", "build")
     # the container builds as root; the snapshot and the cache stay the user's
-    docker(project, ccache, "chown", "-R", f"{_uid()}", "/project", "/ccache")
+    docker(project, ccache, [], "chown", "-R", f"{_uid()}", "/project", "/ccache")
     if result.returncode != 0:
         errors = [line for line in result.stdout.splitlines() if re.search(r"error|FAILED|undefined", line)]
         raise SystemExit("esp_build: the build failed\n" + "\n".join(errors[:20]))

@@ -1,4 +1,5 @@
 import argparse
+import functools
 import os
 import re
 import resource
@@ -17,7 +18,8 @@ from to_c import LUA_HEADER, cart_identifier, cart_sections, process_cart
 PICOPICO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
 from lbw.c import KindChecks  # noqa: E402
-from lbw.compile import compile_cart  # noqa: E402
+from lbw.cartfold import Folding  # noqa: E402
+from lbw.compile_cache import CompileInputs, cache_from_environment, cached_compile  # noqa: E402
 from lbw.evaluate import load_evaluator  # noqa: E402
 from lbw import p8scii  # noqa: E402
 
@@ -247,7 +249,9 @@ def main():
                    help='where the runtime the compiler runs builtins in is built and kept')
     p.add_argument('carts', nargs='+', type=Path)
     args = p.parse_args()
-    evaluator = load_evaluator(args.cache)
+    # built the first time a compile isn't in the cache, which with every cart in it is never
+    evaluator = functools.cache(lambda: load_evaluator(args.cache))
+    cache = cache_from_environment()
 
     # only Linux enforces an address space limit
     if sys.platform == 'linux':
@@ -260,8 +264,9 @@ def main():
         lua = cart_lua(cart)
         try:
             with time_limited(cart):
-                compiled = compile_cart(evaluator, lua, [CONSOLE_API], source_name=f"{cart.stem}.lua",
-                                        kind_checks=KindChecks.CHECKED if args.checked_kinds else KindChecks.TRUSTED)
+                compiled = cached_compile(cache, evaluator, CompileInputs(
+                    lua, (CONSOLE_API,), "cart_exports", f"{cart.stem}.lua", False,
+                    KindChecks.CHECKED if args.checked_kinds else KindChecks.TRUSTED, Folding.BUILTINS_AND_FUNCTIONS))
         except MemoryError:
             sys.exit(f'{cart}: compiling it needed more than {COMPILE_MEMORY_LIMIT >> 30}GB')
         write_if_changed(out, (compiled.c + cart_assets(cart)).encode())

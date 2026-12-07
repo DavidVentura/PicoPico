@@ -23,7 +23,7 @@ def parse_forever(src):
 compile_native_carts.COMPILE_TIME_LIMIT = 1
 lbw.compile.parse = parse_forever
 with compile_native_carts.time_limited(Path("slow.p8")):
-    compile_native_carts.compile_cart(None, "", [])
+    lbw.compile.compile_cart(None, "", [])
 '''
 
 

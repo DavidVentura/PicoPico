@@ -17,49 +17,49 @@ menu "PicoPico Configuration"
 	menu "Controller configuration"
 		config GPIO_LEFT
 			int "GPIO number for controller LEFT"
-			range 0 40
+			range 0 48
 			default 4
 			help
 				GPIO number (IOxx) to LEFT.
 		config GPIO_RIGHT
 			int "GPIO number for controller RIGHT"
-			range 0 40
+			range 0 48
 			default 15
 			help
 				GPIO number (IOxx) to RIGHT.
 		config GPIO_UP
 			int "GPIO number for controller UP"
-			range 0 40
+			range 0 48
 			default 0
 			help
 				GPIO number (IOxx) to UP.
 		config GPIO_DOWN
 			int "GPIO number for controller DOWN"
-			range 0 40
+			range 0 48
 			default 2
 			help
 				GPIO number (IOxx) to DOWN.
 		config GPIO_A
 			int "GPIO number for controller A"
-			range 0 40
+			range 0 48
 			default 14
 			help
 				GPIO number (IOxx) to A.
 		config GPIO_B
 			int "GPIO number for controller B"
-			range 0 40
+			range 0 48
 			default 13
 			help
 				GPIO number (IOxx) to B.
 		config GPIO_SELECT
 			int "GPIO number for controller SELECT"
-			range 0 40
+			range 0 48
 			default 34
 			help
 				GPIO number (IOxx) to SELECT.
 		config GPIO_START
 			int "GPIO number for controller START"
-			range 0 40
+			range 0 48
 			default 35
 			help
 				GPIO number (IOxx) to START.
@@ -80,7 +80,7 @@ menu "PicoPico Configuration"
 				The same signal inverted, so the speaker is driven bridged with twice the swing.
 		config GPIO_BACKLIGHT
 			int "GPIO driving the display backlight"
-			range 0 39
+			range 0 48
 			default 18
 			help
 				PWM dimmed; active high.
@@ -104,7 +104,7 @@ menu "PicoPico Configuration"
 	
 		config MOSI_GPIO
 			int "MOSI GPIO number"
-			range 0 40
+			range 0 48
 			default 18
 			help
 				GPIO number (IOxx) to SPI MOSI.
@@ -114,7 +114,7 @@ menu "PicoPico Configuration"
 	
 		config SCLK_GPIO
 			int "SCLK GPIO number"
-			range 0 40
+			range 0 48
 			default 5
 			help
 				GPIO number (IOxx) to SPI SCLK.
@@ -124,7 +124,7 @@ menu "PicoPico Configuration"
 	
 		config CS_GPIO
 			int "CS GPIO number"
-			range -1 40
+			range -1 48
 			default 22
 			help
 				GPIO number (IOxx) to SPI CS.
@@ -135,7 +135,7 @@ menu "PicoPico Configuration"
 	
 		config DC_GPIO
 			int "DC GPIO number"
-			range 0 40
+			range 0 48
 			default 21
 			help
 				GPIO number (IOxx) to SPI DC.
@@ -145,7 +145,7 @@ menu "PicoPico Configuration"
 	
 		config RESET_GPIO
 			int "RESET GPIO number"
-			range 0 40
+			range 0 48
 			default 19
 			help
 				GPIO number (IOxx) to RESET.
@@ -155,7 +155,7 @@ menu "PicoPico Configuration"
 	
 		config BL_GPIO
 			int "BACKLIGHT GPIO number"
-			range -1 40
+			range -1 48
 			default 23
 			help
 				GPIO number (IOxx) to BACKLIGHT.

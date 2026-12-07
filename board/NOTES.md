@@ -29,12 +29,27 @@ v3 todo:
   - backlight is 2x15mA @ 3.2V: from 3v3 there's ~no headroom for a series resistor; LED-A from VBAT via ~33R is properly limited but dims as batt drains (could compensate duty from VBAT adc)
 
 v3 ideas (undecided):
-- MCU: ESP32-S3-WROOM-1-N8R2
-  - quad psram costs no gpio (octal R8 eats GPIO33-37); keeps current CONFIG_SPIRAM_MODE_QUAD + malloc-to-psram setup
+- MCU: ESP32-S3-WROOM-1-N16R8 (was N8R2)
+  - octal PSRAM: 80MHz DDR x8 = 160MB/s peak vs 40MB/s for quad (N8R2 or current WROVER-E); game speed is partly bound
+    by cache misses to PSRAM/flash, so quad on S3 would only gain the LX7 core (~20%/clock) and the split I/D caches
+  - N8R2 only has 2MB PSRAM (WROVER-E maps 4MB); cart downloads are held whole in PSRAM and big carts' tables live there
+  - octal PSRAM eats GPIO33-37: 35/36/37 are on the module's pads but unusable -> LCD_BL, LCD_MOSI, LCD_SCLK must move
+    (check_netlist_vs_kconfig.py flags anything on them); IO3-7, IO15-17 are free
+  - not the "V" (R8V/R16V) variants: 1.8V PSRAM puts GPIO47/48 (SELECT, DOWN) at 1.8V
+  - 120MHz octal is experimental in ESP-IDF (temperature limits); plan on 80MHz
+  - 16MB flash: room for a much bigger carts partition than the current 4MB layout
   - still xtensa (LX7), same toolchain/AOT output; idf.py set-target esp32s3 + redo gpio numbers
   - native USB serial/jtag on GPIO19 (D-) / GPIO20 (D+): flashing w/ auto-reset, monitor, openocd/gdb -> drop CH340C + auto-reset transistors (also fixes RX/TX inversion)
   - if firmware dies early / USB disappears, need GPIO0 low on reset: put START on GPIO0, keep EN reset button or pad
   - strapping pins: GPIO0, 3, 45, 46; flash on 26-32
+- RTC: BM8563ESA (PCF8563 clone, SOP-8 1.27mm) + 32.768kHz crystal; SW1 cuts power, so the S3's own RTC loses time when off
+  - not the EMA: that's MSOP-8 (0.65mm); confirm the package on the LCSC listing before ordering
+  - VDD straight from the cell on the battery side of SW1 (1.0-5.5V, <1uA) + 100nF; no regulator
+  - pins: 1 OSCI, 2 OSCO, 3 INT (leave open), 4 VSS, 5 SDA, 6 SCL, 7 CLKOUT (leave open), 8 VDD
+  - crystal right next to OSCI/OSCO, short traces, ground pour under; check the datasheet for load caps (PCF8563 has
+    the OSCO cap built in, OSCI cap optional for trimming)
+  - SDA/SCL to two free GPIOs, pull-ups (4.7k-10k) to 3V3: when off, the lines sit low through the unpowered pull-ups
+  - firmware: read at boot -> settimeofday, write after each SNTP sync, VL bit set = time invalid
 - USB-C: 16-pin USB2 receptacle (6-pin power-only has no D+/D-)
   - separate 5.1k pulldown on CC1 and CC2 each, else C-to-C chargers give no power
   - both D+ pads to D+, both D- to D-, SBU unconnected; through-hole shell legs

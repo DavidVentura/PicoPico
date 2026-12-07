@@ -146,12 +146,12 @@
       f25c7374-1758-4e73-b686-9d2fef60d8e9
     )
   )
-  (model "${KICAD6_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x17_P2.54mm_Vertical_SMD_Pin1Left.wrl" hide
+  (model "${KICAD7_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x17_P2.54mm_Vertical_SMD_Pin1Left.step" hide
     (offset (xyz -11 -0.7 0))
     (scale (xyz 1 1 1))
     (rotate (xyz 0 0 0))
   )
-  (model "${KICAD6_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x17_P2.54mm_Vertical_SMD_Pin1Left.wrl" hide
+  (model "${KICAD7_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x17_P2.54mm_Vertical_SMD_Pin1Left.step" hide
     (offset (xyz 11 -0.7 0))
     (scale (xyz 1 1 1))
     (rotate (xyz 0 0 0))

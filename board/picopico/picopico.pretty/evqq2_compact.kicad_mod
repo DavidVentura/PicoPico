@@ -36,4 +36,9 @@
   (pad "1" smd rect (at -3.738 -1.798) (size 2 1) (layers "F.Cu" "F.Paste" "F.Mask") (tstamp 9f9ab588-77ba-41d9-bb66-28f3b94b01a6))
   (pad "2" smd rect (at -3.738 2.202) (size 2 1) (layers "F.Cu" "F.Paste" "F.Mask") (tstamp 5a33d375-d498-47fa-abd7-ed20fa598f12))
   (pad "2" smd rect (at 3.062 2.202) (size 2 1) (layers "F.Cu" "F.Paste" "F.Mask") (tstamp d2ffee0d-1775-4552-af23-7d60f0dc22b8))
+  (model "${KIPRJMOD}/picopico.3dshapes/evqq2_compact.step"
+    (offset (xyz 0 0 0))
+    (scale (xyz 1 1 1))
+    (rotate (xyz 0 0 0))
+  )
 )

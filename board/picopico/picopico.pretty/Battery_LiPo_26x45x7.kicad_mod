@@ -1,0 +1,18 @@
+(footprint "Battery_LiPo_26x45x7" (version 20221018) (generator pcbnew)
+  (layer "F.Cu")
+  (descr "26x45x7 LiPo pouch taped flat onto the board, so the 3D view and the case fit show the cell. Board only: it has no symbol, pads or courtyard, and its leads plug into BT1")
+  (attr board_only exclude_from_pos_files exclude_from_bom)
+  (fp_text reference "BAT1" (at 0 0) (layer "F.Fab") hide
+      (effects (font (size 1 1) (thickness 0.15)))
+  )
+  (fp_text value "LiPo 26x45x7" (at 0 0) (layer "F.Fab")
+      (effects (font (size 1.5 1.5) (thickness 0.2)))
+  )
+  (fp_rect (start -13 -22.5) (end 13 22.5)
+    (stroke (width 0.1) (type solid)) (fill none) (layer "F.Fab"))
+  (model "${KIPRJMOD}/picopico.3dshapes/Battery_LiPo_26x45x7.step"
+    (offset (xyz 0 0 0))
+    (scale (xyz 1 1 1))
+    (rotate (xyz 0 0 0))
+  )
+)

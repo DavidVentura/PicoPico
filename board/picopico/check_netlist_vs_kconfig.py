@@ -36,7 +36,7 @@ NET_TO_KCONFIG = {
 # the N16R8's octal PSRAM is wired to these inside the module, though 35-37 still come out on pads
 OCTAL_PSRAM_GPIOS = range(33, 38)
 # on the module but not (yet) configurable in the firmware
-NOT_IN_FIRMWARE = {"I2S_BCLK", "I2S_WS", "I2S_DOUT", "AMP_EN", "LCD_TE", "VBAT_SENSE", "CHG_DONE", "CHARGING",
+NOT_IN_FIRMWARE = {"I2S_BCLK", "I2S_WS", "I2S_DOUT", "AMP_EN", "VBAT_SENSE", "CHG_DONE", "CHARGING",
                    "USB_D+", "USB_D-", "UART_TX", "UART_RX", "EN", "GND", "+3.3V"}
 
 
@@ -71,6 +71,9 @@ def module_pins(netlist: list) -> list[ModulePin]:
             if field(node, "ref")[1] != MODULE_REF:
                 continue
             function = field(node, "pinfunction")[1]
+            number = field(node, "pin")[1]
+            # KiCad 10 suffixes each pin's name with its number ("IO17_10")
+            function = function.removesuffix(f"_{number}")
             match = re.fullmatch(r"IO(\d+)", function)
             if match:
                 pins.append(ModulePin(int(match.group(1)), net_name.lstrip("/")))

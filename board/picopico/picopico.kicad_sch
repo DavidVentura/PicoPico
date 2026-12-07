@@ -2176,7 +2176,7 @@
 
   (no_connect (at 421.64 347.98) (uuid 0e23a4b1-068f-4886-a662-3f46382abebb))
   (no_connect (at 73.66 73.66) (uuid 460a6f2a-874c-4697-8efd-98b064862a1b))
-  (no_connect (at 43.18 63.5) (uuid b98f79f0-0591-4e7e-85c0-a33536ef5443))
+  (no_connect (at 73.66 91.44) (uuid a1196b97-58c7-4a1a-8209-fa1ddae7c5cf))
   (no_connect (at 180.34 71.12) (uuid 4d3ae74e-c17d-4a6c-a404-1be26980c2b9))
   (no_connect (at 63.5 368.3) (uuid 5b494db9-0189-49bb-b707-b81ffd8c8c4e))
   (no_connect (at 391.16 81.28) (uuid 6ee49e82-eff7-4f81-b2d6-9e42cd852020))
@@ -2823,10 +2823,6 @@
     (stroke (width 0) (type default))
     (uuid d94443c0-1e6b-4455-b34c-451c3d99c92c)
   )
-  (wire (pts (xy 73.66 91.44) (xy 76.2 91.44))
-    (stroke (width 0) (type default))
-    (uuid d98c7990-7686-4905-97d9-c71e12dd12c2)
-  )
   (wire (pts (xy 421.64 378.46) (xy 419.1 378.46))
     (stroke (width 0) (type default))
     (uuid d9c212ec-13c8-4b38-94f1-18e69debaa92)
@@ -3242,7 +3238,7 @@
     (effects (font (size 1.27 1.27)) (justify right bottom))
     (uuid 3a0263be-f814-43d3-afa5-968b547401ed)
   )
-  (label "BTN_DOWN" (at 40.64 99.06 180) (fields_autoplaced)
+  (label "BTN_LEFT" (at 40.64 99.06 180) (fields_autoplaced)
     (effects (font (size 1.27 1.27)) (justify right bottom))
     (uuid 3a84cf6e-075a-491e-9805-ffa646e988b9)
   )
@@ -3454,7 +3450,7 @@
     (effects (font (size 1.27 1.27)) (justify left bottom))
     (uuid bb5fb942-d043-4504-983e-956ea8a1c208)
   )
-  (label "BTN_LEFT" (at 76.2 58.42 0) (fields_autoplaced)
+  (label "BTN_DOWN" (at 76.2 58.42 0) (fields_autoplaced)
     (effects (font (size 1.27 1.27)) (justify left bottom))
     (uuid c122c492-63ee-408a-b4be-0e1297fda4db)
   )
@@ -3530,6 +3526,14 @@
     (effects (font (size 1.27 1.27)) (justify right bottom))
     (uuid ed036aa7-3d94-4fbc-aba9-59faa2926703)
   )
+  (wire (pts (xy 43.18 63.5) (xy 40.64 63.5))
+    (stroke (width 0) (type default))
+    (uuid 600e17a2-aaab-41fa-a186-68ce94d71440)
+  )
+  (label "I2C_SCL" (at 40.64 63.5 180) (fields_autoplaced)
+    (effects (font (size 1.27 1.27)) (justify right bottom))
+    (uuid 664c0ec4-3063-4c8a-9398-86474edddf9c)
+  )
   (label "BTN_START" (at 40.64 58.42 180) (fields_autoplaced)
     (effects (font (size 1.27 1.27)) (justify right bottom))
     (uuid edbbe3ec-310e-4462-ae0a-a07a55512107)
@@ -3553,10 +3557,6 @@
   (label "AMP_EN" (at 341.63 175.26 180) (fields_autoplaced)
     (effects (font (size 1.27 1.27)) (justify right bottom))
     (uuid f45ba571-41da-43be-95ca-e474dcab6767)
-  )
-  (label "I2C_SCL" (at 76.2 91.44 0) (fields_autoplaced)
-    (effects (font (size 1.27 1.27)) (justify left bottom))
-    (uuid f7dabca1-addb-4e5d-ac69-60bcc7d38f89)
   )
   (label "USB_D-" (at 182.88 55.88 0) (fields_autoplaced)
     (effects (font (size 1.27 1.27)) (justify left bottom))
@@ -7727,6 +7727,440 @@
     )
   )
 
+  (symbol
+    (lib_id "Device:R")
+    (at 254 347.98 90)
+    (unit 1)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid bd014f67-1b29-46e6-9377-e362fec1c0a6)
+    (property "Reference" "R33"
+      (at 254 344.424 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+      )
+    )
+    (property "Value" "4.7k"
+      (at 254 351.536 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+      )
+    )
+    (property "Footprint" "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder"
+      (at 254 347.98 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "Datasheet" "~"
+      (at 254 347.98 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "Manufacturer" "UNI-ROYAL"
+      (at 254 347.98 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "MPN" "1206W4F4701T5E"
+      (at 254 347.98 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "LCSC" "C17936"
+      (at 254 347.98 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (pin "1"
+      (uuid f3ec925b-18ee-4e02-8202-a62f6e5dfbf7)
+    )
+    (pin "2"
+      (uuid 8b8b5304-5ef5-4493-bb28-b390200328f7)
+    )
+    (instances
+      (project "picopico"
+        (path "/9401ce1f-46f1-4300-a945-39cfb9852d2b"
+          (reference "R33")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (wire
+    (pts
+      (xy 250.19 347.98)
+      (xy 247.65 347.98)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid 41af0a07-783d-4842-934a-457c41800b41)
+  )
+  (symbol
+    (lib_id "power:+3.3V")
+    (at 247.65 347.98 90)
+    (unit 1)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid 7bca4133-68f8-48a8-8729-b936ca49ca9f)
+    (property "Reference" "#PWR105"
+      (at 247.65 347.98 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "Value" "+3.3V"
+      (at 247.65 347.98 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "Footprint" ""
+      (at 247.65 347.98 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "Datasheet" ""
+      (at 247.65 347.98 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (pin "1"
+      (uuid 8785b7b0-c0fe-4328-949f-c5c8c909cea2)
+    )
+    (instances
+      (project "picopico"
+        (path "/9401ce1f-46f1-4300-a945-39cfb9852d2b"
+          (reference "#PWR105")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (wire
+    (pts
+      (xy 257.81 347.98)
+      (xy 260.35 347.98)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid 3cbae1f9-193d-4a2b-90d0-f6a6a24f994e)
+  )
+  (label "I2C_SDA"
+    (at 260.35 347.98 0)
+    (fields_autoplaced)
+    (effects
+      (font
+        (size 1.27 1.27)
+      )
+      (justify left bottom)
+    )
+    (uuid c30103d2-69fc-49a6-bdfc-48ce2bec9d64)
+  )
+  (symbol
+    (lib_id "Device:R")
+    (at 284.48 347.98 90)
+    (unit 1)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid 658d0a42-fefb-4860-850d-9a8b206cb034)
+    (property "Reference" "R34"
+      (at 284.48 344.424 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+      )
+    )
+    (property "Value" "4.7k"
+      (at 284.48 351.536 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+      )
+    )
+    (property "Footprint" "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder"
+      (at 284.48 347.98 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "Datasheet" "~"
+      (at 284.48 347.98 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "Manufacturer" "UNI-ROYAL"
+      (at 284.48 347.98 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "MPN" "1206W4F4701T5E"
+      (at 284.48 347.98 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "LCSC" "C17936"
+      (at 284.48 347.98 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (pin "1"
+      (uuid 6a9d6174-ed65-4148-aca6-d3a320fd95df)
+    )
+    (pin "2"
+      (uuid 2d6f1773-baff-441e-a96b-6a7cf55f9a83)
+    )
+    (instances
+      (project "picopico"
+        (path "/9401ce1f-46f1-4300-a945-39cfb9852d2b"
+          (reference "R34")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (wire
+    (pts
+      (xy 280.67 347.98)
+      (xy 278.13 347.98)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid ccf316f0-251b-410f-a56e-5d9c1e3ddc79)
+  )
+  (symbol
+    (lib_id "power:+3.3V")
+    (at 278.13 347.98 90)
+    (unit 1)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid c599a8bb-e42e-4fb3-8632-e279501cc45f)
+    (property "Reference" "#PWR106"
+      (at 278.13 347.98 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "Value" "+3.3V"
+      (at 278.13 347.98 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "Footprint" ""
+      (at 278.13 347.98 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "Datasheet" ""
+      (at 278.13 347.98 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (pin "1"
+      (uuid 0fda99fe-49cd-4665-a86b-243a7d1e6c17)
+    )
+    (instances
+      (project "picopico"
+        (path "/9401ce1f-46f1-4300-a945-39cfb9852d2b"
+          (reference "#PWR106")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (wire
+    (pts
+      (xy 288.29 347.98)
+      (xy 290.83 347.98)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid 42bec7ac-3052-4b7b-ad98-e47d42ab1962)
+  )
+  (label "I2C_SCL"
+    (at 290.83 347.98 0)
+    (fields_autoplaced)
+    (effects
+      (font
+        (size 1.27 1.27)
+      )
+      (justify left bottom)
+    )
+    (uuid 9729476b-ea5a-40ce-8e61-5644bd2b33dd)
+  )
+  (polyline
+    (pts
+      (xy 152.4 330.2)
+      (xy 304.8 330.2)
+      (xy 304.8 403.86)
+      (xy 152.4 403.86)
+      (xy 152.4 330.2)
+    )
+    (stroke
+      (width 0)
+      (type dash)
+    )
+    (uuid 7bce64a1-fa71-4277-be19-ccc98f27ca76)
+  )
+  (text "I2C pullups"
+    (at 154.94 335.28 0)
+    (effects
+      (font
+        (size 2.54 2.54)
+        (thickness 0.508)
+        bold
+      )
+      (justify left bottom)
+    )
+    (uuid 93945f52-d234-4b73-8736-92f440beb2dd)
+  )
+  (wire (pts (xy 90.17 347.98) (xy 90.17 351.79))
+    (stroke (width 0) (type default))
+    (uuid fd62a233-beec-4901-b862-606d685aa15b)
+  )
+  (symbol (lib_id "Device:C") (at 90.17 355.6 0) (unit 1)
+    (in_bom yes) (on_board yes) (dnp no)
+    (uuid 774c92b7-68e5-4378-9657-9b5d40eda9e7)
+    (property "Reference" "C15" (at 93.98 354.33 0)
+      (effects (font (size 1.27 1.27)) (justify left))
+    )
+    (property "Value" "22pF" (at 93.98 356.87 0)
+      (effects (font (size 1.27 1.27)) (justify left))
+    )
+    (property "Footprint" "Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder" (at 90.17 355.6 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (property "Datasheet" "~" (at 90.17 355.6 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (property "Manufacturer" "YAGEO" (at 90.17 355.6 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (property "MPN" "CC1206JRNPO9BN220" (at 90.17 355.6 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (property "LCSC" "C327061" (at 90.17 355.6 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (pin "1" (uuid 9315237f-12fa-4624-944f-0464dfbeb3ef))
+    (pin "2" (uuid 946f08fa-e9b7-4f7f-87be-842c8a062f93))
+    (instances
+      (project "picopico"
+        (path "/9401ce1f-46f1-4300-a945-39cfb9852d2b"
+          (reference "C15") (unit 1)
+        )
+      )
+    )
+  )
+  (symbol (lib_id "power:GND") (at 90.17 359.41 0) (unit 1)
+    (in_bom yes) (on_board yes) (dnp no)
+    (uuid 20b2ad72-98b1-4734-a2c8-aa0807818e14)
+    (property "Reference" "#PWR114" (at 90.17 359.41 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (property "Value" "GND" (at 90.17 359.41 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (property "Footprint" "" (at 90.17 359.41 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (property "Datasheet" "" (at 90.17 359.41 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (pin "1" (uuid 7ee37384-dfff-4544-8ccc-a7ffc211aca5))
+    (instances
+      (project "picopico"
+        (path "/9401ce1f-46f1-4300-a945-39cfb9852d2b"
+          (reference "#PWR114") (unit 1)
+        )
+      )
+    )
+  )
   (sheet_instances
     (path "/" (page "1"))
   )

@@ -19,7 +19,7 @@ from pathlib import Path
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.gp import gp_Trsf
 from build123d import (
-    Align, Axis, Box, Circle, Compound, Cylinder, Kind, Plane, Polygon, Pos, Rectangle, RectangleRounded, Rot, SlotCenterToCenter,
+    Align, Axis, Box, Circle, Compound, Cone, Cylinder, Kind, Plane, Polygon, Pos, Rectangle, RectangleRounded, Rot, SlotCenterToCenter,
     SlotOverall, export_step, export_stl, extrude, fillet, loft, offset,
 )
 
@@ -107,7 +107,10 @@ FRONT_BOSS_D = 6.5
 SCREW_CLEARANCE_D = 2.4
 SCREW_HEAD_D = 4.2
 SCREW_LEN = 12.0
-BACK_STANDOFF_D = 6.7
+# the post beside the cell carries only the screw shank, so the holes can sit close to the battery
+BACK_STANDOFF_D = SCREW_CLEARANCE_D + 2 * MIN_WALL
+# the head's pocket gets its own wider collar, down in the floor below the cell, tapering into the post up to the seat
+HEAD_COLLAR_D = 6.7
 # screw heads must land on the flat bottom: a pocket breaking through the curve leaves a knife edge around its rim
 SCREW_HEAD_FLAT_MARGIN = 0.8
 
@@ -125,8 +128,8 @@ AA_LEFT = 2.985
 AA_RIGHT = 2.985
 AA_TOP = 2.83
 AA_H = 35.04
-# 14mm round speaker, 3 thick
-SPEAKER_HEIGHT = 3.0
+# 14mm round speaker; the ones on hand measure 2.0-2.2 thick
+SPEAKER_HEIGHT = 2.2
 # its own foam tape, sticking it to the plate
 SPEAKER_TAPE_T = 0.2
 SPEAKER_HOLE_D = 1.2
@@ -145,7 +148,7 @@ USB_OPENING_H = 7.0
 # through-hole receptacle hanging under the board: center of the opening below the PCB's back face
 USB_CENTER_BELOW_PCB = 1.88
 # the receptacle's courtyard edge may sit this far inside the board edge with its mouth still flush with the wall
-USB_EDGE_TOLERANCE = 0.3
+EDGE_PART_TOLERANCE = 0.3
 
 POWER_SWITCH_BODY_H = 4.7
 POWER_SWITCH_TRAVEL = 2.0
@@ -258,6 +261,21 @@ class Wall(Enum):
 
 
 @dataclass(frozen=True)
+class EdgePart:
+    """A part that comes out through the case wall at the board edge it reaches."""
+    rect: Rect
+    wall: Wall
+
+    @property
+    def centre_along_wall(self) -> float:
+        return self.rect.cy if self.wall in (Wall.LEFT, Wall.RIGHT) else self.rect.cx
+
+    @property
+    def length_along_wall(self) -> float:
+        return self.rect.h if self.wall in (Wall.LEFT, Wall.RIGHT) else self.rect.w
+
+
+@dataclass(frozen=True)
 class Touch:
     outline: Rect
     # where the tail leaves the glass: zero height, on the outline's tail edge
@@ -278,9 +296,8 @@ class Board:
     touch: Touch
     speaker: Point
     speaker_r: float
-    usb: Rect
-    usb_wall: Wall
-    power_knob: Rect
+    usb: EdgePart
+    power_knob: EdgePart
     # rule area for the battery (with its locating ribs) on the back; only low parts may sit in it
     battery: Rect
     battery_connector: Point
@@ -321,16 +338,19 @@ def parse_board(path: Path) -> Board:
     tail_edge = Edge.TOP if tail_box.cy > touch_outline.cy else Edge.BOTTOM
     tail_y = touch_outline.y1 if tail_edge is Edge.TOP else touch_outline.y0
     touch = Touch(touch_outline, Rect(tail_box.cx - TOUCH_TAIL_W / 2, tail_y, tail_box.cx + TOUCH_TAIL_W / 2, tail_y), tail_edge)
-    outline, usb = rect(o), rect(raw["usb"])
-    reaches = {
-        Wall.LEFT: usb.x0 <= outline.x0 + USB_EDGE_TOLERANCE,
-        Wall.RIGHT: usb.x1 >= outline.x1 - USB_EDGE_TOLERANCE,
-        Wall.BOTTOM: usb.y0 <= outline.y0 + USB_EDGE_TOLERANCE,
-        Wall.TOP: usb.y1 >= outline.y1 - USB_EDGE_TOLERANCE,
-    }
-    usb_walls = [wall for wall, reached in reaches.items() if reached]
-    if len(usb_walls) != 1:
-        raise ValueError(f"the USB receptacle must reach exactly one board edge, it reaches {[w.value for w in usb_walls]}")
+    outline = rect(o)
+
+    def edge_part(r: Rect, what: str) -> EdgePart:
+        reaches = {
+            Wall.LEFT: r.x0 <= outline.x0 + EDGE_PART_TOLERANCE,
+            Wall.RIGHT: r.x1 >= outline.x1 - EDGE_PART_TOLERANCE,
+            Wall.BOTTOM: r.y0 <= outline.y0 + EDGE_PART_TOLERANCE,
+            Wall.TOP: r.y1 >= outline.y1 - EDGE_PART_TOLERANCE,
+        }
+        walls = [wall for wall, reached in reaches.items() if reached]
+        if len(walls) != 1:
+            raise ValueError(f"the {what} must reach exactly one board edge, it reaches {[w.value for w in walls]}")
+        return EdgePart(r, walls[0])
     switches = {s["ref"]: Switch(s["ref"], s["kind"], point(s)) for s in raw["switches"]}
     expected = set(DPAD_REFS + FACE_REFS + SMALL_REFS)
     if set(switches) != expected:
@@ -345,9 +365,8 @@ def parse_board(path: Path) -> Board:
         touch=touch,
         speaker=point(raw["speaker"]),
         speaker_r=raw["speaker"]["r"],
-        usb=usb,
-        usb_wall=usb_walls[0],
-        power_knob=rect(raw["power_knob"]),
+        usb=edge_part(rect(raw["usb"]), "USB receptacle"),
+        power_knob=edge_part(rect(raw["power_knob"]), "power switch's knob"),
         battery=rect(raw["battery"]),
         battery_connector=point(raw["battery_connector"]),
         keepouts=[Keepout(k["ref"], k["footprint"], k["side"], rect(k)) for k in raw["keepouts"]],
@@ -381,12 +400,10 @@ def check_front_stack():
 
 def check_clearances(board: Board):
     problems = []
-    # side_openings cuts the power slide switch's opening in the left wall
-    usb_span = (board.usb.cy - USB_OPENING_W / 2, board.usb.cy + USB_OPENING_W / 2)
-    knob = board.power_knob
-    power_half = (knob.h + POWER_SWITCH_TRAVEL + 2 * POWER_SLOT_CLEARANCE) / 2
-    if board.usb_wall is Wall.LEFT and usb_span[0] - MIN_WALL < knob.cy + power_half and knob.cy - power_half < usb_span[1] + MIN_WALL:
-        problems.append("the USB and power switch openings in the left wall leave less than MIN_WALL between them")
+    usb, knob = board.usb, board.power_knob
+    power_half = power_slot_length(knob) / 2
+    if (usb.wall is knob.wall and abs(usb.centre_along_wall - knob.centre_along_wall) < USB_OPENING_W / 2 + power_half + MIN_WALL):
+        problems.append(f"the USB and power switch openings in the {usb.wall.value} wall leave less than MIN_WALL between them")
     battery = board.battery
     cell = battery_cell(board)
     if min(battery.w, battery.h) < BATTERY_W + 2 * BATTERY_MARGIN - 0.01 or max(battery.w, battery.h) < BATTERY_L + 2 * BATTERY_MARGIN - 0.01:
@@ -405,6 +422,8 @@ def check_clearances(board: Board):
                 problems.append(f"back standoff at {ref} hits {k.ref}")
         if circle_hits_rect(hole, BACK_STANDOFF_D / 2, battery):
             problems.append(f"back standoff at {ref} hits the battery area")
+        if circle_hits_rect(hole, head_collar_r_at(cell_bottom_z()), cell):
+            problems.append(f"head collar at {ref} reaches under the cell's bottom face")
     if problems:
         raise ValueError("clearance problems:\n  " + "\n  ".join(problems))
 
@@ -415,6 +434,27 @@ def z_levels():
     back_floor = -(PCB_T + BATTERY_TAPE_T + BATTERY_T + BATTERY_GAP)
     bottom = back_floor - WALL
     return plate_bottom, top, back_floor, bottom
+
+
+def cell_bottom_z():
+    return -(PCB_T + BATTERY_TAPE_T + BATTERY_T)
+
+
+def screw_seat_z():
+    return INSERT_DEPTH - 0.2 - SCREW_LEN
+
+
+def head_collar_r_at(z: float) -> float:
+    """Radius of the collar around a screw head's pocket at height z: full width up to the back floor, then a straight
+    taper that meets the post at the seat, so the band beside the cell stays narrow."""
+    _, _, back_floor, _ = z_levels()
+    seat = screw_seat_z()
+    if z <= back_floor:
+        return HEAD_COLLAR_D / 2
+    if z >= seat:
+        return BACK_STANDOFF_D / 2
+    t = (z - back_floor) / (seat - back_floor)
+    return HEAD_COLLAR_D / 2 + t * (BACK_STANDOFF_D / 2 - HEAD_COLLAR_D / 2)
 
 
 def pillow(w: float, h: float, r: float, z_top: float, straight: float, curve_h: float, inset: float):
@@ -584,25 +624,28 @@ def buttons(board: Board, style: DpadStyle) -> list[Button]:
     return result
 
 
-def side_openings(board: Board, half: Half):
-    """Solids cut from both shells: USB, power slide switch."""
+def power_slot_length(knob: EdgePart) -> float:
+    return knob.length_along_wall + POWER_SWITCH_TRAVEL + 2 * POWER_SLOT_CLEARANCE
+
+
+def wall_opening(board: Board, part: EdgePart, length: float, height: float, z: float):
+    """A box through the wall the part reaches, centred on the part along that wall."""
     o = board.outline
     reach = BOARD_CLEARANCE + WALL + 1.0
+    along = part.centre_along_wall
+    return {
+        Wall.LEFT: Pos(o.x0 - reach / 2, along, z) * Box(reach + 2, length, height),
+        Wall.RIGHT: Pos(o.x1 + reach / 2, along, z) * Box(reach + 2, length, height),
+        Wall.BOTTOM: Pos(along, o.y0 - reach / 2, z) * Box(length, reach + 2, height),
+        Wall.TOP: Pos(along, o.y1 + reach / 2, z) * Box(length, reach + 2, height),
+    }[part.wall]
 
-    usb_z = -PCB_T - USB_CENTER_BELOW_PCB
-    across = Box(reach + 2, USB_OPENING_W, USB_OPENING_H)
-    along = Box(USB_OPENING_W, reach + 2, USB_OPENING_H)
-    usb = {
-        Wall.LEFT: Pos(o.x0 - reach / 2, board.usb.cy, usb_z) * across,
-        Wall.RIGHT: Pos(o.x1 + reach / 2, board.usb.cy, usb_z) * across,
-        Wall.BOTTOM: Pos(board.usb.cx, o.y0 - reach / 2, usb_z) * along,
-        Wall.TOP: Pos(board.usb.cx, o.y1 + reach / 2, usb_z) * along,
-    }[board.usb_wall]
 
-    knob = board.power_knob
-    power_z = -PCB_T - POWER_SWITCH_BODY_H / 2
-    power_len = knob.h + POWER_SWITCH_TRAVEL + 2 * POWER_SLOT_CLEARANCE
-    power = Pos(o.x0 - reach / 2, knob.cy, power_z) * Box(reach + 2, power_len, POWER_KNOB_H + 2 * POWER_SLOT_CLEARANCE)
+def side_openings(board: Board, half: Half):
+    """Solids cut from both shells: USB, power slide switch."""
+    usb = wall_opening(board, board.usb, USB_OPENING_W, USB_OPENING_H, -PCB_T - USB_CENTER_BELOW_PCB)
+    power = wall_opening(board, board.power_knob, power_slot_length(board.power_knob), POWER_KNOB_H + 2 * POWER_SLOT_CLEARANCE,
+                         -PCB_T - POWER_SWITCH_BODY_H / 2)
 
     if half == Half.FRONT:
         return usb + power
@@ -713,7 +756,8 @@ def back_shell(board: Board, back_outer, back_cavity):
         if lo < SCREW_HEAD_D / 2 + SCREW_HEAD_FLAT_MARGIN:
             raise ValueError(f"{ref}: screw head is {lo - SCREW_HEAD_D / 2:.2f}mm from the curve, BACK_EDGE_R {BACK_EDGE_R} is too big")
 
-    seat_z = INSERT_DEPTH - 0.2 - SCREW_LEN
+    seat_z = screw_seat_z()
+    _, _, back_floor, _ = z_levels()
     if seat_z >= -PCB_T or seat_z <= lowest:
         raise ValueError(f"screw length {SCREW_LEN} puts the head seat at z={seat_z:.2f}, outside the back standoff")
     cavity = back_cavity.bounding_box()
@@ -721,8 +765,12 @@ def back_shell(board: Board, back_outer, back_cavity):
         dx, dy = nearest_wall_direction(hole, cavity.max.X, cavity.max.Y, OUTER_CORNER_R - WALL)
         # one round end on the hole, the other far outside, so the post runs straight into the wall
         reach = math.hypot(cavity.size.X, cavity.size.Y)
-        footprint = Pos(hole.x + dx * reach / 2, hole.y + dy * reach / 2) * SlotCenterToCenter(reach, BACK_STANDOFF_D, rotation=math.degrees(math.atan2(dy, dx)))
-        standoff = Pos(0, 0, lowest) * extrude(footprint, -PCB_T - lowest)
+        along = Pos(hole.x + dx * reach / 2, hole.y + dy * reach / 2)
+        angle = math.degrees(math.atan2(dy, dx))
+        standoff = Pos(0, 0, lowest) * extrude(along * SlotCenterToCenter(reach, BACK_STANDOFF_D, rotation=angle), -PCB_T - lowest)
+        standoff += Pos(0, 0, lowest) * extrude(along * SlotCenterToCenter(reach, HEAD_COLLAR_D, rotation=angle), back_floor - lowest)
+        if seat_z > back_floor:
+            standoff += Pos(hole.x, hole.y, back_floor) * Cone(HEAD_COLLAR_D / 2, BACK_STANDOFF_D / 2, seat_z - back_floor, align=(Align.CENTER, Align.CENTER, Align.MIN))
         # clipped to the outer body: near the corners the curved back is lower than the standoff's footprint
         shell += standoff & back_outer
         shell -= Pos(hole.x, hole.y, lowest - 1) * Cylinder(SCREW_CLEARANCE_D / 2, -lowest + 2, align=(Align.CENTER, Align.CENTER, Align.MIN))
@@ -774,7 +822,7 @@ def check_parts_fit(board: Board, front, back):
     bodies.append(("touch panel", front, Pos(t.cx, t.cy, PANEL_TOP) * Box(t.w, t.h, TOUCH_T, align=(Align.CENTER, Align.CENTER, Align.MIN))))
     plate_bottom = z_levels()[0]
     # taped to the plate's underside, hanging toward the board
-    bodies.append(("speaker", front, Pos(board.speaker.x, board.speaker.y, plate_bottom) * Cylinder(board.speaker_r, SPEAKER_HEIGHT, align=(Align.CENTER, Align.CENTER, Align.MAX))))
+    bodies.append(("speaker", front, Pos(board.speaker.x, board.speaker.y, plate_bottom - SPEAKER_TAPE_T) * Cylinder(board.speaker_r, SPEAKER_HEIGHT, align=(Align.CENTER, Align.CENTER, Align.MAX))))
     problems = [f"{name} intersects the {'front' if shell is front else 'back'} shell" for name, shell, body in bodies if (body & shell).volume > 1e-3]
     if problems:
         raise ValueError("part fit problems:\n  " + "\n  ".join(problems))

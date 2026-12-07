@@ -3,19 +3,19 @@
     "GenerationSoftware": {
       "Vendor": "KiCad",
       "Application": "Pcbnew",
-      "Version": "6.0.2+dfsg-1"
+      "Version": "10.0.8-10.0.8~ubuntu24.04.1"
     },
-    "CreationDate": "2023-04-19T23:44:20+02:00"
+    "CreationDate": "2026-12-07T19:14:13+00:00"
   },
   "GeneralSpecs": {
     "ProjectId": {
-      "Name": "picopico",
-      "GUID": "7069636f-7069-4636-9f2e-6b696361645f",
+      "Name": "gerb",
+      "GUID": "67657262-2e6b-4696-9361-645f70636258",
       "Revision": "rev?"
     },
     "Size": {
-      "X": 84.3103,
-      "Y": 52.0812
+      "X": 86.41,
+      "Y": 56.3
     },
     "LayerNumber": 2,
     "BoardThickness": 1.6,
@@ -27,9 +27,9 @@
       "PadToPad": 0.1,
       "PadToTrack": 0.1,
       "TrackToTrack": 0.1,
-      "MinLineWidth": 0.4,
-      "TrackToRegion": 0.5,
-      "RegionToRegion": 0.5
+      "MinLineWidth": 0.2,
+      "TrackToRegion": 0.3,
+      "RegionToRegion": 0.3
     }
   ],
   "FilesAttributes": [
@@ -41,6 +41,11 @@
     {
       "Path": "picopico-B_Cu.gbl",
       "FileFunction": "Copper,L2,Bot",
+      "FilePolarity": "Positive"
+    },
+    {
+      "Path": "picopico-B_Paste.gbp",
+      "FileFunction": "SolderPaste,Bot",
       "FilePolarity": "Positive"
     },
     {

@@ -570,8 +570,8 @@ static bool console_network(char* line) {
         return true;
     }
     if (strcmp(line, "wifi setup") == 0) {
-        network_setup_begin();
-        printf("wifi: join %s and open http://192.168.4.1\n", network_setup_name());
+        NetworkSetup setup = network_setup_begin();
+        printf("wifi: join %s and open http://%s\n", setup.network, setup.page);
         return true;
     }
     if (strcmp(line, "wifi down") == 0) {

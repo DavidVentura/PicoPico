@@ -162,8 +162,16 @@ typedef struct {
 StoreSpace store_space(void);
 // the network the console joins, or NULL when none is set
 const char* store_network_name(void);
-// network setup: the console becomes an access point with this name, serving a page at 192.168.4.1
-const char* store_setup_begin(void);
+// How network setup goes: a phone joins an access point the console makes and opens a page on it, which saves the
+// setup later, or the console asks for it on its own screens, which is over by the time setup begins returns.
+typedef enum { SETUP_FROM_PHONE, SETUP_ON_CONSOLE } SetupWay;
+typedef struct {
+    SetupWay way;
+    // the access point and the page's address, for SETUP_FROM_PHONE
+    const char* network;
+    const char* page;
+} NetworkSetup;
+NetworkSetup store_setup_begin(void);
 bool store_setup_saved(void);
 // turns the radio off, ending a connection or setup
 void store_offline(void);

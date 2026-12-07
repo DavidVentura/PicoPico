@@ -277,11 +277,11 @@ static bool launcher_setup(void) {
     launcher_enter();
     // starting the access point and scanning for the networks to offer takes a few seconds
     launcher_busy("starting wi-fi setup...");
-    const char* network = store_setup_begin();
-    ConsoleLine lines[4] = {console_line("on your phone, join", 6), console_line(network, 7), console_line("and open", 6),
-                            console_line("192.168.4.1", 7)};
+    NetworkSetup setup = store_setup_begin();
     Nav nav = NAV_NONE;
-    while (!wants_to_quit && nav != NAV_BACK && !store_setup_saved()) {
+    while (setup.way == SETUP_FROM_PHONE && !wants_to_quit && nav != NAV_BACK && !store_setup_saved()) {
+        ConsoleLine lines[4] = {console_line("on your phone, join", 6), console_line(setup.network, 7),
+                                console_line("and open", 6), console_line(setup.page, 7)};
         gfx_cls(0);
         console_box(lines, 4, -1);
         launcher_text("x: cancel", 46, 112, 5);
@@ -628,7 +628,7 @@ int16_t launcher_run(const GameId* shown) {
             // installing a game can move the highlighted one down the list, but it stays highlighted; an empty list
             // had none, and no game has the empty id
             GameId was_highlighted = list.count > 0 ? game_id_of(listed_cart(&list, highlighted)) : (GameId){0};
-            assert(cart_catalogue_init());
+            if (!cart_catalogue_init()) abort();
             cart_list_free(&list);
             list = cart_list();
             highlighted = cart_list_find(&list, was_highlighted);

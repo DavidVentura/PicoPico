@@ -105,9 +105,7 @@ FetchResult network_fetch(const char* url, uint32_t limit, HttpBody* out, void (
 
 // The keyboard is the system's own applet, which takes over both screens until it's done; what it gives back is
 // saved as the catalogue.
-void network_setup_begin(void) {
-    network_disconnect();
-    network_state = NETWORK_SETUP;
+static void catalogue_keyboard(void) {
     char url[CATALOGUE_URL_MAX];
     if (!network_catalogue_url(url, sizeof(url))) snprintf(url, sizeof(url), "http://");
     SwkbdState keyboard;
@@ -123,10 +121,13 @@ void network_setup_begin(void) {
     setup_saved = (fclose(f) == 0) && written;
 }
 
-bool network_setup_saved(void) {
-    return network_state == NETWORK_SETUP && setup_saved;
+NetworkSetup network_setup_begin(void) {
+    network_disconnect();
+    network_state = NETWORK_SETUP;
+    catalogue_keyboard();
+    return (NetworkSetup){.way = SETUP_ON_CONSOLE};
 }
 
-const char* network_setup_name(void) {
-    return "the catalogue's address";
+bool network_setup_saved(void) {
+    return network_state == NETWORK_SETUP && setup_saved;
 }

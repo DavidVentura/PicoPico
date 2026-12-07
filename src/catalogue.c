@@ -244,7 +244,8 @@ static FetchResult catalogue_fetch_cart(const StoreCart* cart, HttpBody* body, v
     char file[CART_ID_LEN + 8];
     snprintf(file, sizeof(file), "%s.cart", cart->id);
     char url[CATALOGUE_URL_MAX + STORE_LINK_MAX + 16];
-    assert(catalogue_url(url, sizeof(url), file));
+    // the catalogue's own files came from this url a moment ago
+    if (!catalogue_url(url, sizeof(url), file)) abort();
     return network_fetch(url, CATALOGUE_CART_LIMIT, body, progress);
 }
 

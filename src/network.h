@@ -2,6 +2,7 @@
 #define NETWORK_H
 #include <stdbool.h>
 #include <stdint.h>
+#include "backend.h"
 
 // What the store needs from a console's network: joining the network it was set up for, without blocking, and
 // fetching files from the catalogue. The ESP does it over Wi-Fi (esp/network.c); a PC simulates joining and
@@ -46,8 +47,7 @@ void network_disconnect(void);
 // GETs url, refusing bodies over limit; progress, when given, hears of each chunk
 FetchResult network_fetch(const char* url, uint32_t limit, HttpBody* out, void (*progress)(uint32_t got, uint32_t total));
 // setup: the console becomes an access point a phone joins to pick the network and catalogue
-void network_setup_begin(void);
+NetworkSetup network_setup_begin(void);
 bool network_setup_saved(void);
-const char* network_setup_name(void);
 
 #endif

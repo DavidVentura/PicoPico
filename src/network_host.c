@@ -76,20 +76,17 @@ void network_disconnect(void) {
     host_network_state = NETWORK_OFF;
 }
 
-void network_setup_begin(void) {
+NetworkSetup network_setup_begin(void) {
     network_disconnect();
     host_network_state = NETWORK_SETUP;
     host_setup_started = now();
+    return (NetworkSetup){.way = SETUP_FROM_PHONE, .network = "picopico-setup", .page = "192.168.4.1"};
 }
 
 bool network_setup_saved(void) {
     bool saved = host_network_state == NETWORK_SETUP && now() - host_setup_started >= HOST_SETUP_SAVES_MS;
     host_setup_saved |= saved;
     return saved;
-}
-
-const char* network_setup_name(void) {
-    return "picopico-setup";
 }
 
 typedef struct {

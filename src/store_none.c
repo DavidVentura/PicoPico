@@ -49,7 +49,7 @@ const char* store_network_name(void) {
 }
 
 // settings only offers setup where store_supported says there's a network
-const char* store_setup_begin(void) {
+NetworkSetup store_setup_begin(void) {
     abort();
 }
 

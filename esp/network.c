@@ -352,7 +352,7 @@ static esp_err_t setup_save(httpd_req_t* req) {
 }
 
 // starts setup; network_disconnect ends it
-void network_setup_begin(void) {
+NetworkSetup network_setup_begin(void) {
     network_disconnect();
     network_prepare();
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
@@ -375,12 +375,9 @@ void network_setup_begin(void) {
     const httpd_uri_t save = {.uri = "/save", .method = HTTP_POST, .handler = setup_save};
     ESP_ERROR_CHECK(httpd_register_uri_handler(setup_server, &page));
     ESP_ERROR_CHECK(httpd_register_uri_handler(setup_server, &save));
+    return (NetworkSetup){.way = SETUP_FROM_PHONE, .network = SETUP_NETWORK, .page = "192.168.4.1"};
 }
 
 bool network_setup_saved(void) {
     return setup_saved;
-}
-
-const char* network_setup_name(void) {
-    return SETUP_NETWORK;
 }

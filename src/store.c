@@ -104,9 +104,8 @@ const char* store_network_name(void) {
     return network_credentials(&credentials) ? credentials.ssid : NULL;
 }
 
-const char* store_setup_begin(void) {
-    network_setup_begin();
-    return network_setup_name();
+NetworkSetup store_setup_begin(void) {
+    return network_setup_begin();
 }
 
 bool store_setup_saved(void) {

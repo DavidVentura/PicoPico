@@ -5,6 +5,7 @@
 #include <errno.h>
 #include "network.h"
 #include "backend.h"
+#include "game_stack.h"
 #ifndef ENGINE
 #include "engine.c"
 #endif
@@ -44,7 +45,7 @@ TaskTime task_time(void) {
     return (TaskTime){.wall_us = (uint64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000};
 }
 
-bool init_video()
+static bool video_open(void)
 {
     memset(frontbuffer, 0, sizeof(frontbuffer));
 
@@ -75,7 +76,17 @@ bool init_video()
     return true;
 }
 
-void video_close()
+static void video_open_on_host(void* opened) {
+    *(bool*)opened = video_open();
+}
+
+bool init_video() {
+    bool opened;
+    host_call(video_open_on_host, &opened);
+    return opened;
+}
+
+static void video_close_on_host(void* unused)
 {
     SDL_DestroyRenderer( gRenderer);
     SDL_DestroyWindow( gWindow );
@@ -86,7 +97,11 @@ void video_close()
     SDL_Quit();
 }
 
-void draw_hud() {
+void video_close() {
+    host_call(video_close_on_host, NULL);
+}
+
+static void hud_render(void* unused) {
     for(uint8_t y=0; y<HUD_HEIGHT; y++) {
         for(uint8_t x=0; x<SCREEN_WIDTH; x++){
             uint16_t first_byte_pos = x*2+y*SCREEN_WIDTH*2;
@@ -99,7 +114,11 @@ void draw_hud() {
     }
 }
 
-void gfx_flip() {
+void draw_hud() {
+    host_call(hud_render, NULL);
+}
+
+static void flip_on_host(void* unused) {
     const Presentation shown = presentation_now();
     for(uint8_t y=0; y<SCREEN_HEIGHT; y++)
         for(uint8_t x=0; x<SCREEN_WIDTH; x++){
@@ -108,16 +127,24 @@ void gfx_flip() {
             SDL_SetRenderDrawColor(gRenderer, (color >> 11) << 3, ((color >> 5) & 0x3f) << 2, (color & 0x1f) << 3, 0xFF );
             SDL_RenderDrawPoint(gRenderer, x, y + HUD_HEIGHT);
         }
-    draw_hud();
+    hud_render(NULL);
     SDL_RenderPresent(gRenderer);
     SDL_UpdateWindowSurface( gWindow );
 }
 
-void delay(uint16_t ms) {
-    SDL_Delay(ms);
+void gfx_flip() {
+    host_call(flip_on_host, NULL);
 }
 
-bool handle_input() {
+static void delay_on_host(void* ms) {
+    SDL_Delay(*(const uint16_t*)ms);
+}
+
+void delay(uint16_t ms) {
+    host_call(delay_on_host, &ms);
+}
+
+static bool events_poll(void) {
     memset(buttons_frame, 0, sizeof(buttons_frame));
     while( SDL_PollEvent( &e ) != 0 )
     {
@@ -219,6 +246,17 @@ bool handle_input() {
     }
     return false;
 }
+
+static void input_on_host(void* quit) {
+    *(bool*)quit = events_poll();
+}
+
+bool handle_input() {
+    bool quit;
+    host_call(input_on_host, &quit);
+    return quit;
+}
+
 uint32_t now() {
     struct timeval tv;
     gettimeofday(&tv, NULL);
@@ -232,6 +270,8 @@ void MyAudioCallback(void* userdata, Uint8* stream, int len) {
     fill_buffer((int16_t*)stream, len / sizeof(int16_t));
 }
 
+// The game thread's only use of SDL: it holds the lock itself across its changes to what plays, as the board's game
+// task takes its own sound lock, and the lock is a mutex, nothing deeper.
 void sound_lock() {
     SDL_LockAudioDevice(audio_dev);
 }
@@ -310,11 +350,15 @@ void storage_save_settings(const Settings* settings) {
 // a desktop window has no backlight of its own
 void video_set_brightness(uint8_t level) {}
 
-void audio_set_active(bool active) {
-    SDL_PauseAudioDevice(audio_dev, active ? 0 : 1);
+static void audio_pause_on_host(void* active) {
+    SDL_PauseAudioDevice(audio_dev, *(const bool*)active ? 0 : 1);
 }
 
-bool init_audio() {
+void audio_set_active(bool active) {
+    host_call(audio_pause_on_host, &active);
+}
+
+static bool audio_open(void) {
 
     SDL_AudioSpec want, have;
 
@@ -334,6 +378,16 @@ bool init_audio() {
     // paused until a cart starts; see audio_set_active
     SDL_Delay(0);
     return true;
+}
+
+static void audio_open_on_host(void* opened) {
+    *(bool*)opened = audio_open();
+}
+
+bool init_audio() {
+    bool opened;
+    host_call(audio_open_on_host, &opened);
+    return opened;
 }
 
 uint8_t current_hour() {

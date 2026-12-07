@@ -1,11 +1,13 @@
 #include <pthread.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include "game_stack.h"
 
 // The ESP runs the game in a task with a small stack of its own (esp/hello_world_main.c), which a cart that nests
 // calls too deep runs out of. The host's main thread has megabytes, where such a cart recurses on for ages, and one
@@ -31,6 +33,8 @@
 
 typedef int (*GameMain)(void);
 
+typedef enum { GAME_RUNNING, GAME_ENDED } GameRun;
+
 typedef struct {
     uint8_t* base;
     size_t size;
@@ -38,9 +42,17 @@ typedef struct {
     uintptr_t guard_end;
     GameMain game;
     int result;
+    // the thread that started the game, which does the host calls it asks for while it waits
+    pthread_t host;
+    pthread_mutex_t lock;
+    pthread_cond_t changed;
+    GameRun run;
+    // the call asked of the host thread, NULL when none is waiting
+    HostWork work;
+    void* work_state;
 } GameStack;
 
-static GameStack game_stack;
+static GameStack game_stack = {.lock = PTHREAD_MUTEX_INITIALIZER, .changed = PTHREAD_COND_INITIALIZER};
 static struct sigaction game_stack_previous;
 
 static void game_stack_say(const char* text) {
@@ -107,7 +119,43 @@ static void* game_stack_thread(void* unused) {
     // an allocation nothing reads would be dropped
     __asm__ volatile("" : : "r"(skipped) : "memory");
     game_stack.result = game_stack.game();
+    pthread_mutex_lock(&game_stack.lock);
+    game_stack.run = GAME_ENDED;
+    pthread_cond_broadcast(&game_stack.changed);
+    pthread_mutex_unlock(&game_stack.lock);
     return NULL;
+}
+
+void host_call(HostWork work, void* state) {
+    if (pthread_equal(pthread_self(), game_stack.host)) {
+        fprintf(stderr, "game stack: the host thread asked itself for a host call\n");
+        abort();
+    }
+    pthread_mutex_lock(&game_stack.lock);
+    game_stack.work = work;
+    game_stack.work_state = state;
+    pthread_cond_broadcast(&game_stack.changed);
+    while (game_stack.work != NULL) pthread_cond_wait(&game_stack.changed, &game_stack.lock);
+    pthread_mutex_unlock(&game_stack.lock);
+}
+
+// the host calls the game asks for, one at a time, until it ends
+static void game_stack_serve(void) {
+    pthread_mutex_lock(&game_stack.lock);
+    while (true) {
+        while (game_stack.work == NULL && game_stack.run == GAME_RUNNING) {
+            pthread_cond_wait(&game_stack.changed, &game_stack.lock);
+        }
+        if (game_stack.work == NULL) break;
+        HostWork work = game_stack.work;
+        void* state = game_stack.work_state;
+        pthread_mutex_unlock(&game_stack.lock);
+        work(state);
+        pthread_mutex_lock(&game_stack.lock);
+        game_stack.work = NULL;
+        pthread_cond_broadcast(&game_stack.changed);
+    }
+    pthread_mutex_unlock(&game_stack.lock);
 }
 
 // game's result, from a thread with the game's stack
@@ -120,6 +168,8 @@ static int game_stack_run(GameMain game) {
         abort();
     }
     game_stack.game = game;
+    game_stack.host = pthread_self();
+    game_stack.run = GAME_RUNNING;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     if (pthread_attr_setstack(&attr, game_stack.base, game_stack.size) != 0) {
@@ -132,6 +182,7 @@ static int game_stack_run(GameMain game) {
         fprintf(stderr, "game stack: can't start the game's thread: %s\n", strerror(failed));
         abort();
     }
+    game_stack_serve();
     pthread_join(thread, NULL);
     pthread_attr_destroy(&attr);
     return game_stack.result;

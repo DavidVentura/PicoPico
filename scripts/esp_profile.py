@@ -257,8 +257,9 @@ def build_profile(args):
     out = args.out.resolve()
     source = (build / 'generated' / 'native' / f'{cart}.c').read_text()
     cpu_mhz = parse_cpu_frequency((build / 'config' / 'sdkconfig.h').read_text())
-    inputs = ['lua-but-worse/rt/rt.h', 'lua-but-worse/rt/builtins.h', 'lua-but-worse/rt/cart.h',
-              'lua-but-worse/fix32.h', 'src/console_api.h', 'src/cart_assets.h', 'esp/cart_layout.h', 'scripts/cart_file.py']
+    inputs = ['lua-but-worse/rt/rt.h', 'lua-but-worse/rt/slot_kinds.h', 'lua-but-worse/rt/builtins.h',
+              'lua-but-worse/rt/cart.h', 'lua-but-worse/fix32.h', 'src/console_api.h', 'src/cart_assets.h',
+              'esp/cart_layout.h', 'scripts/cart_file.py']
     data = {name: (ROOT / name).read_bytes() for name in inputs}
     linkers = {name: (build / 'esp-idf' / 'esp' / name).read_bytes() for name in ('cart.ld', 'cart_vector.ld')}
     settings = json.dumps([cart, args.frames, args.warmup_frames, args.nodes, cpu_mhz, args.image])

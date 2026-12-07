@@ -8,10 +8,11 @@ set(LBW_RUNTIME
 set(LBW_INCLUDE_DIRS ${PICOPICO_DIR}/lua-but-worse/rt ${PICOPICO_DIR}/lua-but-worse ${PICOPICO_DIR}/src)
 # every compiler module: a hand-kept list misses new ones, and carts built from a stale compiler go unnoticed
 file(GLOB LBW_COMPILER_MODULES CONFIGURE_DEPENDS ${PICOPICO_DIR}/lua-but-worse/lbw/*.py)
-# the compiler runs the runtime's builtins on constants, so what the runtime computes is in the carts' C too
+# the compiler runs the runtime's builtins on constants, so what the runtime computes is in the carts' C too; every
+# header, as rt.h includes others (slot_kinds.h) that a list of the ones the compiler reads itself would miss
+file(GLOB LBW_RUNTIME_HEADERS CONFIGURE_DEPENDS ${PICOPICO_DIR}/lua-but-worse/rt/*.h)
 set(LBW_COMPILER_DEPS ${LBW_COMPILER_MODULES} ${LBW_RUNTIME} ${PICOPICO_DIR}/lua-but-worse/lbw/evaluate.c
-	${PICOPICO_DIR}/lua-but-worse/rt/rt.h ${PICOPICO_DIR}/lua-but-worse/rt/builtins.h ${PICOPICO_DIR}/lua-but-worse/fix32.h
-	${PICOPICO_DIR}/src/console_api.h)
+	${LBW_RUNTIME_HEADERS} ${PICOPICO_DIR}/lua-but-worse/fix32.h ${PICOPICO_DIR}/src/console_api.h)
 set(GENERATED_DIR ${CMAKE_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${GENERATED_DIR}/generated ${GENERATED_DIR}/native)
 find_program(PYTHON3 python3 REQUIRED)

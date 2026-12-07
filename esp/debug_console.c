@@ -159,6 +159,9 @@ static volatile bool prof_running;
 // what's recorded: everything, or only the next cart's start, before and after which nothing is
 typedef enum { PROF_ALL, PROF_BEFORE_START, PROF_STARTING, PROF_FROZEN } ProfWindow;
 static volatile ProfWindow prof_window;
+// The sampler task, made once when the console starts and woken for each profile: by the time a cart runs, the
+// runtime may have taken every block of internal RAM that a task's stack needs.
+static TaskHandle_t prof_sampler;
 // the task that stopped the sampler, waiting for its last samples
 static TaskHandle_t prof_stopper;
 static uint32_t prof_samples, prof_lost;
@@ -302,21 +305,24 @@ static void prof_stack_drain() {
 }
 
 static void prof_task(void* arg) {
-    while (prof_running) {
-        for (int i = 0; i < 200 && (prof_window == PROF_ALL || prof_window == PROF_STARTING); i++) {
-            prof_record(DPORT_REG_READ(DPORT_APP_CPU_RECORD_PDEBUGPC_REG), native_cart_generation);
-            prof_samples++;
-            esp_rom_delay_us(50);
+    while (true) {
+        // prof_start's go
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        while (prof_running) {
+            for (int i = 0; i < 200 && (prof_window == PROF_ALL || prof_window == PROF_STARTING); i++) {
+                prof_record(DPORT_REG_READ(DPORT_APP_CPU_RECORD_PDEBUGPC_REG), native_cart_generation);
+                prof_samples++;
+                esp_rom_delay_us(50);
+            }
+            prof_stack_drain();
+            prof_note_cart();
+            // the other tasks on this core, and its idle task, get their turn
+            vTaskDelay(1);
         }
+        // prof_stop has taken the interrupt off the game core by now
         prof_stack_drain();
-        prof_note_cart();
-        // the other tasks on this core, and its idle task, get their turn
-        vTaskDelay(1);
+        xTaskNotifyGive(prof_stopper);
     }
-    // prof_stop has taken the interrupt off the game core by now
-    prof_stack_drain();
-    xTaskNotifyGive(prof_stopper);
-    vTaskDelete(NULL);
 }
 
 
@@ -407,7 +413,7 @@ static void prof_start() {
     prof_stack_rng = esp_cpu_get_cycle_count() | 1;
     DPORT_REG_SET_BIT(DPORT_APP_CPU_RECORD_CTRL_REG, DPORT_APP_CPU_PDEBUG_ENABLE | DPORT_APP_CPU_RECORD_ENABLE);
     prof_running = true;
-    xTaskCreatePinnedToCore(prof_task, "prof", 2048, NULL, 1, NULL, SYSTEM_CORE);
+    xTaskNotifyGive(prof_sampler);
     ESP_ERROR_CHECK(esp_ipc_call_blocking(GAME_CORE, prof_stack_attach, NULL));
 }
 
@@ -810,6 +816,8 @@ void debug_console_start() {
     // operations, which turn the flash cache off, don't hold it off: at 921600 baud the UART's 128-byte FIFO
     // overflows within 1.4 ms, and a cart sent while the menu reads a label from flash would lose bytes.
     ESP_ERROR_CHECK(uart_driver_install(CONSOLE_UART, 8192, 0, 0, NULL, ESP_INTR_FLAG_IRAM));
+    // before the console, which wakes it
+    if (xTaskCreatePinnedToCore(prof_task, "prof", 2048, NULL, 1, &prof_sampler, SYSTEM_CORE) != pdPASS) abort();
     // downloads run here, and the HTTP client and the catalogue's parser need the room
     xTaskCreatePinnedToCore(console_task, "console", 6144, NULL, 1, NULL, SYSTEM_CORE);
 }

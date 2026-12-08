@@ -52,8 +52,8 @@ TaskTime task_time(void) {
 bool init_platform() {
     // a New 3DS runs at 804 MHz with its L2 cache once asked to; an old one stays at 268 MHz
     osSetSpeedupEnable(true);
-    // the backlight and the battery
-    return R_SUCCEEDED(gspLcdInit()) && R_SUCCEEDED(ptmuInit());
+    // the battery
+    return R_SUCCEEDED(ptmuInit());
 }
 
 bool init_video() {
@@ -224,23 +224,62 @@ bool init_audio() {
 // setting, so it's put back as it was when the console quits.
 #define BACKLIGHT_DARKEST 0x10
 #define BACKLIGHT_BRIGHTEST 0xAC
-static u32 system_brightness[2];
+
+typedef struct {
+    u32 top, bottom;
+} Backlight;
+
+static Backlight system_backlight;
+static Backlight shown_backlight;
 static bool brightness_changed;
+static aptHookCookie backlight_cookie;
+
+_Noreturn static void stop_saying(const char* fmt, ...);
+
+// gsp::Lcd is opened for each change rather than held: the HOME Menu hangs the whole console coming up over an
+// application that holds a session to it
+static void backlight_session_open(void) {
+    Result result = gspLcdInit();
+    if (R_FAILED(result)) stop_saying("can't set the backlight: gsp::Lcd won't open (%08lx)", result);
+}
+
+static Backlight backlight_read(void) {
+    backlight_session_open();
+    Backlight read;
+    GSPLCD_GetBrightness(GSPLCD_SCREEN_TOP, &read.top);
+    GSPLCD_GetBrightness(GSPLCD_SCREEN_BOTTOM, &read.bottom);
+    gspLcdExit();
+    return read;
+}
+
+static void backlight_write(Backlight backlight) {
+    backlight_session_open();
+    GSPLCD_SetBrightnessRaw(GSPLCD_SCREEN_TOP, backlight.top);
+    GSPLCD_SetBrightnessRaw(GSPLCD_SCREEN_BOTTOM, backlight.bottom);
+    gspLcdExit();
+}
+
+// the HOME Menu is shown at the system's brightness, as after quitting, and the game comes back at its own
+static void backlight_apt_hook(APT_HookType hook, void* unused) {
+    if (hook == APTHOOK_ONSUSPEND) backlight_write(system_backlight);
+    if (hook == APTHOOK_ONRESTORE) backlight_write(shown_backlight);
+}
 
 void video_set_brightness(uint8_t level) {
     if (!brightness_changed) {
-        GSPLCD_GetBrightness(GSPLCD_SCREEN_TOP, &system_brightness[0]);
-        GSPLCD_GetBrightness(GSPLCD_SCREEN_BOTTOM, &system_brightness[1]);
-        brightness_changed = true;
+        system_backlight = backlight_read();
+        aptHook(&backlight_cookie, backlight_apt_hook, NULL);
     }
+    brightness_changed = true;
     u32 raw = BACKLIGHT_DARKEST + (BACKLIGHT_BRIGHTEST - BACKLIGHT_DARKEST) * level / SETTING_LEVEL_MAX;
-    GSPLCD_SetBrightnessRaw(GSPLCD_SCREEN_BOTH, raw);
+    shown_backlight = (Backlight){raw, raw};
+    backlight_write(shown_backlight);
 }
 
 static void brightness_restore(void) {
     if (!brightness_changed) return;
-    GSPLCD_SetBrightnessRaw(GSPLCD_SCREEN_TOP, system_brightness[0]);
-    GSPLCD_SetBrightnessRaw(GSPLCD_SCREEN_BOTTOM, system_brightness[1]);
+    aptUnhook(&backlight_cookie);
+    backlight_write(system_backlight);
 }
 
 static bool directory_make(const char* path) {
@@ -397,5 +436,4 @@ static void threeds_shutdown(void) {
     ndspExit();
     brightness_restore();
     ptmuExit();
-    gspLcdExit();
 }

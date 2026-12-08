@@ -4,10 +4,26 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-# the windows esp/cart_layout.h maps carts and the firmware's vector page into
-CART_VECTOR = (0x40380000, 0x40390000)
-CART_TEXT = (0x40390000, 0x40400000)
-ROM_END = 0x40070000
+from cart_windows import CartWindows, build_target, cart_windows
+
+# where each chip's mask ROM ends, as its soc.h has SOC_IROM_MASK_HIGH
+ROM_END = {"esp32": 0x40070000, "esp32s3": 0x40060000}
+
+
+@dataclass(frozen=True)
+class AddressMap:
+    """Where a chip runs what: its ROM up to rom_end, and the windows carts and the firmware's vector page are mapped
+    into (esp/cart_windows.h)."""
+    windows: CartWindows
+    rom_end: int
+
+    @classmethod
+    def of_target(cls, target: str) -> "AddressMap":
+        return cls(cart_windows(target), ROM_END[target])
+
+    @classmethod
+    def of_build(cls, build: Path) -> "AddressMap":
+        return cls.of_target(build_target(build))
 
 
 class Symbols:
@@ -34,12 +50,12 @@ class MappedCart:
     base: int
 
 
-def function_at(pc: int, firmware: Symbols, cart: MappedCart | None) -> str:
-    if CART_TEXT[0] <= pc < CART_TEXT[1]:
+def function_at(pc: int, addresses: AddressMap, firmware: Symbols, cart: MappedCart | None) -> str:
+    if addresses.windows.in_text(pc):
         return f"cart:{cart.symbols.name(pc - cart.base)}" if cart else "cart:?"
-    if CART_VECTOR[0] <= pc < CART_VECTOR[1]:
+    if addresses.windows.in_vector(pc):
         return "vector stubs"
-    if pc < ROM_END:
+    if pc < addresses.rom_end:
         return f"ROM:{firmware.name(pc)}"
     return firmware.name(pc)
 
@@ -49,9 +65,10 @@ def function_at(pc: int, firmware: Symbols, cart: MappedCart | None) -> str:
 SampledPc = tuple[int, int]
 
 
-def by_function(samples: dict[SampledPc, int], firmware: Symbols, carts: dict[int, MappedCart]) -> dict[str, int]:
+def by_function(samples: dict[SampledPc, int], addresses: AddressMap, firmware: Symbols,
+                carts: dict[int, MappedCart]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for (pc, generation), count in samples.items():
-        name = function_at(pc, firmware, carts.get(generation))
+        name = function_at(pc, addresses, firmware, carts.get(generation))
         counts[name] = counts.get(name, 0) + count
     return counts

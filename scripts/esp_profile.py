@@ -9,6 +9,8 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from cart_windows import build_target
+
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = Path(__file__).with_name('esp_profile_runtime.h')
 BOUNDARIES = (
@@ -257,9 +259,10 @@ def build_profile(args):
     out = args.out.resolve()
     source = (build / 'generated' / 'native' / f'{cart}.c').read_text()
     cpu_mhz = parse_cpu_frequency((build / 'config' / 'sdkconfig.h').read_text())
+    target = build_target(build)
     inputs = ['lua-but-worse/rt/rt.h', 'lua-but-worse/rt/slot_kinds.h', 'lua-but-worse/rt/builtins.h',
               'lua-but-worse/rt/cart.h', 'lua-but-worse/fix32.h', 'src/console_api.h', 'src/cart_assets.h',
-              'esp/cart_layout.h', 'scripts/cart_file.py']
+              'esp/cart_layout.h', f'esp/cart_windows_{target}.h', 'scripts/cart_file.py', 'scripts/cart_windows.py']
     data = {name: (ROOT / name).read_bytes() for name in inputs}
     linkers = {name: (build / 'esp-idf' / 'esp' / name).read_bytes() for name in ('cart.ld', 'cart_vector.ld')}
     settings = json.dumps([cart, args.frames, args.warmup_frames, args.nodes, cpu_mhz, args.image])
@@ -279,15 +282,17 @@ def build_profile(args):
         (out / name).write_bytes(contents)
     (out / 'original.c').write_text(source)
     (out / 'profile.c').write_text(instrumented)
-    compiler = 'xtensa-esp32-elf-gcc'
+    toolchain = f'xtensa-{target}-elf'
+    compiler = f'{toolchain}-gcc'
     commands = [
         [compiler, '-std=gnu11', '-Os', '-g', '-ffunction-sections', '-fdata-sections', '-finstrument-functions',
          '-finstrument-functions-exclude-file-list=/rt/,fix32.h', '-Ilua-but-worse/rt', '-Ilua-but-worse', '-Isrc', '-I.', '-c', 'profile.c', '-o', 'profile.o'],
         [compiler, '-nostdlib', '-nostartfiles', '-Wl,--gc-sections', '-Wl,--emit-relocs', '-Wl,-L,.', '-Wl,-T,cart.ld', 'profile.o', '-o', 'profile.elf'],
-        ['xtensa-esp32-elf-objcopy', '-O', 'binary', 'profile.elf', 'profile.bin'],
-        ['xtensa-esp32-elf-objcopy', '--strip-debug', 'profile.elf', 'profile-pack.elf'],
-        ['python3', 'scripts/cart_file.py', '--elf', 'profile-pack.elf', '--image', 'profile.bin', '--out', f'{cart}_prof.cart'],
-        ['xtensa-esp32-elf-size', 'profile.elf'],
+        [f'{toolchain}-objcopy', '-O', 'binary', 'profile.elf', 'profile.bin'],
+        [f'{toolchain}-objcopy', '--strip-debug', 'profile.elf', 'profile-pack.elf'],
+        ['python3', 'scripts/cart_file.py', '--target', target, '--elf', 'profile-pack.elf', '--image', 'profile.bin',
+         '--out', f'{cart}_prof.cart'],
+        [f'{toolchain}-size', 'profile.elf'],
     ]
     runner = 'import subprocess\ncommands = ' + repr(commands) + '\nfor command in commands:\n    subprocess.run(command, check=True)\n'
     (out / 'compile_profile.py').write_text(runner)

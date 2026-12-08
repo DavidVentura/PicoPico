@@ -9,6 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import crash_report  # noqa: E402
+from cart_windows import cart_windows  # noqa: E402
 from crash_report import (  # noqa: E402
     BacktraceEnd, CartElfMissing, CartSymbols, CrashCart, CrashFrame, CrashParseError, Lookup, addr2line_command, build_cart_elf,
     lookup, parse_crash, report_lines)
@@ -64,15 +65,26 @@ class Lookups(unittest.TestCase):
         cart_elf = build_cart_elf(build, record.cart)
         self.assertEqual(cart_elf, build / "esp-idf" / "esp" / "ghostwave.elf")
         cart = CartSymbols(record.cart, cart_elf)
-        self.assertEqual(lookup(0x400d7ef8, firmware, cart), Lookup(firmware, 0x400d7ef8))
-        self.assertEqual(lookup(0x4039bbc9, firmware, cart), Lookup(cart_elf, 0x40390bc9))
-        self.assertIsNone(lookup(0x40380010, firmware, cart))
-        self.assertIsNone(lookup(0x4039bbc9, firmware, None))
+        windows = cart_windows("esp32")
+        self.assertEqual(lookup(0x400d7ef8, windows, firmware, cart), Lookup(firmware, 0x400d7ef8))
+        self.assertEqual(lookup(0x4039bbc9, windows, firmware, cart), Lookup(cart_elf, 0x40390bc9))
+        self.assertIsNone(lookup(0x40380010, windows, firmware, cart))
+        self.assertIsNone(lookup(0x4039bbc9, windows, firmware, None))
+
+    def test_the_esp32s3_windows(self):
+        record = parse_crash(RECORD)
+        firmware = Path("build") / "my_project.elf"
+        cart = CartSymbols(record.cart, Path("ghostwave.elf"))
+        windows = cart_windows("esp32s3")
+        self.assertEqual(lookup(0x43f9bbc9, windows, firmware, cart), Lookup(cart.elf, 0x43f90bc9))
+        self.assertIsNone(lookup(0x43f80010, windows, firmware, cart))
+        self.assertEqual(lookup(0x4039bbc9, windows, firmware, cart), Lookup(firmware, 0x4039bbc9))
 
     def test_a_cart_installed_from_another_build(self):
         with tempfile.TemporaryDirectory() as d:
             build = Path(d) / "build"
-            build.mkdir()
+            (build / "config").mkdir(parents=True)
+            (build / "config" / "sdkconfig.h").write_text('#define CONFIG_IDF_TARGET "esp32"\n')
             firmware = build / "my_project.elf"
             firmware.write_bytes(b"firmware")
             record = dataclasses.replace(parse_crash(RECORD), elf_sha=hashlib.sha256(b"firmware").hexdigest()[:16])

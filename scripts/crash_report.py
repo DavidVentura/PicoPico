@@ -20,7 +20,7 @@ from enum import Enum
 from pathlib import Path
 
 from esp_build import IDF_IMAGE
-from profile_symbols import CART_TEXT, CART_VECTOR
+from cart_windows import CartWindows, build_target, cart_windows
 
 XTENSA_ADDR2LINE = "xtensa-esp32-elf-addr2line"
 
@@ -143,14 +143,14 @@ def build_cart_elf(build: Path, cart: CrashCart) -> Path:
     return build / "esp-idf" / "esp" / f"{cart.id}.elf"
 
 
-def lookup(pc: int, firmware: Path, cart: CartSymbols | None) -> Lookup | None:
+def lookup(pc: int, windows: CartWindows, firmware: Path, cart: CartSymbols | None) -> Lookup | None:
     """None for the cart vector's stubs, which have no source, and for cart addresses with no cart recorded."""
-    if CART_TEXT[0] <= pc < CART_TEXT[1]:
+    if windows.in_text(pc):
         if cart is None:
             return None
         # each cart's ELF is linked at the start of its window, and the cart ran this far into it
         return Lookup(cart.elf, pc - cart.cart.page_offset)
-    if CART_VECTOR[0] <= pc < CART_VECTOR[1]:
+    if windows.in_vector(pc):
         return None
     return Lookup(firmware, pc)
 
@@ -192,7 +192,8 @@ def report_lines(record: CrashRecord, build: Path, cart_elf: Path | None) -> lis
         if not cart.elf.is_file():
             raise CartElfMissing(f"{cart.elf} doesn't exist, so the cart was installed from another build: give that "
                                  f"build's ELF for it with --cart-elf")
-    lookups = [lookup(f.pc, firmware, cart) for f in record.backtrace]
+    windows = cart_windows(build_target(build))
+    lookups = [lookup(f.pc, windows, firmware, cart) for f in record.backtrace]
     names: dict[tuple[Path, int], str] = {}
     for elf in {l.elf for l in lookups if l is not None}:
         addrs = sorted({l.addr for l in lookups if l is not None and l.elf == elf})
@@ -203,7 +204,7 @@ def report_lines(record: CrashRecord, build: Path, cart_elf: Path | None) -> lis
         out.append(f"  cart {cart.cart.id}, {cart.cart.ticks / 60:.2f}s into its time(), symbols from {cart.elf}")
     out.append(f"  pc {record.regs['pc']:08x} excvaddr {record.regs['excvaddr']:08x} exccause {record.regs['exccause']}")
     for frame, where in zip(record.backtrace, lookups):
-        name = "cart vector stub" if where is None and CART_VECTOR[0] <= frame.pc < CART_VECTOR[1] else \
+        name = "cart vector stub" if where is None and windows.in_vector(frame.pc) else \
             "a cart, none recorded" if where is None else names[(where.elf, where.addr)]
         prefix = f"cart:{record.cart.id} " if where is not None and where.elf != firmware else ""
         out.append(f"  {frame.pc:08x}  {prefix}{name}")

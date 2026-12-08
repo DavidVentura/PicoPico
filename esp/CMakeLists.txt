@@ -1,4 +1,6 @@
-set(requires esp_timer esp_psram driver esp_driver_i2s esp_driver_spi esp_driver_gpio esp_driver_uart esp_driver_ledc esp_wifi esp_netif esp_event lwip esp_http_server spi_flash log esp_mm esp_partition hal heap nvs_flash esp_app_format)
+# esp_driver_usb_serial_jtag for the debug console when the chip's own USB port is ESP-IDF's console
+# (esp/debug_console.c); on a chip without one it builds nothing
+set(requires esp_timer esp_psram driver esp_driver_i2s esp_driver_spi esp_driver_gpio esp_driver_uart esp_driver_ledc esp_driver_usb_serial_jtag esp_wifi esp_netif esp_event lwip esp_http_server spi_flash log esp_mm esp_partition hal heap nvs_flash esp_app_format)
 if(CMAKE_BUILD_EARLY_EXPANSION)
     # IDF first evaluates this file in script mode only to collect requirements; custom commands aren't allowed there
     idf_component_register(REQUIRES ${requires})
@@ -22,10 +24,12 @@ endif()
 cart_games(esp_carts ${games_plan} ${ESP_GAMES} ${ESP_CARTS} ${EXTRA_CARTS})
 
 file(GLOB cart_headers ${PICOPICO_DIR}/lua-but-worse/rt/*.h ${PICOPICO_DIR}/src/console_api.h)
+# carts are linked for the chip's own windows and carry its ABI
+idf_build_get_property(target IDF_TARGET)
 set(cart_vector_asm ${CMAKE_CURRENT_BINARY_DIR}/cart_vector.S)
 set(cart_vector_ld ${CMAKE_CURRENT_BINARY_DIR}/cart_vector.ld)
 add_custom_command(OUTPUT ${cart_vector_asm} ${cart_vector_ld}
-    COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/cart_vector.py --asm ${cart_vector_asm} --ld ${cart_vector_ld}
+    COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/cart_vector.py --asm ${cart_vector_asm} --ld ${cart_vector_ld} --target ${target}
     DEPENDS ${PICOPICO_DIR}/scripts/cart_vector.py ${cart_headers}
     VERBATIM)
 
@@ -40,9 +44,13 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-u cart_vector")
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
 
 set(cart_ld ${CMAKE_CURRENT_BINARY_DIR}/cart.ld)
+# sdkconfig.h names the chip, whose windows cart_windows.h picks
+idf_build_get_property(config_dir CONFIG_DIR)
+file(GLOB cart_windows_headers ${CMAKE_CURRENT_LIST_DIR}/cart_windows*.h)
 add_custom_command(OUTPUT ${cart_ld}
-    COMMAND ${CMAKE_C_COMPILER} -E -P -x c -undef -I${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/cart.ld.in -o ${cart_ld}
-    DEPENDS ${CMAKE_CURRENT_LIST_DIR}/cart.ld.in ${CMAKE_CURRENT_LIST_DIR}/cart_layout.h
+    COMMAND ${CMAKE_C_COMPILER} -E -P -x c -undef -I${CMAKE_CURRENT_LIST_DIR} -I${config_dir} ${CMAKE_CURRENT_LIST_DIR}/cart.ld.in -o ${cart_ld}
+    DEPENDS ${CMAKE_CURRENT_LIST_DIR}/cart.ld.in ${CMAKE_CURRENT_LIST_DIR}/cart_layout.h ${cart_windows_headers}
+        ${config_dir}/sdkconfig.h
     VERBATIM)
 
 string(REPLACE "-elf-gcc" "-elf-objcopy" cart_objcopy ${CMAKE_C_COMPILER})
@@ -67,8 +75,10 @@ foreach(cart ${esp_carts})
         COMMAND ${CMAKE_C_COMPILER} -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--orphan-handling=error
                 -Wl,--emit-relocs -Wl,-L,${CMAKE_CURRENT_BINARY_DIR} -Wl,-T,${cart_ld} ${cart_obj} -o ${cart_elf}
         COMMAND ${cart_objcopy} -O binary ${cart_elf} ${cart_image}
-        COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/cart_file.py --elf ${cart_elf} --image ${cart_image} --out ${cart_file}
+        COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/cart_file.py --target ${target} --elf ${cart_elf} --image ${cart_image}
+                --out ${cart_file}
         DEPENDS ${cart_obj} ${cart_ld} ${cart_vector_ld} ${PICOPICO_DIR}/scripts/cart_file.py
+                ${PICOPICO_DIR}/scripts/cart_windows.py ${cart_windows_headers}
         VERBATIM)
     list(APPEND cart_files ${cart_file})
 endforeach()

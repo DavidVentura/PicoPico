@@ -17,8 +17,12 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from esp_build import IDF_IMAGE
+from esp_build import IDF_IMAGE, build_directory
 from serve_carts import layout_constant
+
+# the v2 board's chip: the bench resets and talks to its console through the board's USB serial chip at
+# /dev/ttyUSB0, which the v3 board doesn't have
+TARGET = "esp32"
 
 
 @dataclass(frozen=True)
@@ -128,8 +132,9 @@ def spread(values: list[float]) -> Spread:
 
 def flash(variant: Path):
     result = subprocess.run(["docker", "run", "--rm", "--device=/dev/ttyUSB0", "-v", f"{variant / 'project'}:/project",
-                             "-w", "/project", IDF_IMAGE, "esptool.py", "--chip", "esp32", "-p", "/dev/ttyUSB0", "-b",
-                             "921600", "write_flash", "0x10000", "build/my_project.bin"], capture_output=True, text=True)
+                             "-w", "/project", IDF_IMAGE, "esptool.py", "--chip", TARGET, "-p", "/dev/ttyUSB0", "-b",
+                             "921600", "write_flash", "0x10000", str(build_directory(Path("/project"), TARGET) / "my_project.bin")],
+                            capture_output=True, text=True)
     if "Hash of data verified" not in result.stdout:
         raise SystemExit(f"bench_board: flashing {variant} failed\n{result.stdout[-2000:]}{result.stderr[-2000:]}")
 
@@ -151,7 +156,8 @@ def wait_ready():
 
 def install(variant: Path, game: str):
     from install_game import game_carts, install_over_serial
-    install_over_serial("/dev/ttyUSB0", game, game_carts(variant / "project" / "build", game, layout_constant("CART_MAGIC")))
+    install_over_serial("/dev/ttyUSB0", game, game_carts(build_directory(variant / "project", TARGET), game,
+                                                         layout_constant("CART_MAGIC")))
 
 
 def play(scenario: Scenario) -> list[str]:

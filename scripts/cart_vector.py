@@ -1,7 +1,7 @@
 """Generates the console's cart vector: the firmware's assembly for it, and the symbols carts link against.
 
 Both come from the same ordered list, so a stub's offset is the ABI between firmware and carts; the ABI hash
-lets the loader refuse a cart linked against a different list.
+lets the loader refuse a cart linked against a different list, or for another chip's windows (esp/cart_windows.h).
 
 Consoles that load carts into RAM (scripts/cart_file.py --loaded) instead get a table of the same functions'
 addresses, which a cart's imports index; their hash also names the machine, so a cart for one never passes for
@@ -108,6 +108,16 @@ def rt_abi() -> int:
     return int(found.group(1))
 
 
+# The ESP32's carts came first, so their hash names no chip and stays the one carts installed on its consoles carry.
+FIRST_FLASH_TARGET = "esp32"
+
+
+def flash_machine(target: str) -> str | None:
+    """What an ESP chip's vector hashes in besides its list: the chip, so a cart linked for another one's windows
+    is refused."""
+    return None if target == FIRST_FLASH_TARGET else target
+
+
 def abi_hash(syms: list[str], machine: str | None) -> int:
     text = "\n".join(syms + [f"RT_ABI {rt_abi()}"])
     text = text if machine is None else text + "\n" + machine
@@ -127,8 +137,9 @@ def imports_c(syms: list[str], abi: int) -> str:
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--asm", type=Path, help="the ESP's vector, with --ld")
+    p.add_argument("--asm", type=Path, help="the ESP's vector, with --ld and --target")
     p.add_argument("--ld", type=Path)
+    p.add_argument("--target", help="the ESP chip, as ESP-IDF names it (esp32, esp32s3)")
     p.add_argument("--imports", type=Path, help="a RAM-loading console's import table, with --machine")
     p.add_argument("--machine", help="the machine its carts are built for, as cart_file.py --loaded reads their ELF")
     p.add_argument("--abi-out", type=Path, help="also write the ABI hash here, as 8 hex digits")
@@ -141,9 +152,9 @@ def main():
         abi = abi_hash(syms, args.machine)
         args.imports.write_text(imports_c(syms, abi))
     else:
-        if not (args.asm and args.ld):
-            p.error("give --asm and --ld, or --imports")
-        abi = abi_hash(syms, None)
+        if not (args.asm and args.ld and args.target):
+            p.error("give --asm, --ld and --target, or --imports")
+        abi = abi_hash(syms, flash_machine(args.target))
         args.asm.write_text(vector_asm(syms, abi))
         args.ld.write_text(vector_ld(syms, abi))
     if args.abi_out:

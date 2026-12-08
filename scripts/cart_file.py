@@ -37,7 +37,7 @@ from pathlib import Path
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
 
-PICOPICO = Path(__file__).resolve().parent.parent
+from cart_windows import CartWindows, cart_windows
 
 R_XTENSA_32 = 1
 R_XTENSA_SLOT0_OP = 20
@@ -46,17 +46,7 @@ RELOC_MAGIC = 0x324C4552  # "REL2"
 HEADER_ADDRESS_WORDS = (16, 20)
 
 
-def layout_constant(name: str) -> int:
-    header = (PICOPICO / "esp" / "cart_layout.h").read_text()
-    return int(re.search(rf"#define {name} (0x[0-9A-Fa-f]+|\d+)", header).group(1), 0)
-
-
-def vector_address(value: int) -> bool:
-    vector = layout_constant("CART_VECTOR_VADDR")
-    return vector <= value < vector + layout_constant("CART_PAGE_SIZE")
-
-
-def call8_target(image: bytes, offset: int) -> int | None:
+def call8_target(image: bytes, offset: int, windows: CartWindows) -> int | None:
     """Where the call8 at this image offset goes, if it is one."""
     insn = image[offset] | image[offset + 1] << 8 | image[offset + 2] << 16
     # CALLN: op0 5, n 2 is call8; an 18-bit signed word displacement from the next word after the call
@@ -65,28 +55,26 @@ def call8_target(image: bytes, offset: int) -> int | None:
     displacement = insn >> 6
     if displacement & 0x20000:
         displacement -= 0x40000
-    pc = layout_constant("CART_TEXT_VADDR") + offset
+    pc = windows.text + offset
     return (pc & ~3) + (displacement << 2) + 4
 
 
-def own_address(value: int) -> bool:
-    """Whether an address is in the cart's own windows, which move with it."""
-    text, rodata = layout_constant("CART_TEXT_VADDR"), layout_constant("CART_RODATA_VADDR")
-    return text <= value < text + layout_constant("CART_TEXT_MAX") or \
-        rodata <= value < rodata + layout_constant("CART_RODATA_MAX")
-
-
-def image_offset(elf: ELFFile, vaddr: int) -> int:
+def image_offset(elf: ELFFile, vaddr: int, windows: CartWindows) -> int:
     """Where in the image the byte at vaddr is: segments load at one address and run at another."""
-    base = layout_constant("CART_TEXT_VADDR")
+    base = windows.text
     for segment in elf.iter_segments(type="PT_LOAD"):
         if segment["p_vaddr"] <= vaddr < segment["p_vaddr"] + segment["p_filesz"]:
             return segment["p_paddr"] + (vaddr - segment["p_vaddr"]) - base
     raise ValueError(f"0x{vaddr:08x} isn't in the image")
 
 
-def relocations(elf: ELFFile, image: bytes) -> tuple[list[int], list[int]]:
+def relocations(elf: ELFFile, image: bytes, windows: CartWindows) -> tuple[list[int], list[int]]:
     """Image offsets of the address words, and of the call8s into the vector."""
+
+    def own_address(value: int) -> bool:
+        """Whether an address is in the cart's own windows, which move with it."""
+        return windows.in_text(value) or windows.in_rodata(value)
+
     offsets = set(HEADER_ADDRESS_WORDS)
     calls = set()
     for section in elf.iter_sections():
@@ -94,16 +82,16 @@ def relocations(elf: ELFFile, image: bytes) -> tuple[list[int], list[int]]:
             continue
         for reloc in section.iter_relocations():
             if reloc["r_info_type"] == R_XTENSA_SLOT0_OP:
-                offset = image_offset(elf, reloc["r_offset"])
-                target = call8_target(image, offset)
-                if target is not None and vector_address(target):
+                offset = image_offset(elf, reloc["r_offset"], windows)
+                target = call8_target(image, offset, windows)
+                if target is not None and windows.in_vector(target):
                     calls.add(offset)
                 continue
             if reloc["r_info_type"] != R_XTENSA_32:
                 continue
             # The relocation says the word is an address; the word itself says whose. Its symbol and addend
             # can't: --emit-relocs keeps the addends of strings in merged sections, which the linker moved.
-            offset = image_offset(elf, reloc["r_offset"])
+            offset = image_offset(elf, reloc["r_offset"], windows)
             if own_address(struct.unpack_from("<I", image, offset)[0]):
                 offsets.add(offset)
     for offset in HEADER_ADDRESS_WORDS:
@@ -202,6 +190,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--elf", type=Path, required=True, help="the cart linked with --emit-relocs, or the shared object")
     p.add_argument("--image", type=Path, help="its raw image, from objcopy -O binary (not for --loaded)")
+    p.add_argument("--target", help="the ESP chip whose windows the cart is linked for (not for --loaded)")
     p.add_argument("--loaded", action="store_true", help="a cart for a console that loads carts into RAM")
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
@@ -209,9 +198,11 @@ def main():
         with args.elf.open("rb") as f:
             args.out.write_bytes(loaded_cart(ELFFile(f)))
         return
+    if args.image is None or args.target is None:
+        p.error("an ESP cart needs --image and --target")
     image = args.image.read_bytes()
     with args.elf.open("rb") as f:
-        offsets, calls = relocations(ELFFile(f), image)
+        offsets, calls = relocations(ELFFile(f), image, cart_windows(args.target))
     padded = image + b"\0" * (-len(image) % 4)
     args.out.write_bytes(padded + struct.pack("<III", RELOC_MAGIC, len(offsets), len(calls))
                          + gaps(offsets, 4) + gaps(calls, 1))

@@ -1,11 +1,14 @@
 """Builds the ESP firmware from a snapshot of the working tree, kept on disk, optionally with a patch applied: one
 variant of the firmware for scripts/bench_board.py to compare.
 
-  esp_build.py --out DIR [--ref COMMIT] [--patch FILE] --carts CARTS --entry CART.p8... --games GAMES --ccache CACHE
+  esp_build.py --out DIR [--target TARGET] [--ref COMMIT] [--patch FILE] --carts CARTS --entry CART.p8... --games GAMES
+               --ccache CACHE
 
-DIR/project is the snapshot and DIR/project/build the build: the working tree as it is, lua-but-worse's included, or
-with --ref the repository at COMMIT and lua-but-worse at the commit it records there. Later runs with the same DIR
-rebuild incrementally. FILE is a patch against the repository, as git diff writes it, applied to the snapshot only.
+DIR/project is the snapshot and DIR/project/build/TARGET the build, for the chip TARGET (esp32, the default, for the
+v2 board; esp32s3 for the v3 board): the working tree as it is, lua-but-worse's included, or with --ref the
+repository at COMMIT and lua-but-worse at the commit it records there. Later runs with the same DIR rebuild
+incrementally, each target in its own build directory, so one DIR can hold both. FILE is a patch against the
+repository, as git diff writes it, applied to the snapshot only.
 CARTS is a directory of .p8 carts, copied in with their BBS listings; each --entry is one of them that starts a
 game, built in with the parts it loads (EXTRA_CARTS). GAMES is all, or the ids of the games to build carts for
 separated by commas (ESP_GAMES); CACHE is the compiler's cache, kept on disk across builds and variants. Both are
@@ -15,6 +18,7 @@ shares lbw's compiles with every other build on the machine (lua-but-worse/lbw/c
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -25,8 +29,15 @@ REPO = Path(__file__).resolve().parent.parent
 IDF_IMAGE = "espressif/idf:v6.0.1"
 # the machine's own limits, so a build can't take it over
 DOCKER_LIMITS = ["--memory=4g", "--cpus=4"]
-# what a snapshot leaves out: other builds, version control, and the user's board files
-EXCLUDES = ["build-test", "build-pc", "/build", ".git", "board", ".claude", "__pycache__", ".worktrees", ".venv"]
+# what a snapshot leaves out: other builds, version control, the user's board files, and the sdkconfig a build in
+# the working tree generated, which the snapshot's build makes afresh (configure)
+EXCLUDES = ["build-test", "build-pc", "/build", ".git", "board", ".claude", "__pycache__", ".worktrees", ".venv",
+            "/sdkconfig", "/sdkconfig.old"]
+TARGETS = ("esp32", "esp32s3")
+
+
+def build_directory(project: Path, target: str) -> Path:
+    return project / "build" / target
 
 
 def docker(project: Path, ccache: Path, options: list[str], *command: str) -> subprocess.CompletedProcess:
@@ -83,16 +94,33 @@ def snapshot(project: Path, ref: str | None, carts: Path, patch: Path | None):
         subprocess.run(["patch", "-p1", "--forward", "-d", str(project), "-i", str(patch.resolve())], check=True)
 
 
-def build(project: Path, entries: list[str], games: str, ccache: Path) -> str:
+def configure(project: Path, target: str):
+    """Leaves the build the sdkconfig its snapshot asks for. ESP-IDF only adds to an sdkconfig that exists what it
+    lacks, so a variant's sdkconfig.defaults would be lost on the one built before it: the build makes it afresh
+    every time. Commits from before sdkconfig.defaults committed the whole sdkconfig, which is the build's as it is."""
+    directory = build_directory(project, target)
+    directory.mkdir(parents=True, exist_ok=True)
+    committed = project / "sdkconfig"
+    if committed.exists():
+        shutil.copyfile(committed, directory / "sdkconfig")
+        return
+    (directory / "sdkconfig").unlink(missing_ok=True)
+
+
+def build(project: Path, target: str, entries: list[str], games: str, ccache: Path) -> str:
+    configure(project, target)
+    directory = build_directory(project, target)
+    inside = Path("/project") / directory.relative_to(project)
     extra = ";".join(f"/project/extra/{entry}" for entry in entries)
-    result = docker(project, ccache, lbw_cache_options(), "idf.py", "-DBACKEND=ESP32", f"-DEXTRA_CARTS={extra}",
+    result = docker(project, ccache, lbw_cache_options(), "idf.py", "-B", str(inside), f"-DIDF_TARGET={target}",
+                    f"-DSDKCONFIG={inside / 'sdkconfig'}", "-DBACKEND=ESP32", f"-DEXTRA_CARTS={extra}",
                     f"-DESP_GAMES={games}", "build")
     # the container builds as root; the snapshot and the cache stay the user's
     docker(project, ccache, [], "chown", "-R", f"{_uid()}", "/project", "/ccache")
     if result.returncode != 0:
         errors = [line for line in result.stdout.splitlines() if re.search(r"error|FAILED|undefined", line)]
         raise SystemExit("esp_build: the build failed\n" + "\n".join(errors[:20]))
-    found = re.search(r"CART_ABI = (0x[0-9a-f]+);", (project / "build/esp-idf/esp/cart_vector.ld").read_text())
+    found = re.search(r"CART_ABI = (0x[0-9a-f]+);", (directory / "esp-idf/esp/cart_vector.ld").read_text())
     return found.group(1)
 
 
@@ -104,6 +132,7 @@ def _uid() -> str:
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, required=True, help="the variant's directory, on disk rather than in /tmp")
+    p.add_argument("--target", choices=TARGETS, default="esp32", help="the chip: esp32 (v2 board) or esp32s3 (v3)")
     p.add_argument("--ref", help="a commit to build instead of the working tree")
     p.add_argument("--patch", type=Path, help="a patch to apply to the snapshot")
     p.add_argument("--carts", type=Path, required=True, help="a directory of .p8 carts to build in")
@@ -117,7 +146,8 @@ def main():
     project = args.out.resolve() / "project"
     snapshot(project, args.ref, args.carts, args.patch)
     args.ccache.mkdir(parents=True, exist_ok=True)
-    print(f"{args.out}: CART_ABI {build(project, args.entry, args.games, args.ccache.resolve())}")
+    abi = build(project, args.target, args.entry, args.games, args.ccache.resolve())
+    print(f"{args.out} ({args.target}): CART_ABI {abi}")
 
 
 if __name__ == "__main__":

@@ -4,11 +4,15 @@
 //#include "st7789.c"
 #include "ili9340.c"
 #include "esp_attr.h"
+#if CONFIG_AUDIO_PDM_SPEAKER
 #include "driver/i2s_pdm.h"
-#include "driver/ledc.h"
 #include "esp_rom_gpio.h"
 #include "hal/i2s_periph.h"
 #include "soc/gpio_sig_map.h"
+#elif CONFIG_AUDIO_I2S_AMPLIFIER
+#include "driver/i2s_std.h"
+#endif
+#include "driver/ledc.h"
 #include "data.h"
 #include "engine.c"
 #include "esp_timer.h"
@@ -153,7 +157,9 @@ void audio_set_active(bool active) {
 typedef struct {
     // samples scaled down by 2^shift
     uint8_t shift;
+#if CONFIG_AUDIO_PDM_SPEAKER
     gpio_drive_cap_t drive;
+#endif
 } SpeakerTuning;
 
 // a pure sine in place of the cart's sound, to judge the speaker path apart from the synthesis; 0 is off
@@ -177,7 +183,11 @@ static void speaker_tone(int16_t* out, size_t samples, uint16_t hz) {
     }
 }
 
+#if CONFIG_AUDIO_PDM_SPEAKER
 static SpeakerTuning speaker_tuning = {.shift = 0, .drive = GPIO_DRIVE_CAP_2};
+#else
+static SpeakerTuning speaker_tuning = {.shift = 0};
+#endif
 // set by the console; the audio task applies it between writes
 static volatile bool speaker_retune;
 static portMUX_TYPE speaker_tuning_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -197,8 +207,10 @@ SpeakerTuning speaker_current_tuning(void) {
 }
 
 static void speaker_apply(SpeakerTuning tuning) {
+#if CONFIG_AUDIO_PDM_SPEAKER
     gpio_set_drive_capability(CONFIG_GPIO_SPEAKER, tuning.drive);
     gpio_set_drive_capability(CONFIG_GPIO_SPEAKER_INVERTED, tuning.drive);
+#endif
 }
 
 void* bulk_alloc(size_t size) {
@@ -223,6 +235,7 @@ bool inflate_exact(const uint8_t* packed, size_t packed_len, uint8_t* out, size_
 #include "crash_record.c"
 #include "debug_console.c"
 
+#if CONFIG_AUDIO_PDM_SPEAKER
 static void speaker_pin(gpio_num_t pin, bool inverted, bool playing) {
     if (playing) {
         esp_rom_gpio_connect_out_signal(pin, i2s_periph_signal[0].data_out_sig, inverted, false);
@@ -240,6 +253,14 @@ static void speaker_switch(bool playing) {
     speaker_pin(CONFIG_GPIO_SPEAKER_INVERTED, true, playing);
     audio_on = playing;
 }
+#elif CONFIG_AUDIO_I2S_AMPLIFIER
+// The channel keeps playing silence while idle, as on the PDM speaker; the amplifier is shut down instead, which
+// keeps its hiss and current off.
+static void speaker_switch(bool playing) {
+    gpio_set_level(CONFIG_GPIO_AMP_ENABLE, playing);
+    audio_on = playing;
+}
+#endif
 
 void i2sTask(void* arg) {
     size_t bytes_out;
@@ -385,6 +406,7 @@ bool init_audio() {
     chan_cfg.dma_frame_num = SAMPLES_PER_DURATION;
     ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &audio_tx, NULL));
 
+#if CONFIG_AUDIO_PDM_SPEAKER
     // PDM straight into the speaker: the pin's 1-bit density is the waveform, and the speaker's own inertia
     // does the filtering; no clock pin is needed
     i2s_pdm_tx_clk_config_t clk_cfg = I2S_PDM_TX_CLK_DEFAULT_CONFIG(SAMPLE_RATE);
@@ -414,6 +436,28 @@ bool init_audio() {
     gpio_set_drive_capability(CONFIG_GPIO_SPEAKER_INVERTED, speaker_tuning.drive);
     speaker_pin(CONFIG_GPIO_SPEAKER, false, false);
     speaker_pin(CONFIG_GPIO_SPEAKER_INVERTED, true, false);
+#elif CONFIG_AUDIO_I2S_AMPLIFIER
+    // Philips I2S into the amplifier, which takes its clock from BCLK, so MCLK stays unused. Both sides of each frame
+    // carry the same sample, so the side the amplifier is strapped to play doesn't matter.
+    i2s_std_config_t std_cfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(SAMPLE_RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {.mclk = I2S_GPIO_UNUSED, .bclk = CONFIG_GPIO_I2S_BCLK, .ws = CONFIG_GPIO_I2S_WS,
+                     .dout = CONFIG_GPIO_I2S_DOUT, .din = I2S_GPIO_UNUSED},
+    };
+    ESP_ERROR_CHECK(i2s_channel_init_std_mode(audio_tx, &std_cfg));
+    i2s_event_callbacks_t events = {.on_send_q_ovf = speaker_underrun};
+    ESP_ERROR_CHECK(i2s_channel_register_event_callback(audio_tx, &events, NULL));
+    gpio_config_t amplifier = {
+        .pin_bit_mask = 1ULL << CONFIG_GPIO_AMP_ENABLE,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&amplifier));
+    speaker_switch(false);
+#endif
     sound_mutex = xSemaphoreCreateMutex();
     assert(sound_mutex != NULL);
     ESP_ERROR_CHECK(i2s_channel_enable(audio_tx));
@@ -454,8 +498,13 @@ bool init_video() {
     ESP_ERROR_CHECK(ledc_channel_config(&backlight));
 
     // the board's button pull-up resistors are not fitted, so the lines float unless the internal pull-ups are on
+    const uint64_t buttons = (1ULL << CONFIG_GPIO_LEFT) | (1ULL << CONFIG_GPIO_RIGHT) | (1ULL << CONFIG_GPIO_A) | (1ULL << CONFIG_GPIO_B) |
+                             (1ULL << CONFIG_GPIO_UP) | (1ULL << CONFIG_GPIO_DOWN) | (1ULL << CONFIG_GPIO_SELECT) | (1ULL << CONFIG_GPIO_START);
+    // the ESP32's input-only GPIO34-39 have no internal pulls; select/start there only work once their external
+    // pull-ups are fitted
+    const uint64_t input_only = buttons & ~(uint64_t)SOC_GPIO_VALID_OUTPUT_GPIO_MASK;
     gpio_config_t c = {
-        .pin_bit_mask = (1ULL << CONFIG_GPIO_LEFT) | (1ULL << CONFIG_GPIO_RIGHT) | (1ULL << CONFIG_GPIO_A) | (1ULL << CONFIG_GPIO_B) | (1ULL << CONFIG_GPIO_UP) | (1ULL << CONFIG_GPIO_DOWN),
+        .pin_bit_mask = buttons & ~input_only,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -463,15 +512,16 @@ bool init_video() {
     };
     ESP_ERROR_CHECK(gpio_config(&c));
 
-    // GPIO34-39 have no internal pulls; select/start only work once their external pull-ups are fitted
-    gpio_config_t input_only = {
-        .pin_bit_mask = (1ULL << CONFIG_GPIO_SELECT) | (1ULL << CONFIG_GPIO_START),
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    ESP_ERROR_CHECK(gpio_config(&input_only));
+    if (input_only != 0) {
+        gpio_config_t unpulled = {
+            .pin_bit_mask = input_only,
+            .mode = GPIO_MODE_INPUT,
+            .pull_up_en = GPIO_PULLUP_DISABLE,
+            .pull_down_en = GPIO_PULLDOWN_DISABLE,
+            .intr_type = GPIO_INTR_DISABLE,
+        };
+        ESP_ERROR_CHECK(gpio_config(&unpulled));
+    }
 
     return true;
 }

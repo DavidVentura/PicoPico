@@ -1,5 +1,10 @@
 #include <string.h>
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
+#else
 #include "driver/uart.h"
+#endif
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
 #include "esp_intr_alloc.h"
@@ -9,13 +14,16 @@
 #include "esp_rom_sys.h"
 #include "xtensa_context.h"
 #include "xtensa/xt_specreg.h"
+#if CONFIG_IDF_TARGET_ESP32
 #include "soc/dport_reg.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "cart_store.h"
 #include "frame_report.c"
 
-// Lets a host drive the console over the USB serial port, one command per line:
+// Lets a host drive the console over the USB serial port (the board's USB serial chip on UART0, or the chip's own
+// USB Serial/JTAG port when that's ESP-IDF's console), one command per line:
 //   press BUTTONS [POLLS]   press for that many input polls (default 2); BUTTONS is any of l r u d o x p (pause)
 //   hold BUTTONS            keep pressed until release
 //   release
@@ -53,7 +61,9 @@
 //   prof init               prof on for the next cart's start only: recording begins as the cart before it stops
 //                           and ends when its _init returns, and prof off prints it. For a game's start, before
 //                           running it; for a load(), before the cart loads.
-//   prof on|off             sample where the game's core spends its time; off prints "prof cart GEN ID OFFSET" for each
+//   prof on|off             sample where the game's core spends its time; off prints "prof samples N lost L", or
+//                           "prof samples none" on a chip without the ESP32's trace registers, where only the call
+//                           stacks are sampled, then "prof cart GEN ID OFFSET" for each
 //                           cart that ran, mapped OFFSET into its page, then "prof ADDR COUNT GEN" per sampled
 //                           instruction, then the sampled call stacks, then "prof end" (scripts/esp_console.py names
 //                           the functions; GEN, the cart's load number modulo 256, says whose symbols a cart address
@@ -70,7 +80,7 @@
 //   speaker tone HZ         a pure sine instead of the cart's sound; 0 returns to the cart
 //   speaker stats           how many times the sound ran dry since boot
 //   speaker SHIFT DRIVE     drive the speaker differently while it plays: samples scaled down by 2^SHIFT (0-4),
-//                           pin drive strength DRIVE (0-3)
+//                           pin drive strength DRIVE (0-3); a board with an I2S amplifier takes SHIFT alone
 //   carts                   list the cart store: "cart ID GAME OFFSET SIZE" each, then "carts end"
 //   install ID GAME SIZE CRC
 //                           receive a cart file (scripts/cart_file.py) of SIZE bytes and that CRC-32 into the
@@ -81,10 +91,22 @@
 //   run GAME                start the game with this id ("celeste_p8", "libryinth_10_p8") from its entry, from the
 //                           menu or in place of the running cart; answers "run: ..." once the main loop picks it up
 //   baud RATE               answer "baud: RATE", then talk at that rate until told otherwise or reset; the ROM
-//                           always boots at 115200, so the log stays readable there and transfers switch up
+//                           always boots at 115200, so the log stays readable there and transfers switch up. Over
+//                           USB Serial/JTAG there's no rate to set, so it only answers
 // Remote buttons add to the physical ones, so everything that reads input sees them.
 
+#if !CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
 #define CONSOLE_UART UART_NUM_0
+#endif
+
+static int console_read(void* buf, uint32_t len, TickType_t wait) {
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+    return usb_serial_jtag_read_bytes(buf, len, wait);
+#else
+    return uart_read_bytes(CONSOLE_UART, buf, len, wait);
+#endif
+}
+
 static const char CONSOLE_BUTTONS[BUTTON_COUNT] = {'l', 'r', 'u', 'd', 'o', 'x', 'p'};
 
 static portMUX_TYPE console_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -146,6 +168,8 @@ static bool parse_buttons(const char* s, uint8_t* mask) {
 // The game core's program counter, read from the other core through its trace registers, so sampling neither
 // interrupts nor slows the game. Samples are counted per instruction in an open-addressing table: a coarser
 // block can hold the end of one function and the start of the next, and the host couldn't tell which was sampled.
+// Only the ESP32 has these registers; elsewhere the profiler samples the call stacks alone.
+#if CONFIG_IDF_TARGET_ESP32
 _Static_assert(GAME_CORE == 1, "the sampler reads the APP CPU's trace registers");
 #define PROF_SLOT_BITS 15
 #define PROF_SLOTS (1u << PROF_SLOT_BITS)
@@ -155,6 +179,8 @@ typedef struct {
     uint8_t cart;
 } ProfBucket;
 static ProfBucket* prof_buckets;
+static uint32_t prof_samples, prof_lost;
+#endif
 static volatile bool prof_running;
 // what's recorded: everything, or only the next cart's start, before and after which nothing is
 typedef enum { PROF_ALL, PROF_BEFORE_START, PROF_STARTING, PROF_FROZEN } ProfWindow;
@@ -164,7 +190,6 @@ static volatile ProfWindow prof_window;
 static TaskHandle_t prof_sampler;
 // the task that stopped the sampler, waiting for its last samples
 static TaskHandle_t prof_stopper;
-static uint32_t prof_samples, prof_lost;
 
 // The carts that ran during the profile, as the sampler task saw them mapped; a sample's cart is its generation
 // modulo 256, which the dump pairs with these.
@@ -182,6 +207,7 @@ static void prof_note_cart(void) {
     prof_carts[prof_cart_count++] = now;
 }
 
+#if CONFIG_IDF_TARGET_ESP32
 static void prof_record(uint32_t pc, uint8_t cart) {
     // the product's top bits mix the whole address; its low bits would only see the address's low bits, which code
     // in IRAM, flash and the cart's window has in common
@@ -195,6 +221,7 @@ static void prof_record(uint32_t pc, uint8_t cart) {
     }
     prof_lost++;
 }
+#endif
 
 // The game core's call stacks, from a timer interrupt on that core: its PC read from the other core can't say who
 // called what. The interrupt runs at level 3, above the tick and the other level-1 interrupts, so it also catches
@@ -309,11 +336,13 @@ static void prof_task(void* arg) {
         // prof_start's go
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         while (prof_running) {
+#if CONFIG_IDF_TARGET_ESP32
             for (int i = 0; i < 200 && (prof_window == PROF_ALL || prof_window == PROF_STARTING); i++) {
                 prof_record(DPORT_REG_READ(DPORT_APP_CPU_RECORD_PDEBUGPC_REG), native_cart_generation);
                 prof_samples++;
                 esp_rom_delay_us(50);
             }
+#endif
             prof_stack_drain();
             prof_note_cart();
             // the other tasks on this core, and its idle task, get their turn
@@ -391,9 +420,12 @@ static void prof_stack_print() {
 static void prof_start() {
     if (prof_running) return;
     // samples go to PSRAM: they are written far less often than the game touches internal RAM
+#if CONFIG_IDF_TARGET_ESP32
     prof_buckets = heap_caps_calloc(PROF_SLOTS, sizeof(ProfBucket), MALLOC_CAP_SPIRAM);
+#endif
     prof_stacks = heap_caps_malloc(PROF_STACK_WORDS * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
     prof_ring = heap_caps_malloc(PROF_RING_WORDS * sizeof(uint32_t), MALLOC_CAP_INTERNAL);
+#if CONFIG_IDF_TARGET_ESP32
     if (prof_buckets == NULL || prof_stacks == NULL || prof_ring == NULL) {
         printf("console: no memory for profiling\n");
         free(prof_buckets);
@@ -405,13 +437,26 @@ static void prof_start() {
         return;
     }
     prof_samples = prof_lost = 0;
+#else
+    if (prof_stacks == NULL || prof_ring == NULL) {
+        printf("console: no memory for profiling\n");
+        free(prof_stacks);
+        free(prof_ring);
+        prof_stacks = NULL;
+        prof_ring = NULL;
+        return;
+    }
+    printf("prof: this chip has no trace registers to read the game core's PC from, so only call stacks are sampled\n");
+#endif
     prof_stack_used = prof_stack_samples = prof_stack_lost = 0;
     prof_ring_head = prof_ring_tail = prof_ring_lost = 0;
     prof_cart_count = 0;
     prof_note_cart();
     prof_stack_period = esp_rom_get_cpu_ticks_per_us() * (1000000 / PROF_STACK_HZ);
     prof_stack_rng = esp_cpu_get_cycle_count() | 1;
+#if CONFIG_IDF_TARGET_ESP32
     DPORT_REG_SET_BIT(DPORT_APP_CPU_RECORD_CTRL_REG, DPORT_APP_CPU_PDEBUG_ENABLE | DPORT_APP_CPU_RECORD_ENABLE);
+#endif
     prof_running = true;
     xTaskNotifyGive(prof_sampler);
     ESP_ERROR_CHECK(esp_ipc_call_blocking(GAME_CORE, prof_stack_attach, NULL));
@@ -424,23 +469,31 @@ static void prof_stop() {
     prof_running = false;
     // the sampler finishes its batch and exits
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+#if CONFIG_IDF_TARGET_ESP32
     DPORT_REG_CLR_BIT(DPORT_APP_CPU_RECORD_CTRL_REG, DPORT_APP_CPU_RECORD_ENABLE);
     printf("prof samples %lu lost %lu\n", (unsigned long)prof_samples, (unsigned long)prof_lost);
+#else
+    printf("prof samples none\n");
+#endif
     // each cart's symbols are in its own ELF, which scripts/esp_console.py needs named and placed
     for (uint8_t i = 0; i < prof_cart_count; i++) {
         printf("prof cart %lu %s %lx\n", (unsigned long)(prof_carts[i].generation & 0xff), prof_carts[i].id,
                (unsigned long)prof_carts[i].page_offset);
     }
+#if CONFIG_IDF_TARGET_ESP32
     for (uint32_t i = 0; i < PROF_SLOTS; i++) {
         if (prof_buckets[i].count) {
             printf("prof %08lx %lu %u\n", (unsigned long)prof_buckets[i].pc, (unsigned long)prof_buckets[i].count,
                    prof_buckets[i].cart);
         }
     }
+#endif
     prof_stack_print();
     printf("prof end\n");
+#if CONFIG_IDF_TARGET_ESP32
     free(prof_buckets);
     prof_buckets = NULL;
+#endif
     free(prof_stacks);
     prof_stacks = NULL;
     free(prof_ring);
@@ -459,7 +512,7 @@ void profile_cart_started(void) {
 
 // what install receives before it acknowledges; scripts/esp_console.py sends the same
 #define INSTALL_CHUNK 4096
-_Static_assert(INSTALL_CHUNK <= 8192, "a chunk fits in the UART driver's receive buffer");
+_Static_assert(INSTALL_CHUNK <= 8192, "a chunk fits in the console driver's receive buffer");
 
 static void console_install(char* args) {
     char* id = strtok(args, " ");
@@ -485,7 +538,7 @@ static void console_install(char* args) {
     while (got < size) {
         uint32_t chunk_end = MIN(got + INSTALL_CHUNK, size);
         while (got < chunk_end) {
-            int n = uart_read_bytes(CONSOLE_UART, file + got, chunk_end - got, pdMS_TO_TICKS(3000));
+            int n = console_read(file + got, chunk_end - got, pdMS_TO_TICKS(3000));
             if (n <= 0) break;
             got += n;
         }
@@ -665,6 +718,7 @@ static void console_command(char* line) {
             return;
         }
         printf("baud: %lu\n", (unsigned long)rate);
+#if !CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
         // the answer leaves at the old rate, so the sender knows when to switch
         fflush(stdout);
         uart_wait_tx_done(CONSOLE_UART, pdMS_TO_TICKS(100));
@@ -672,6 +726,7 @@ static void console_command(char* line) {
         // what arrived while the two ends were at different rates is garbage; the sender pings at the new rate
         // until it's answered, which is when both have switched
         uart_flush_input(CONSOLE_UART);
+#endif
         return;
     }
     if (strncmp(line, "remove ", 7) == 0) {
@@ -761,6 +816,7 @@ static void console_command(char* line) {
     if (strncmp(line, "speaker ", 8) == 0) {
         char* p = line + 8;
         unsigned long shift = strtoul(p, &p, 10);
+#if CONFIG_AUDIO_PDM_SPEAKER
         unsigned long drive = strtoul(p, &p, 10);
         if (shift > 4 || drive > 3 || *p != '\0') {
             printf("console: bad speaker settings in '%s'\n", line);
@@ -768,6 +824,14 @@ static void console_command(char* line) {
         }
         speaker_tune((SpeakerTuning){.shift = shift, .drive = drive});
         printf("speaker: shift %lu drive %lu\n", shift, drive);
+#else
+        if (shift > 4 || *p != '\0') {
+            printf("console: bad speaker settings in '%s'; an amplifier takes only SHIFT, it has no pin drive\n", line);
+            return;
+        }
+        speaker_tune((SpeakerTuning){.shift = shift});
+        printf("speaker: shift %lu\n", shift);
+#endif
         return;
     }
     if (strcmp(line, "shot") == 0) {
@@ -797,7 +861,7 @@ static void console_task(void* arg) {
     uint8_t len = 0;
     while (true) {
         uint8_t c;
-        if (uart_read_bytes(CONSOLE_UART, &c, 1, portMAX_DELAY) != 1) continue;
+        if (console_read(&c, 1, portMAX_DELAY) != 1) continue;
         if (c == '\r') continue;
         if (c != '\n') {
             // an overlong line is cut, then rejected as an unknown command
@@ -811,11 +875,20 @@ static void console_task(void* arg) {
 }
 
 void debug_console_start() {
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+    // room for a cart file's bytes to wait while the console is busy; USB holds back what doesn't fit until the
+    // host is asked for it, so unlike the UART's wires it loses nothing while flash operations hold the interrupt off
+    usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = 1024, .rx_buffer_size = 8192};
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
+    // the driver now owns the port's FIFOs, so output goes through it too
+    usb_serial_jtag_vfs_use_driver();
+#else
     // the driver makes reads block; output keeps going through the same UART
     // room for a cart file's bytes to wait while the console is busy. The interrupt runs from IRAM, so flash
     // operations, which turn the flash cache off, don't hold it off: at 921600 baud the UART's 128-byte FIFO
     // overflows within 1.4 ms, and a cart sent while the menu reads a label from flash would lose bytes.
     ESP_ERROR_CHECK(uart_driver_install(CONSOLE_UART, 8192, 0, 0, NULL, ESP_INTR_FLAG_IRAM));
+#endif
     // before the console, which wakes it
     if (xTaskCreatePinnedToCore(prof_task, "prof", 2048, NULL, 1, &prof_sampler, SYSTEM_CORE) != pdPASS) abort();
     // downloads run here, and the HTTP client and the catalogue's parser need the room

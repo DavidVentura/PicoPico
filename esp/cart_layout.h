@@ -1,28 +1,16 @@
 #ifndef CART_LAYOUT_H
 #define CART_LAYOUT_H
 
-// Where a cart lives while it runs. Carts are linked for these fixed addresses, so an image needs no
-// relocation: the firmware maps it from flash and calls it. Shared by the loader and the cart linker script.
+// Where a cart lives while it runs. Carts are linked for fixed addresses, each chip's own (cart_windows.h), so an
+// image needs no relocation: the firmware maps it from flash and calls it. Shared by the loader, the installer and
+// the cart linker script.
 
-// The firmware's vector page, mapped again here; carts reach every firmware function through its stubs.
-// This is the top of IRAM0, the flash instruction window the app's own code runs from: esp_mm hands out
-// addresses upward from the end of that code, so it would have to map megabytes before reaching these.
-// IRAM1 and IROM0 look free, but enabling their cache buses hangs the chip (IDF's bootloader never does).
-#define CART_VECTOR_VADDR 0x40380000
-// Right behind the vector, so each call to a stub is a PC-relative call8 (+-512KB); IRAM0 ends at 0x40400000.
-#define CART_TEXT_VADDR 0x40390000
-// 448KB: all that's left of IRAM0 behind the vector, which is also as far as a call8 from a cart's last instruction
-// can reach back to the stubs; a cart's code and read-only data can't grow past it without moving both windows.
-#define CART_TEXT_MAX 0x70000
-// The instruction bus only allows 32-bit loads, so the same image pages are also mapped on the data bus for
-// strings and other byte data. This sits at the top of DROM, far above the firmware's own rodata.
-#define CART_RODATA_VADDR 0x3F780000
-#define CART_RODATA_MAX 0x80000
-// Carts are linked so that the image fits both windows.
-#define CART_IMAGE_MAX CART_TEXT_MAX
+// 448KB of code and read-only data: the rest of the 512KB a call8 from a cart's last instruction can reach back to
+// the vector's stubs in the page in front of it; a cart can't grow past it without moving both windows. Carts are
+// linked so that the image fits both windows.
+#define CART_IMAGE_MAX 0x70000
 
-// .data and .bss; reserved from the heap for the firmware's lifetime.
-#define CART_RAM_ADDR 0x3FFF4000
+// .data and .bss, at the chip's CART_RAM_ADDR.
 #define CART_RAM_SIZE 0x4000
 
 #define CART_PAGE_SIZE 0x10000

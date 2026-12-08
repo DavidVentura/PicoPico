@@ -32,11 +32,15 @@ NET_TO_KCONFIG = {
     "LCD_DC": "DC_GPIO",
     "LCD_RST": "RESET_GPIO",
     "LCD_BL": "GPIO_BACKLIGHT",
+    "I2S_BCLK": "GPIO_I2S_BCLK",
+    "I2S_WS": "GPIO_I2S_WS",
+    "I2S_DOUT": "GPIO_I2S_DOUT",
+    "AMP_EN": "GPIO_AMP_ENABLE",
 }
 # the N16R8's octal PSRAM is wired to these inside the module, though 35-37 still come out on pads
 OCTAL_PSRAM_GPIOS = range(33, 38)
 # on the module but not (yet) configurable in the firmware
-NOT_IN_FIRMWARE = {"I2S_BCLK", "I2S_WS", "I2S_DOUT", "AMP_EN", "VBAT_SENSE", "CHG_DONE", "CHARGING",
+NOT_IN_FIRMWARE = {"VBAT_SENSE", "CHG_DONE", "CHARGING",
                    "USB_D+", "USB_D-", "UART_TX", "UART_RX", "EN", "GND", "+3.3V"}
 
 

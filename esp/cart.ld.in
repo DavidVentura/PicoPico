@@ -1,6 +1,7 @@
-/* Links a cart for the fixed windows in cart_layout.h; preprocessed with the C preprocessor. */
+/* Links a cart for the fixed windows in cart_windows.h; preprocessed with the C preprocessor. */
 #define CART_LAYOUT_LD
 #include "cart_layout.h"
+#include "cart_windows.h"
 
 ENTRY(cart_exports)
 MEMORY
@@ -54,7 +55,7 @@ SECTIONS
     } > cart_ram
     _cart_image_end = LOADADDR(.data) + SIZEOF(.data);
 
-    ASSERT(_cart_image_end - CART_TEXT_VADDR <= CART_IMAGE_MAX, "cart image over CART_TEXT_MAX (448KB), the rest of IRAM0 behind the vector (esp/cart_layout.h)")
+    ASSERT(_cart_image_end - CART_TEXT_VADDR <= CART_IMAGE_MAX, "cart image over CART_IMAGE_MAX (448KB), the rest of a call8's reach behind the vector (esp/cart_layout.h)")
 
     /DISCARD/ : { *(.comment) *(.xtensa.info) *(.xt.lit .xt.lit.*) *(.xt.prop .xt.prop.*) *(.note.GNU-stack) }
 }

@@ -29,3 +29,5 @@ managed_components/
 __pycache__/
 *.lck
 extra/
+/sdkconfig
+/sdkconfig.old

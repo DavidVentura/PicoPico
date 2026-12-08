@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from profile_stacks import (  # noqa: E402
     CartPlacement,
+    PcSamples,
     SampledStack,
     StackEnd,
     call_tree,
@@ -17,7 +18,9 @@ from profile_stacks import (  # noqa: E402
     self_time,
     tree_lines,
 )
-from profile_symbols import MappedCart, Symbols  # noqa: E402
+from profile_symbols import AddressMap, MappedCart, Symbols  # noqa: E402
+
+ESP32 = AddressMap.of_target("esp32")
 
 FIRMWARE = Symbols("""\
 40080000 T main
@@ -42,9 +45,9 @@ class ParseDump(unittest.TestCase):
             "prof stack 2 c 2 1 40080300",
             "prof stack 1 t 1 1 40080120",
         ])
-        self.assertEqual(dump.pcs, {(0x40080104, 1): 7})
+        self.assertEqual(dump.pc_samples, PcSamples({(0x40080104, 1): 7}, 100, 0))
         self.assertEqual(dump.carts, {1: CartPlacement("terranova", 0x1000)})
-        self.assertEqual((dump.samples, dump.lost, dump.stack_samples, dump.stack_lost), (100, 0, 6, 2))
+        self.assertEqual((dump.stack_samples, dump.stack_lost), (6, 2))
         self.assertEqual(dump.stacks, [
             SampledStack(3, StackEnd.COMPLETE, (0x40080010, 0x40080110, 0x40080204), 1),
             SampledStack(2, StackEnd.COMPLETE, (0x40080010, 0x40080110, 0x40080300), 1),
@@ -56,13 +59,21 @@ class ParseDump(unittest.TestCase):
                            "prof 40390044 1 4", "prof 40390044 1 5", "prof stacks 2 lost 0",
                            "prof stack 1 c 0 4 40390044", "prof stack 1 c 0 5 40390044"])
         self.assertEqual(dump.carts, {4: CartPlacement("title", 0x10), 5: CartPlacement("game", 0x2a0)})
-        self.assertEqual(dump.pcs, {(0x40390044, 4): 1, (0x40390044, 5): 1})
+        self.assertEqual(dump.pc_samples.pcs, {(0x40390044, 4): 1, (0x40390044, 5): 1})
         self.assertEqual([s.cart for s in dump.stacks], [4, 5])
 
     def test_stacks_differing_only_in_how_they_end_share_every_frame(self):
         dump = parse_dump(["prof samples 0 lost 0", "prof stacks 2 lost 0", "prof stack 1 c 0 1 40080010",
                            "prof stack 1 b 1 1"])
         self.assertEqual(dump.stacks[1], SampledStack(1, StackEnd.BROKEN, (0x40080010,), 1))
+
+    def test_a_chip_without_trace_registers_samples_only_the_stacks(self):
+        dump = parse_dump(["prof samples none", "prof cart 1 terranova 1000", "prof stacks 1 lost 0",
+                           "prof stack 1 c 0 1 43f90044"])
+        self.assertIsNone(dump.pc_samples)
+        self.assertEqual(dump.stacks, [SampledStack(1, StackEnd.COMPLETE, (0x43f90044,), 1)])
+        with self.assertRaises(ValueError):
+            parse_dump(["prof samples none", "prof 43f90044 1 1", "prof stacks 0 lost 0"])
 
     def test_a_dump_that_doesnt_add_up_is_refused(self):
         with self.assertRaises(ValueError):
@@ -103,7 +114,7 @@ class Folding(unittest.TestCase):
             SampledStack(2, StackEnd.COMPLETE, (0x40080010, 0x40390044, 0x40390048, 0x40080300), 1),
             SampledStack(1, StackEnd.TRUNCATED, (0x40080110, 0x40080210), 1),
         ]
-        self.chains = name_stacks(stacks, FIRMWARE, {1: CART})
+        self.chains = name_stacks(stacks, ESP32, FIRMWARE, {1: CART})
 
     def test_chains_are_named_root_first_and_a_cut_stack_doesnt_pass_for_a_root(self):
         self.assertEqual(self.chains, Counter({

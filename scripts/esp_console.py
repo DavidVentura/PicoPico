@@ -37,7 +37,7 @@ from profile_stacks import (
     self_time,
     tree_lines,
 )
-from profile_symbols import MappedCart, SampledPc, Symbols, by_function
+from profile_symbols import AddressMap, MappedCart, SampledPc, Symbols, by_function
 
 
 def pump(port: serial.Serial, seconds: float, log: list[str]):
@@ -79,19 +79,28 @@ def profile(port: serial.Serial, seconds: float, log: list[str], build: Path, de
     pump(port, seconds, log)
     port.write(b"prof off\n")
     dump = parse_dump(read_dump(port))
+    addresses = AddressMap.of_build(build)
     firmware = Symbols.read(build / "my_project.elf")
     # each cart's ELF is linked at the start of its window, and the cart runs this far into it
     carts = {generation: MappedCart(Symbols.read(build / "esp-idf" / "esp" / f"{c.id}.elf"), c.page_offset)
              for generation, c in dump.carts.items()}
-    functions = by_function(dump.pcs, firmware, carts)
-    counted = sum(functions.values())
     ran = ", ".join(c.id for _, c in sorted(dump.carts.items()))
-    print(f"\nprofile: {counted} samples of {dump.samples}" + (f", carts {ran}" if ran else ""))
+    sampled = dump.pc_samples
+    if sampled is None:
+        print("\nprofile: this chip samples only the call stacks, so there's no per-instruction profile"
+              + (f"; carts {ran}" if ran else ""))
+        if details:
+            print("profile: --detail needs sampled instructions, which this chip can't take")
+        print_stacks(dump, addresses, firmware, carts)
+        return
+    functions = by_function(sampled.pcs, addresses, firmware, carts)
+    counted = sum(functions.values())
+    print(f"\nprofile: {counted} samples of {sampled.samples}" + (f", carts {ran}" if ran else ""))
     for name, count in sorted(functions.items(), key=lambda kv: -kv[1])[:30]:
         print(f"{100 * count / counted:6.2f}%  {name}")
-    print_stacks(dump, firmware, carts)
+    print_stacks(dump, addresses, firmware, carts)
     for function in details:
-        detail(function, dump.pcs, firmware, build / "my_project.elf", counted)
+        detail(function, sampled.pcs, firmware, build / "my_project.elf", counted)
 
 
 # what the console may go without printing a line of the dump, from prof off to "prof end"
@@ -123,12 +132,12 @@ def read_dump(port: serial.Serial) -> list[str]:
             deadline = now + left
 
 
-def print_stacks(dump: ProfileDump, firmware: Symbols, carts: dict[int, MappedCart]):
+def print_stacks(dump: ProfileDump, addresses: AddressMap, firmware: Symbols, carts: dict[int, MappedCart]):
     total = dump.stack_samples
     if total == 0:
         print("\nstacks: no samples")
         return
-    chains = name_stacks(dump.stacks, firmware, carts)
+    chains = name_stacks(dump.stacks, addresses, firmware, carts)
     ends = {end: sum(s.count for s in dump.stacks if s.end == end) for end in StackEnd}
     print(f"\nstacks: {total} samples, {dump.stack_lost} lost; {ends[StackEnd.TRUNCATED]} deeper than the walk, "
           f"{ends[StackEnd.BROKEN]} ending on an unreadable frame")

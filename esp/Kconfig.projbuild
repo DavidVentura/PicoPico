@@ -66,18 +66,50 @@ menu "PicoPico Configuration"
 	endmenu
 
 	menu "Speaker and backlight"
+		choice AUDIO_OUTPUT
+			prompt "How the sound reaches the speaker"
+			default AUDIO_PDM_SPEAKER
+			config AUDIO_PDM_SPEAKER
+				bool "1-bit PDM from two GPIOs straight into the speaker (v2 board)"
+			config AUDIO_I2S_AMPLIFIER
+				bool "I2S into an amplifier such as the NS4168 (v3 board)"
+		endchoice
 		config GPIO_SPEAKER
 			int "GPIO driving the speaker"
+			depends on AUDIO_PDM_SPEAKER
 			range 0 39
 			default 27
 			help
 				1-bit PDM audio straight into the speaker.
 		config GPIO_SPEAKER_INVERTED
 			int "GPIO driving the speaker's other side"
+			depends on AUDIO_PDM_SPEAKER
 			range 0 39
 			default 14
 			help
 				The same signal inverted, so the speaker is driven bridged with twice the swing.
+		config GPIO_I2S_BCLK
+			int "GPIO for the amplifier's I2S bit clock"
+			depends on AUDIO_I2S_AMPLIFIER
+			range 0 48
+			default 9
+		config GPIO_I2S_WS
+			int "GPIO for the amplifier's I2S word select"
+			depends on AUDIO_I2S_AMPLIFIER
+			range 0 48
+			default 10
+		config GPIO_I2S_DOUT
+			int "GPIO for the amplifier's I2S data"
+			depends on AUDIO_I2S_AMPLIFIER
+			range 0 48
+			default 46
+		config GPIO_AMP_ENABLE
+			int "GPIO switching the amplifier on"
+			depends on AUDIO_I2S_AMPLIFIER
+			range 0 48
+			default 11
+			help
+				High while sound plays; low shuts the amplifier down.
 		config GPIO_BACKLIGHT
 			int "GPIO driving the display backlight"
 			range 0 48

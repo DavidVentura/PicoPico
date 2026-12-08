@@ -16,6 +16,7 @@
 
 // a catalogue on the local network answers at once or not at all, and the screen waits on it
 #define HTTP_TIMEOUT_S 5
+#define HTTP_CONNECT_SLICE_MS 20
 
 typedef void (*HttpChunk)(void* context, uint32_t got, uint32_t total);
 
@@ -41,15 +42,24 @@ static bool http_connect_within_timeout(int sock, const struct addrinfo* address
     int flags = fcntl(sock, F_GETFL, 0);
     if (flags < 0 || fcntl(sock, F_SETFL, flags | O_NONBLOCK) != 0) return false;
     if (connect(sock, address->ai_addr, address->ai_addrlen) != 0 && errno != EINPROGRESS) return false;
-    fd_set writable;
-    FD_ZERO(&writable);
-    FD_SET(sock, &writable);
-    struct timeval timeout = {.tv_sec = HTTP_TIMEOUT_S};
-    if (select(sock + 1, NULL, &writable, NULL, &timeout) != 1) return false;
-    int error = 0;
-    socklen_t error_len = sizeof(error);
-    if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &error_len) != 0 || error != 0) return false;
-    return fcntl(sock, F_SETFL, flags) == 0;
+    uint32_t deadline = now() + HTTP_TIMEOUT_S * 1000;
+    for (;;) {
+        // the 3DS's SO_ERROR still reads its own untranslated "in progress" once connected, so whether the connect
+        // finished is asked as whether the socket has a peer
+        struct sockaddr_storage peer;
+        socklen_t peer_len = sizeof(peer);
+        if (getpeername(sock, (struct sockaddr*)&peer, &peer_len) == 0) return fcntl(sock, F_SETFL, flags) == 0;
+        if ((int32_t)(now() - deadline) >= 0) return false;
+        fd_set writable;
+        FD_ZERO(&writable);
+        FD_SET(sock, &writable);
+        // the 3DS's select can miss a connect that finished and sleep out its whole wait, so it waits in short
+        // slices; writable without a peer is a connect that failed
+        struct timeval slice = {.tv_usec = HTTP_CONNECT_SLICE_MS * 1000};
+        int ready = select(sock + 1, NULL, &writable, NULL, &slice);
+        if (ready < 0) return false;
+        if (ready == 1 && getpeername(sock, (struct sockaddr*)&peer, &peer_len) != 0) return false;
+    }
 }
 
 // a receive that waits at most HTTP_TIMEOUT_S for something to arrive; the 3DS's sockets take no SO_RCVTIMEO

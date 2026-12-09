@@ -1,11 +1,22 @@
 # The lbw runtime runs every table access, call and refcount of every cart, so it lives in IRAM instead of
-# competing with cart code and PSRAM data for the flash cache.
+# competing with cart code and PSRAM data for the flash cache; IRAM is too small for all of it, so what a cart runs
+# at most a few times a frame, which the runtime marks RT_COLD (lua-but-worse/rt/rt.h), stays in flash.
+[sections:rt_cold]
+entries:
+    .rt_cold+
+
+[scheme:lbw_runtime]
+entries:
+    text -> iram0_text
+    rodata -> dram0_data
+    rt_cold -> flash_text
+
 [mapping:lbw_runtime]
 archive: libesp.a
 entries:
-    rt (noflash)
-    builtins (noflash)
-    fix32 (noflash)
+    rt (lbw_runtime)
+    builtins (lbw_runtime)
+    fix32 (lbw_runtime)
     # internal RAM is what carts' tables run short of; atan2 reads one entry a call, so a cache miss there is cheap
     fix32:atan_octant (default)
 

@@ -186,6 +186,9 @@ void engine_init() {
     loaded_rom = malloc(ROM_SIZE);
     assert(loaded_rom != NULL);
     reset_transparency();
+    // the menu's frames are paced before any cart's loop sets the deadline, and the clock can be anywhere in its
+    // range, so a deadline left at 0 can read as far in the future
+    frame_deadline = now();
 
     memset(map_data, 0, sizeof(map_data));
 

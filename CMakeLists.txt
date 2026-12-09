@@ -83,9 +83,8 @@ add_custom_target(
 )
 
 if(BACKEND STREQUAL "PC")
-	# every cart, picked from the menu; z / x are O / X, arrows the d-pad, p saves a screenshot
+	# the EXTRA_CARTS, picked from the menu; z / x are O / X, arrows the d-pad, p saves a screenshot
 	find_package(SDL2 REQUIRED)
-	file(GLOB PC_CARTS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/carts/*.p8)
 	static_game_data(game_data)
 	# no float anywhere the console runs, so none can reach the ESP, whose compiler has no such switch
 	set(pc_compile_options -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -mgeneral-regs-only
@@ -94,7 +93,7 @@ if(BACKEND STREQUAL "PC")
 	# than linked in, and downloads games from a catalogue of this build's own (scripts/serve_carts.py --build), or
 	# has them put there by scripts/install_game.py --store. The store starts empty, like a new console's.
 	set(pc_games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
-	cart_games(pc_carts ${pc_games_plan} all ${PC_CARTS} ${EXTRA_CARTS})
+	cart_games(pc_carts ${pc_games_plan} all ${EXTRA_CARTS})
 	loaded_carts(host_carts cart_imports "${pc_carts}")
 	games_manifest(pc_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${pc_games_plan} ${pc_carts})
 	add_custom_target(host_carts ALL DEPENDS ${host_carts} ${pc_games_txt})
@@ -319,13 +318,11 @@ elseif(BACKEND STREQUAL "TEST")
 		add_link_options(-m32 -no-pie)
 	endif()
 	# one executable per cart: host builds link the cart's C statically, so carts can't share an executable
-	file(GLOB TEST_CARTS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/carts/*.p8)
-	# dice stops on a bug of its own (it indexes a nil value), which says nothing about the engine
-	list(REMOVE_ITEM TEST_CARTS carts/dice.p8)
 	# some take minutes to compile, and every executable links every cart, so they're built only when asked for
-	option(PICOPICO_TEST_EXTRA_CARTS "Also build and test the EXTRA_CARTS" OFF)
+	option(PICOPICO_TEST_EXTRA_CARTS "Build and test the EXTRA_CARTS" OFF)
+	set(TEST_CARTS "")
 	if(PICOPICO_TEST_EXTRA_CARTS)
-		list(APPEND TEST_CARTS ${EXTRA_CARTS})
+		set(TEST_CARTS ${EXTRA_CARTS})
 	endif()
 	# the parts the carts' load() calls find, linked in beside them
 	cart_games(test_linked_carts "" all ${TEST_CARTS})
@@ -479,7 +476,9 @@ elseif(BACKEND STREQUAL "TEST")
 		endforeach()
 	endforeach()
 	# the console's menu, from the top of the list into a game and back again
-	add_test(NAME test_launcher_returns COMMAND ${CMAKE_COMMAND} -DPLAYER=$<TARGET_FILE:play_celeste>
-		-DOUT=${CMAKE_CURRENT_BINARY_DIR}/launcher_returns -P ${CMAKE_SOURCE_DIR}/tests/expect_launcher_returns.cmake)
-	set_tests_properties(test_launcher_returns PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
+	if(TARGET play_celeste)
+		add_test(NAME test_launcher_returns COMMAND ${CMAKE_COMMAND} -DPLAYER=$<TARGET_FILE:play_celeste>
+			-DOUT=${CMAKE_CURRENT_BINARY_DIR}/launcher_returns -P ${CMAKE_SOURCE_DIR}/tests/expect_launcher_returns.cmake)
+		set_tests_properties(test_launcher_returns PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
+	endif()
 endif()

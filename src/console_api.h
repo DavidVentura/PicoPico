@@ -68,7 +68,7 @@
     X(holdframe, 0, NONE, NONE) \
     X(stop, 0, NONE, NONE) \
     X(serial, VARIES, NUMBER, NONE) \
-    X(sfx, 0, NONE, NONE) \
+    X(sfx, VARIES, NUMBER, NONE) \
     X(sget, 1, NUMBER, NONE) \
     X(spr, 0, NONE, NONE) \
     X(sset, 0, NONE, NONE) \
@@ -82,7 +82,8 @@
 // that does: X(name, function, result, fewest, most, parameters...). A call fits when it passes between fewest
 // and most arguments (MANY: no limit) and gives a number to every NUM parameter it passes; a call whose
 // argument count is unknown only fits an entry for any count without NUM parameters. Results are NONE, NUMBER
-// (fix32 bits), BOOLEAN or SCALAR (an rt_value holding no reference). Parameters are NUM(default), fix32 bits
+// (fix32 bits), BOOLEAN, SCALAR (an rt_value holding no reference) or OPTIONAL, a SCALAR that is nil where the call
+// gives nothing, for a function that gives one value or none. Parameters are NUM(default), fix32 bits
 // in an int32_t with the default for a missing argument, VALUE, an rt_value that is nil when missing, or ARGS,
 // the argument array as the call gives it. A last NUMS(default) takes every argument past the others as an array
 // of fix32 words and their count, each the number the generic entry reads for it: a call fits when it passes a
@@ -95,8 +96,8 @@
     X(t, p8_time_value, NUMBER, 0, MANY) \
     X(print, p8_print_cursor, NUMBER, 1, 2, ARGS) \
     X(print, p8_print_at, NUMBER, 3, MANY, ARGS) \
-    X(sfx, p8_sfx_raw, NONE, 1, MANY, NUM(0), NUM(-1), NUM(0), NUM(0)) \
-    X(sfx, p8_sfx_args, NONE, 0, MANY, ARGS) \
+    X(sfx, p8_sfx_raw, OPTIONAL, 1, MANY, NUM(0), NUM(-1), NUM(0), NUM(0)) \
+    X(sfx, p8_sfx_args, OPTIONAL, 0, MANY, ARGS) \
     X(pset, p8_pset_values, NONE, 0, MANY, VALUE, VALUE, VALUE, COUNT) \
     X(spr, p8_spr_raw, NONE, 0, 5, NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), COUNT) \
     X(spr, p8_spr_values, NONE, 0, 7, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, COUNT) \
@@ -119,8 +120,8 @@ void p8_poke4_words(int32_t addr, const int32_t* words, uint16_t count);
 int32_t p8_print_at(const rt_value* args, uint16_t nargs);
 int32_t p8_print_cursor(const rt_value* args, uint16_t nargs);
 
-void p8_sfx_raw(int32_t n, int32_t channel, int32_t offset, int32_t length);
-void p8_sfx_args(const rt_value* args, uint16_t nargs);
+rt_value p8_sfx_raw(int32_t n, int32_t channel, int32_t offset, int32_t length);
+rt_value p8_sfx_args(const rt_value* args, uint16_t nargs);
 void p8_spr_raw(int32_t n, int32_t x, int32_t y, int32_t w, int32_t h, uint16_t nargs);
 void p8_spr_args(const rt_value* args, uint16_t nargs);
 void p8_pset_values(rt_value x, rt_value y, rt_value color, uint16_t nargs);

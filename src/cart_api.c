@@ -947,49 +947,49 @@ void p8__update_buttons(rt_value* out, uint8_t nout, const rt_value* args, uint1
 
 // ---- sound ----
 
-void p8_sfx_raw(int32_t n_bits, int32_t channel_bits, int32_t offset_bits, int32_t length_bits) {
+// sfx(n, channel, offset, length), giving what pico-8 gives: the channel an sfx plays on (-1 when the music keeps
+// every one it could take), -1 for stopping, and nothing for releasing a loop, for -2 as the channel, which stops sfx
+// n wherever it plays, or for a channel past 3, which does nothing. An n past the sfx plays the nearest one.
+rt_value p8_sfx_raw(int32_t n_bits, int32_t channel_bits, int32_t offset_bits, int32_t length_bits) {
     int16_t n = ((fix32_t){.bits=n_bits}).i;
     int16_t channel = ((fix32_t){.bits=channel_bits}).i;
     int16_t offset = ((fix32_t){.bits=offset_bits}).i;
     int16_t length = ((fix32_t){.bits=length_bits}).i;
-    if (n < -2 || n > 63) rt_error("sfx: invalid sfx %d", n);
-    if (channel < -2 || channel > 3) rt_error("sfx: invalid channel %d", channel);
+    if (channel < -2 || channel > 3) return RT_NIL_V;
     if (length < 0) rt_error("sfx: invalid length %d", length);
-    // pico-8 ignores an sfx() whose offset is past the last note, and plays a negative one from the start
-    if (offset > NOTES_PER_SFX - 1) {
-        return;
-    }
-    SoundCommand cmd;
     if (channel == -2) {
-        // -2 stops sfx n wherever it plays
-        cmd = n >= 0 ? (SoundCommand){.kind = SOUND_STOP_SFX, .sfx = n} : (SoundCommand){.kind = SOUND_STOP_ALL_SFX};
-    } else if (n == -1) {
-        cmd = channel == CHANNEL_AUTO ? (SoundCommand){.kind = SOUND_STOP_ALL_SFX}
-                                      : (SoundCommand){.kind = SOUND_STOP_CHANNEL, .channel = channel};
-    } else if (n == -2) {
-        cmd = channel == CHANNEL_AUTO ? (SoundCommand){.kind = SOUND_RELEASE_ALL}
-                                      : (SoundCommand){.kind = SOUND_RELEASE_CHANNEL, .channel = channel};
-    } else {
-        // a length of 0 plays the whole sfx
-        cmd = (SoundCommand){.kind = SOUND_PLAY_SFX, .play = {.sfx = n, .channel = channel,
-                             .offset = MAX(offset, 0), .length = length}};
+        sound_apply(n >= 0 ? (SoundCommand){.kind = SOUND_STOP_SFX, .sfx = MIN(n, SFX_COUNT - 1)}
+                           : (SoundCommand){.kind = SOUND_STOP_ALL_SFX});
+        return RT_NIL_V;
     }
-    sound_apply(cmd);
+    if (n == -1) {
+        sound_apply(channel == CHANNEL_AUTO ? (SoundCommand){.kind = SOUND_STOP_ALL_SFX}
+                                            : (SoundCommand){.kind = SOUND_STOP_CHANNEL, .channel = channel});
+        return RT_INT(-1);
+    }
+    if (n == -2) {
+        sound_apply(channel == CHANNEL_AUTO ? (SoundCommand){.kind = SOUND_RELEASE_ALL}
+                                            : (SoundCommand){.kind = SOUND_RELEASE_CHANNEL, .channel = channel});
+        return RT_NIL_V;
+    }
+    // an offset past the last note takes the channel and plays nothing; a negative one plays from the start
+    uint8_t sfx = MAX(0, MIN(n, SFX_COUNT - 1));
+    return RT_INT(sound_play_sfx(sfx, channel, MIN(MAX(offset, 0), NOTES_PER_SFX), length));
 }
 
-void p8_sfx_args(const rt_value* args, uint16_t nargs) {
+rt_value p8_sfx_args(const rt_value* args, uint16_t nargs) {
     // sfx() does nothing, where sfx(nil) plays sfx 0
-    if (nargs == 0) return;
+    if (nargs == 0) return RT_NIL_V;
     int16_t n = rt_arg_int(args, nargs, 0);
     int16_t channel = rt_arg_int_or(args, nargs, 1, CHANNEL_AUTO);
     int16_t offset = rt_arg_opt_int(args, nargs, 2, 0);
     int16_t length = rt_arg_opt_int(args, nargs, 3, 0);
-    p8_sfx_raw(RT_INT(n).num.bits, RT_INT(channel).num.bits, RT_INT(offset).num.bits, RT_INT(length).num.bits);
+    return p8_sfx_raw(RT_INT(n).num.bits, RT_INT(channel).num.bits, RT_INT(offset).num.bits, RT_INT(length).num.bits);
 }
 
 void p8_sfx(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    p8_sfx_args(args, nargs);
-    ret_none(out, nout);
+    rt_value played = p8_sfx_args(args, nargs);
+    rt_return(out, nout, &played, played.tag != RT_NIL);
 }
 
 void p8_music(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {

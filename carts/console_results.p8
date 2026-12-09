@@ -32,4 +32,15 @@ function inset(y) local x=0 while pget(x,y)==0 do x+=1 end return x end
 cls() rrectfill(0,0,40,40,8,7) assert(inset(0)==7 and inset(1)==5 and inset(2)==3 and inset(4)==2 and inset(7)==0,"rrectfill r8")
 cls() rrectfill(0,0,10,10,8,7) assert(inset(0)==3 and inset(3)==0,"rrectfill radius cap")
 cls() rrect(0,0,40,40,3,7) assert(pget(3,0)==7 and pget(2,0)==0 and pget(1,1)==7 and pget(2,1)==7 and pget(0,3)==7,"rrect r3")
+-- sfx gives the channel it plays on, -1 for stopping, and nothing for releasing, for -2 as the channel or for a
+-- channel past 3; with every channel busy it takes the last, and with every one the music's, none
+for n=0,63 do local a=0x3200+n*68 for i=0,31 do poke2(a+i*2,0x0a18) end poke(a+65,255) end
+assert(sfx(5)==0 and sfx(6)==1 and sfx(7)==2 and sfx(8)==3 and sfx(9)==3 and sfx(5)==0,"sfx channels")
+assert(sfx(-1)==-1 and sfx(-1,1)==-1 and via(sfx,-1)==-1,"sfx stopping")
+assert(sfx(2,1)==1 and sfx(3,1,4,8)==1 and via(sfx,2,2)==2,"sfx on a channel")
+assert(count(sfx(-2))==0 and count(sfx(-2,1))==0 and count(sfx(2,-2))==0 and count(sfx(2,4))==0,"sfx giving nothing")
+assert(count(sfx())==0 and count(via(sfx,-2))==0 and count(via(sfx,2,4))==0,"sfx giving nothing through a function")
+local played=sfx(70,0) assert(played==0 and stat(46)==63,"sfx past the last")
+sfx(-1) for p=0,3 do poke(0x3100+p*4,1,2,3,4) end
+music(0,0,15) assert(sfx(9)==-1,"sfx with every channel the music's") music(-1)
 printh("ok")

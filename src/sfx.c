@@ -25,6 +25,7 @@
 
 #define CHANNEL_COUNT 4
 #define PATTERN_COUNT 64
+#define SFX_COUNT 64
 #define PATTERN_SIZE 4
 // a pattern's channel byte: the sfx, bit 6 when the channel is silent, bit 7 one of the pattern's flags
 #define PATTERN_SFX_MASK 0x3f
@@ -152,7 +153,6 @@ static Sound sound = {
 };
 
 typedef enum {
-    SOUND_PLAY_SFX,
     SOUND_STOP_CHANNEL,
     SOUND_STOP_ALL_SFX,
     // stops one sfx wherever it plays
@@ -166,12 +166,6 @@ typedef enum {
 typedef struct {
     SoundCommandKind kind;
     union {
-        struct {
-            uint8_t sfx;
-            int8_t channel;     // CHANNEL_AUTO or 0..3
-            uint8_t offset;     // 0..31
-            uint16_t length;    // 0 plays until the sfx ends
-        } play;
         uint8_t channel;
         uint8_t sfx;
         struct {
@@ -618,9 +612,9 @@ static int8_t pick_channel(const Sound* s, uint8_t sfx) {
     return fastest;
 }
 
-static void sfx_play(Sound* s, uint8_t sfx, int8_t channel, uint8_t offset, uint16_t length) {
+static int8_t sfx_play(Sound* s, uint8_t sfx, int8_t channel, uint8_t offset, uint16_t length) {
     const int8_t ch = channel == CHANNEL_AUTO ? pick_channel(s, sfx) : channel;
-    if (ch == -1) return;
+    if (ch == -1) return -1;
     // an sfx plays on one channel at a time
     for (uint8_t i = 0; i < CHANNEL_COUNT; i++) {
         if (s->voices[i].owner != VOICE_IDLE && s->voices[i].track.sfx == sfx) s->voices[i].owner = VOICE_IDLE;
@@ -631,15 +625,22 @@ static void sfx_play(Sound* s, uint8_t sfx, int8_t channel, uint8_t offset, uint
         voice->music_sfx = voice->track.sfx;
     }
     voice_start(voice, VOICE_SFX, sfx, offset, length);
+    return ch;
+}
+
+// sfx(n, channel, offset, length) for an sfx to play: the channel it plays on, or -1 when every channel it could
+// take is the music's to keep. A length of 0 plays the whole sfx.
+int8_t sound_play_sfx(uint8_t sfx, int8_t channel, uint8_t offset, uint16_t length) {
+    sound_lock();
+    int8_t played = sfx_play(&sound, sfx, channel, offset, length);
+    sound_unlock();
+    return played;
 }
 
 void sound_apply(SoundCommand cmd) {
     Sound* s = &sound;
     sound_lock();
     switch (cmd.kind) {
-        case SOUND_PLAY_SFX:
-            sfx_play(s, cmd.play.sfx, cmd.play.channel, cmd.play.offset, cmd.play.length);
-            break;
         // stopping and releasing leave the music's channels alone
         case SOUND_STOP_CHANNEL:
             if (s->voices[cmd.channel].owner == VOICE_SFX) s->voices[cmd.channel].owner = VOICE_IDLE;

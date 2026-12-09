@@ -10,7 +10,6 @@ installs them, and a cart the console doesn't take has the whole game removed ag
 """
 import argparse
 import struct
-import zlib
 from pathlib import Path
 
 from host_store import StoredCart, read_index, write_index
@@ -37,7 +36,7 @@ def game_carts(build: Path, game: str, magic: int) -> list[Path]:
 
 
 def install_to_store(store: Path, game: str, files: list[Path]):
-    """Writes the files, then carts.txt listing them in place of the game's carts before, which is when the game
+    """Writes the files, then carts.bin listing them in place of the game's carts before, which is when the game
     changes; the old carts' files no longer listed go last."""
     store.mkdir(parents=True, exist_ok=True)
     before = read_index(store)
@@ -47,7 +46,7 @@ def install_to_store(store: Path, game: str, files: list[Path]):
         temporary = store / f"{file.stem}.cart.new"
         temporary.write_bytes(data)
         temporary.replace(store / f"{file.stem}.cart")
-        installed.append(StoredCart(file.stem, game, len(data), zlib.crc32(data)))
+        installed.append(StoredCart.of_file(file.stem, game, data))
     ids = {cart.id for cart in installed}
     kept = [cart for cart in before if cart.game != game and cart.id not in ids]
     write_index(store, kept + installed)

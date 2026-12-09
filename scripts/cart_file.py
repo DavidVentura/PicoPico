@@ -12,7 +12,8 @@ Calls and literal loads within the cart move with it and need nothing.
 Layout, little-endian: the image (header first, cart_layout.h), padded to 4 bytes, then RELOC_MAGIC, the number
 of address words and the number of call8s, then their image offsets in increasing order, each as the gap from
 the one before in ULEB128 (the first from 0): the words' gaps counted in words, the calls' in bytes. The lists
-are long and dense, so most gaps take a byte.
+are long and dense, so most gaps take a byte. Last is the cart's listing (LISTING, below), what the console's
+store keeps in front of the cart so its menu reads it in one go, with section offsets from the file's start.
 
 With --loaded, the cart is for a console that loads carts into RAM (any machine without the ESP's flash windows),
 built as a position-independent shared object. Its loadable segments become the image, laid out from address 0,
@@ -21,13 +22,18 @@ cart's own pointers, and write the addresses of the console functions it imports
 scripts/cart_vector.py lists them. Each relocated word already holds its addend (the pointer's value for a load
 address of 0), so the loader only adds. Layout, little-endian:
 
-    LOADED_MAGIC  u32 abi  u32 0  u32 image_size  u32 memory_size  u32 entry  u32 assets  u32 words  u32 imports
+    LOADED_MAGIC  u32 abi  u32 0  u32 image_size  u32 memory_size  u32 entry  u32 words  u32 imports
+    the listing (LISTING)
     the image, padded to 4 bytes
     the relocated words' image offsets, as gaps counted in words like above
     the imports: for each, the gap to its word likewise, then the index of the function it takes
 
 image_size sits where an ESP cart's does, so a catalogue reads both alike; memory_size adds what the image
-doesn't carry (bss), zeroed at load. entry and assets are image offsets of cart_exports and cart_assets.
+doesn't carry (bss), zeroed at load. entry is the image offset of cart_exports. The listing is what the menu shows
+of the cart and where its sections are, copied out of its cart_assets into a layout that doesn't depend on the
+machine's pointers (CartListing), so the console's store can keep it in its index and list carts without
+opening them: name, author, version and filename, each NUL-padded, then each section's file offset, then their
+packed lengths, then their lengths.
 """
 import argparse
 import re
@@ -118,7 +124,46 @@ def gaps(offsets: list[int], unit: int) -> bytes:
     return bytes(out)
 
 
-LOADED_MAGIC = 0x324C4350  # "PCL2"
+LOADED_MAGIC = 0x334C4350  # "PCL3"
+LOADED_HEADER = struct.Struct("<8I")
+
+
+def assets_constant(name: str) -> int:
+    header = (Path(__file__).resolve().parent.parent / "src" / "cart_assets.h").read_text()
+    return int(re.search(rf"#define {name} (\d+)", header).group(1))
+
+
+# src/cart_assets.h's CartSectionKind
+SECTION_COUNT = 5
+# the strings' fields, each with room for its NUL
+LISTING_STRINGS = [assets_constant(f"CART_{part}_MAX") + 1 for part in ("NAME", "AUTHOR", "VERSION", "FILENAME")]
+LISTING = struct.Struct("<" + "".join(f"{n}s" for n in LISTING_STRINGS) + f"{SECTION_COUNT}I{SECTION_COUNT}H{SECTION_COUNT}H")
+IMAGE_AT = LOADED_HEADER.size + LISTING.size
+
+
+def listing(image: bytes, assets: int, word: int, pointer_base: int, image_at: int) -> bytes:
+    """The cart's CartAssets at that image offset, as a CartListing: a pointer in the image less pointer_base is the
+    image offset it points at, and the image starts image_at into the cart's file."""
+    word_format = "<Q" if word == 8 else "<I"
+    strings = []
+    for i, field in enumerate(LISTING_STRINGS):
+        at = struct.unpack_from(word_format, image, assets + i * word)[0] - pointer_base
+        text = image[at:image.index(b"\0", at)]
+        if len(text) >= field:
+            raise SystemExit(f"the cart's listed string {text!r} is longer than the menu's {field - 1}")
+        strings.append(text)
+    # a CartSection is a pointer and two u16s, padded to the pointer's alignment
+    section_size = word + 4 + (-(word + 4) % word)
+    offsets, packed, lens = [], [], []
+    for k in range(SECTION_COUNT):
+        at = assets + len(LISTING_STRINGS) * word + k * section_size
+        data = struct.unpack_from(word_format, image, at)[0]
+        packed_len, length = struct.unpack_from("<HH", image, at + word)
+        # an empty section's data is NULL, which no offset is needed for
+        offsets.append(image_at + (data - pointer_base if data else 0))
+        packed.append(packed_len)
+        lens.append(length)
+    return LISTING.pack(*strings, *offsets, *packed, *lens)
 # per machine: the word size, whether relocations carry their addend (RELA) or find it in place (REL), which types
 # are the cart's own pointers, which take a symbol's address plus the addend, and which take the symbol's address
 # alone: a GOT slot's, whose word in place is no addend but what lazy binding would jump to, such as ARM's PLT
@@ -176,9 +221,10 @@ def loaded_cart(elf: ELFFile) -> bytes:
     own = {sym.name: sym["st_value"] for sym in elf.get_section_by_name(".symtab").iter_symbols()}
     words.sort()
     imported.sort()
-    header = struct.pack("<9I", LOADED_MAGIC, abi, 0, len(image), memory_size, own["cart_exports"], own["cart_assets"],
-                         len(words), len(imported))
-    out = bytearray(header + image + b"\0" * (-len(image) % 4) + gaps(words, word))
+    header = LOADED_HEADER.pack(LOADED_MAGIC, abi, 0, len(image), memory_size, own["cart_exports"], len(words),
+                                len(imported))
+    out = bytearray(header + listing(image, own["cart_assets"], word, 0, IMAGE_AT) + image + b"\0" * (-len(image) % 4) +
+                    gaps(words, word))
     previous = 0
     for offset, index in imported:
         out += uleb128((offset - previous) // word) + uleb128(index)
@@ -201,11 +247,13 @@ def main():
     if args.image is None or args.target is None:
         p.error("an ESP cart needs --image and --target")
     image = args.image.read_bytes()
+    windows = cart_windows(args.target)
     with args.elf.open("rb") as f:
-        offsets, calls = relocations(ELFFile(f), image, cart_windows(args.target))
+        offsets, calls = relocations(ELFFile(f), image, windows)
     padded = image + b"\0" * (-len(image) % 4)
+    assets = struct.unpack_from("<I", image, HEADER_ADDRESS_WORDS[1])[0] - windows.rodata
     args.out.write_bytes(padded + struct.pack("<III", RELOC_MAGIC, len(offsets), len(calls))
-                         + gaps(offsets, 4) + gaps(calls, 1))
+                         + gaps(offsets, 4) + gaps(calls, 1) + listing(image, assets, 4, windows.rodata, 0))
 
 
 if __name__ == "__main__":

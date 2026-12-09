@@ -27,81 +27,46 @@ static const rt_cart* cart;
 static uint8_t* cart_memory;
 static size_t cart_memory_size;
 
-static bool header_of(const uint8_t* file, uint32_t size, CartLoadedHeader* header) {
-    if (size < sizeof(*header)) return false;
-    memcpy(header, file, sizeof(*header));
-    return header->magic == CART_LOADED_MAGIC && header->image_size <= size - sizeof(*header) &&
+static bool header_of(CartStoreFile* file, uint32_t size, CartLoadedHeader* header) {
+    if (size < CART_LOADED_IMAGE_AT || !cart_store_file_read(file, 0, header, sizeof(*header))) return false;
+    return header->magic == CART_LOADED_MAGIC && header->image_size <= size - CART_LOADED_IMAGE_AT &&
            header->image_size <= header->memory_size;
 }
 
-// Before relocating, a pointer in the image holds its image offset (its address at a load address of 0), so
-// listing a cart reads its assets in place. Whether an offset leaves room for `len` bytes of the image after it:
+// Before relocating, a pointer in the image holds its image offset (its address at a load address of 0). Whether
+// an offset leaves room for `len` bytes of the image after it:
 static bool in_image(uintptr_t offset, uint32_t len, const CartLoadedHeader* header) {
     return offset <= header->image_size && len <= header->image_size - offset;
 }
 
-static void read_string(const uint8_t* image, uintptr_t offset, const CartLoadedHeader* header, char* dst, size_t size) {
-    size_t available = header->image_size - offset;
-    size_t len = strnlen((const char*)image + offset, available < size - 1 ? available : size - 1);
-    memcpy(dst, image + offset, len);
-    dst[len] = 0;
-}
-
-// what the menu and loader need from a cart's assets; false when it isn't a cart file this console can read
-static bool catalogue_entry(const uint8_t* file, uint32_t size, GameCart* entry, LoadedPlace* place) {
-    CartLoadedHeader header;
-    if (!header_of(file, size, &header) || !in_image(header.assets, sizeof(CartAssets), &header)) return false;
-    const uint8_t* image = file + sizeof(header);
-    CartAssets assets;
-    memcpy(&assets, image + header.assets, sizeof(assets));
-    uintptr_t name = (uintptr_t)assets.name, author = (uintptr_t)assets.author, version = (uintptr_t)assets.version;
-    uintptr_t filename = (uintptr_t)assets.filename;
-    if (!in_image(name, 1, &header) || !in_image(author, 1, &header) || !in_image(version, 1, &header) ||
-        !in_image(filename, 1, &header)) {
-        return false;
-    }
-    read_string(image, name, &header, entry->name, sizeof(entry->name));
-    read_string(image, author, &header, entry->author, sizeof(entry->author));
-    read_string(image, version, &header, entry->version, sizeof(entry->version));
-    read_string(image, filename, &header, entry->filename, sizeof(entry->filename));
-    for (uint8_t k = 0; k < CART_SECTION_COUNT; k++) {
-        const CartSection* section = &assets.sections[k];
-        uintptr_t data = (uintptr_t)section->data;
-        // nothing unpacks to more than the sprite sheet
-        if (!in_image(data, section->packed_len, &header) || section->len > 0x2000) return false;
-        place->section_offset[k] = sizeof(header) + data;
-        place->section_packed_len[k] = section->packed_len;
-        entry->section_len[k] = section->len;
-    }
-    // built against another console API, or for another machine, it would call the wrong functions
-    entry->runnable = header.abi == cart_abi;
-    return true;
-}
-
+// the store checked each cart's listing when it went in
 bool cart_catalogue_init(void) {
     free(catalogue);
     free(places);
-    catalogue_count = 0;
     uint32_t count;
-    CartStoreEntry* stored = cart_store_list(&count);
+    CartLoadedStored* stored = cart_store_list_loaded(&count);
+    assert(count <= UINT16_MAX);
     catalogue = calloc(count + 1, sizeof(GameCart));
     places = calloc(count + 1, sizeof(LoadedPlace));
     assert(catalogue != NULL && places != NULL);
     for (uint32_t i = 0; i < count; i++) {
-        GameCart* entry = &catalogue[catalogue_count];
-        snprintf(entry->id, sizeof(entry->id), "%s", stored[i].id);
-        snprintf(entry->game, sizeof(entry->game), "%s", stored[i].game);
-        uint32_t size;
-        uint8_t* file = cart_store_read(entry->id, &size);
-        bool readable = file != NULL && catalogue_entry(file, size, entry, &places[catalogue_count]);
-        free(file);
-        if (!readable) {
-            printf("%s isn't a cart file this console can read; skipped\n", entry->id);
-            *entry = (GameCart){0};
-            continue;
+        const CartListing* listing = &stored[i].listing;
+        GameCart* entry = &catalogue[i];
+        snprintf(entry->id, sizeof(entry->id), "%s", stored[i].entry.id);
+        snprintf(entry->game, sizeof(entry->game), "%s", stored[i].entry.game);
+        snprintf(entry->name, sizeof(entry->name), "%s", listing->name);
+        snprintf(entry->author, sizeof(entry->author), "%s", listing->author);
+        snprintf(entry->version, sizeof(entry->version), "%s", listing->version);
+        snprintf(entry->filename, sizeof(entry->filename), "%s", listing->filename);
+        for (uint8_t k = 0; k < CART_SECTION_COUNT; k++) {
+            places[i].section_offset[k] = listing->section_offset[k];
+            places[i].section_packed_len[k] = listing->section_packed_len[k];
+            entry->section_len[k] = listing->section_len[k];
         }
-        catalogue_count++;
+        // built against another console API, or for another machine, it would call the wrong functions
+        entry->runnable = stored[i].abi == cart_abi;
     }
+    catalogue_count = count;
     free(stored);
     return true;
 }
@@ -131,21 +96,25 @@ void cart_section_read(const GameCart* c, CartSectionKind kind, uint8_t* dst, ui
     uint16_t n = len < section_len ? len : section_len;
     if (n > 0) {
         uint32_t size;
-        uint8_t* file = cart_store_read(c->id, &size);
+        CartStoreFile* file = cart_store_file_open(c->id, &size);
+        uint8_t* packed = malloc(place->section_packed_len[kind]);
         // listed from this very file, which only installing or removing changes, and they list carts again
-        assert(file != NULL);
+        assert(file != NULL && packed != NULL);
+        bool read = cart_store_file_read(file, place->section_offset[kind], packed, place->section_packed_len[kind]);
+        cart_store_file_close(file);
+        assert(read);
         // a section that fits inflates straight into place; a longer one, which pico-8 cuts short, through a copy
         bool fits = n == section_len;
         uint8_t* whole = fits ? dst : malloc(section_len);
         assert(whole != NULL);
         uLongf inflated = section_len;
-        int result = uncompress(whole, &inflated, file + place->section_offset[kind], place->section_packed_len[kind]);
+        int result = uncompress(whole, &inflated, packed, place->section_packed_len[kind]);
         assert(result == Z_OK && inflated == section_len);
         if (!fits) {
             memcpy(dst, whole, n);
             free(whole);
         }
-        free(file);
+        free(packed);
     }
     memset(dst + n, 0, len - n);
 }
@@ -192,32 +161,45 @@ static bool relocate(uint8_t* memory, const CartLoadedHeader* header, const uint
     return true;
 }
 
+// the image straight into the memory it runs from, then the lists to relocate it with
+static bool load_image(CartStoreFile* file, uint32_t size, const CartLoadedHeader* header, const char* id) {
+    if (!cart_store_file_read(file, CART_LOADED_IMAGE_AT, cart_memory, header->image_size)) return false;
+    uint32_t lists_at = CART_LOADED_IMAGE_AT + ((header->image_size + 3) & ~3u);
+    if (lists_at > size) return false;
+    uint32_t lists_len = size - lists_at;
+    uint8_t* lists = malloc(lists_len > 0 ? lists_len : 1);
+    assert(lists != NULL);
+    bool relocated = cart_store_file_read(file, lists_at, lists, lists_len) &&
+                     relocate(cart_memory, header, lists, lists + lists_len);
+    free(lists);
+    if (!relocated) printf("%s: its relocations don't fit its image\n", id);
+    return relocated;
+}
+
 bool native_cart_load(const GameCart* c) {
     assert(cart == NULL);
     assert(c->runnable);
     uint32_t size;
-    uint8_t* file = cart_store_read(c->id, &size);
+    CartStoreFile* file = cart_store_file_open(c->id, &size);
+    if (file == NULL) return false;
     CartLoadedHeader header;
-    if (file == NULL || !header_of(file, size, &header)) {
-        free(file);
+    if (!header_of(file, size, &header)) {
+        cart_store_file_close(file);
         return false;
     }
     cart_memory_size = header.memory_size;
     // zeroed, which is the bss
     cart_memory = cart_code_alloc(cart_memory_size);
     if (cart_memory == NULL) {
-        free(file);
+        cart_store_file_close(file);
         printf("%s: no memory to run it from\n", c->id);
         return false;
     }
-    memcpy(cart_memory, file + sizeof(header), header.image_size);
-    const uint8_t* lists = file + sizeof(header) + ((header.image_size + 3) & ~3u);
-    bool relocated = lists <= file + size && relocate(cart_memory, &header, lists, file + size);
-    free(file);
-    if (!relocated) {
+    bool loaded = load_image(file, size, &header, c->id);
+    cart_store_file_close(file);
+    if (!loaded) {
         cart_code_free(cart_memory, cart_memory_size);
         cart_memory = NULL;
-        printf("%s: its relocations don't fit its image\n", c->id);
         return false;
     }
     cart_code_ready(cart_memory, cart_memory_size);

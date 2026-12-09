@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import games  # noqa: E402
 import serve_carts  # noqa: E402
+from cart_file import LISTING  # noqa: E402
 from to_c import cart_identifier  # noqa: E402
 from games import Game, GamesError, Loads, cart_name_stem, select_games  # noqa: E402
 
@@ -192,8 +193,8 @@ class Catalogue(unittest.TestCase):
     """serve_carts.py's pages: a game, its size, and its carts in the order they install."""
 
     def test_game_entry(self):
-        part = struct.pack("<9I", serve_carts.LOADED_MAGIC, 1, 0, 40, 40, 0, 0, 0, 0) + bytes(40)
-        entry = struct.pack("<9I", serve_carts.LOADED_MAGIC, 1, 0, 20, 20, 0, 0, 0, 0) + bytes(20)
+        part = struct.pack("<8I", serve_carts.LOADED_MAGIC, 1, 0, 40, 40, 0, 0, 0) + bytes(LISTING.size + 40)
+        entry = struct.pack("<8I", serve_carts.LOADED_MAGIC, 1, 0, 20, 20, 0, 0, 0) + bytes(LISTING.size + 20)
         files = {"lab_2_p8.cart": part, "lab_p8.cart": entry}
         shown = serve_carts.Listed(b"lab", b"mOT", b"1.2")
         listed = serve_carts.game_entry(shown, ["lab_2_p8", "lab_p8"], files, b"")

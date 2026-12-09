@@ -116,7 +116,7 @@ static void unmap_window(uint32_t vaddr, uint32_t len) {
 
 // What the catalogue keeps of a cart beyond GameCart: where its image and sections are in the partition.
 typedef struct {
-    uint32_t offset;
+    uint32_t image_offset;
     uint32_t section_offset[CART_SECTION_COUNT];
     uint16_t section_packed_len[CART_SECTION_COUNT];
 } StoredCart;
@@ -126,54 +126,30 @@ static GameCart* catalogue;
 static StoredCart* stored;
 static uint16_t catalogue_count;
 
-// where in the partition the image's byte at a data-window address is, if it's in the image
-static bool image_offset_of(uint32_t addr, uint32_t image_offset, const cart_image_header* header, uint32_t* out) {
-    uint32_t base = CART_RODATA_VADDR + header->link_offset;
-    if (addr < base || addr >= base + header->image_size) return false;
-    *out = image_offset + (addr - base);
-    return true;
-}
-
-// a NUL-terminated string from the partition, cut to fit
-static void read_string(uint32_t offset, char* dst, size_t size) {
-    ESP_ERROR_CHECK(esp_partition_read(carts_partition, offset, dst, size - 1));
-    dst[size - 1] = '\0';
-}
-
-// Fills in what the menu and loader need from the cart's header and assets; false when it isn't a cart image
-// this firmware can read at all.
-static bool catalogue_entry(GameCart* cart, StoredCart* where) {
-    cart_image_header header;
-    ESP_ERROR_CHECK(esp_partition_read(carts_partition, where->offset, &header, sizeof(header)));
-    if (header.magic != CART_MAGIC) return false;
-    // the partition starts on a page, so the offset in it is the offset in the page
-    uint32_t in_page = where->offset % CART_PAGE_SIZE;
-    if (header.link_offset != in_page || in_page + header.image_size > CART_IMAGE_MAX) return false;
-    uint32_t at;
-    if (!image_offset_of(header.assets, where->offset, &header, &at)) return false;
-    CartAssets assets;
-    ESP_ERROR_CHECK(esp_partition_read(carts_partition, at, &assets, sizeof(assets)));
-    if (!image_offset_of((uint32_t)assets.name, where->offset, &header, &at)) return false;
-    read_string(at, cart->name, sizeof(cart->name));
-    if (!image_offset_of((uint32_t)assets.author, where->offset, &header, &at)) return false;
-    read_string(at, cart->author, sizeof(cart->author));
-    if (!image_offset_of((uint32_t)assets.version, where->offset, &header, &at)) return false;
-    read_string(at, cart->version, sizeof(cart->version));
-    if (!image_offset_of((uint32_t)assets.filename, where->offset, &header, &at)) return false;
-    read_string(at, cart->filename, sizeof(cart->filename));
+// What the menu and loader need of the cart stored at offset, from its preamble, which the store checked when it
+// went in.
+static void catalogue_entry(uint32_t offset, GameCart* cart, StoredCart* where) {
+    cart_preamble preamble;
+    cart_store_preamble(offset, &preamble);
+    const CartListing* listing = &preamble.listing;
+    // ids are shorter than CART_ID_LEN, which leaves room for their NUL
+    snprintf(cart->id, sizeof(cart->id), "%.*s", CART_ID_LEN - 1, preamble.id);
+    snprintf(cart->game, sizeof(cart->game), "%.*s", CART_ID_LEN - 1, preamble.game);
+    snprintf(cart->name, sizeof(cart->name), "%s", listing->name);
+    snprintf(cart->author, sizeof(cart->author), "%s", listing->author);
+    snprintf(cart->version, sizeof(cart->version), "%s", listing->version);
+    snprintf(cart->filename, sizeof(cart->filename), "%s", listing->filename);
+    where->image_offset = offset + CART_PREAMBLE_SIZE;
     for (uint8_t k = 0; k < CART_SECTION_COUNT; k++) {
-        const CartSection* section = &assets.sections[k];
-        if (!image_offset_of((uint32_t)section->data, where->offset, &header, &where->section_offset[k])) return false;
-        // the packed bytes have to be in the image too, and nothing unpacks to more than the sprite sheet
-        uint32_t packed_end = where->section_offset[k] + section->packed_len;
-        if (packed_end > where->offset + header.image_size || section->len > 0x2000) return false;
-        cart->section_len[k] = section->len;
-        where->section_packed_len[k] = section->packed_len;
+        where->section_offset[k] = offset + listing->section_offset[k];
+        where->section_packed_len[k] = listing->section_packed_len[k];
+        cart->section_len[k] = listing->section_len[k];
     }
+    cart_image_header header;
+    ESP_ERROR_CHECK(esp_partition_read(carts_partition, where->image_offset, &header, sizeof(header)));
     // built against another firmware's console API, it would call the wrong functions
-    cart->runnable = header.abi == cart_vector[0] &&
+    cart->runnable = preamble.abi == cart_vector[0] &&
                      header.bss_start + header.bss_size <= CART_RAM_ADDR + CART_RAM_SIZE;
-    return true;
 }
 
 bool cart_catalogue_init(void) {
@@ -184,27 +160,15 @@ bool cart_catalogue_init(void) {
     // read again after the store changed; nothing holds entries of the old one by then (the menu asks)
     free(catalogue);
     free(stored);
-    catalogue_count = 0;
     uint32_t count;
-    cart_dir_entry* dir = cart_store_entries(&count);
+    uint32_t* offsets = cart_store_offsets(&count);
+    assert(count <= UINT16_MAX);
     catalogue = calloc(count + 1, sizeof(GameCart));
     stored = calloc(count + 1, sizeof(StoredCart));
     assert(catalogue != NULL && stored != NULL);
-    for (uint32_t i = 0; i < count; i++) {
-        GameCart* cart = &catalogue[catalogue_count];
-        StoredCart* where = &stored[catalogue_count];
-        // ids are shorter than CART_ID_LEN, which leaves room for their NUL
-        snprintf(cart->id, sizeof(cart->id), "%.*s", CART_ID_LEN - 1, dir[i].id);
-        snprintf(cart->game, sizeof(cart->game), "%.*s", CART_ID_LEN - 1, dir[i].game);
-        where->offset = dir[i].offset;
-        if (!catalogue_entry(cart, where)) {
-            ESP_LOGW(TAG, "%s isn't a cart image this firmware can read; skipped", cart->id);
-            *cart = (GameCart){0};
-            continue;
-        }
-        catalogue_count++;
-    }
-    free(dir);
+    for (uint32_t i = 0; i < count; i++) catalogue_entry(offsets[i], &catalogue[i], &stored[i]);
+    catalogue_count = count;
+    free(offsets);
     return true;
 }
 
@@ -267,7 +231,7 @@ volatile uint32_t native_cart_generation;
 bool native_cart_load(const GameCart* c) {
     assert(cart == NULL);
     assert(c->runnable);
-    uint32_t offset = stored[catalogue_index(c)].offset;
+    uint32_t offset = stored[catalogue_index(c)].image_offset;
     cart_image_header header;
     ESP_ERROR_CHECK(esp_partition_read(carts_partition, offset, &header, sizeof(header)));
     uint32_t image_paddr = carts_partition->address + offset;

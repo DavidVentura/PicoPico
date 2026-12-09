@@ -47,7 +47,7 @@ def layout_constant(name: str) -> int:
     return int(re.search(rf"#define {name} (0x[0-9A-Fa-f]+|\d+)", header).group(1), 0)
 
 
-LOADED_MAGIC = 0x324C4350  # "PCL2", scripts/cart_file.py --loaded
+LOADED_MAGIC = 0x334C4350  # "PCL3", scripts/cart_file.py --loaded
 
 
 # the ABI this build's console has and where its cart files are: an ESP build's vector script records its ABI,

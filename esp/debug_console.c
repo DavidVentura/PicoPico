@@ -686,12 +686,14 @@ static void console_command(char* line) {
     if (console_network(line)) return;
     if (strcmp(line, "carts") == 0) {
         uint32_t count;
-        cart_dir_entry* entries = cart_store_entries(&count);
+        uint32_t* offsets = cart_store_offsets(&count);
         for (uint32_t i = 0; i < count; i++) {
-            printf("cart %.*s %.*s 0x%lx %lu\n", CART_ID_LEN, entries[i].id, CART_ID_LEN, entries[i].game,
-                   (unsigned long)entries[i].offset, (unsigned long)entries[i].size);
+            cart_preamble preamble;
+            cart_store_preamble(offsets[i], &preamble);
+            printf("cart %.*s %.*s 0x%lx %lu\n", CART_ID_LEN, preamble.id, CART_ID_LEN, preamble.game,
+                   (unsigned long)offsets[i], (unsigned long)preamble.size);
         }
-        free(entries);
+        free(offsets);
         printf("carts end\n");
         return;
     }

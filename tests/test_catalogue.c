@@ -257,6 +257,21 @@ int main(void) {
     assert(seen == index.count && several > 0 && named == 2);
     assert(cart_catalogue_init() && cart_count() == carts);
 
+    // the menu lists carts from the store's index alone, so what goes in is checked whole: a cart file cut short, one
+    // whose listing reaches past its image, and one whose name doesn't end are refused
+    uint32_t celeste_size;
+    uint8_t* celeste = read_file(PICOPICO_STORE_DIR, "celeste.cart", &celeste_size);
+    assert(cart_store_add("celeste", "celeste", celeste, celeste_size / 2) == INSTALL_NOT_A_CART);
+    CartListing* listing = (CartListing*)(celeste + sizeof(CartLoadedHeader));
+    uint32_t label_at = listing->section_offset[CART_LABEL];
+    listing->section_offset[CART_LABEL] = celeste_size;
+    assert(cart_store_add("celeste", "celeste", celeste, celeste_size) == INSTALL_NOT_A_CART);
+    listing->section_offset[CART_LABEL] = label_at;
+    memset(listing->name, 'x', sizeof(listing->name));
+    assert(cart_store_add("celeste", "celeste", celeste, celeste_size) == INSTALL_NOT_A_CART);
+    free(celeste);
+    assert(cart_listed("celeste") && cart_count() == carts);
+
     // a game asked for by a host starts from its entry, found by the game's exact id; a part's id is no game's
     StorePage first = read_page(dir, index.first);
 

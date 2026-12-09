@@ -1,17 +1,24 @@
-"""Fills a PC console's cart store (src/cart_store_host.c) with cart files, replacing what it held, for tests that
-need carts installed: each goes in as <id>.cart, named after its file, and carts.txt lists them with the game
-games.txt (scripts/games.py) says each is part of.
+"""Fills a PC or 3DS console's cart store (src/cart_store_host.c) with cart files, replacing what it held, for
+tests that need carts installed: each goes in as <id>.cart, named after its file, and carts.bin lists them with the
+game games.txt (scripts/games.py) says each is part of.
 
     host_store.py --store DIR --games GAMES_TXT CART...
 """
 import argparse
 import os
 import shutil
+import struct
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-INDEX = "carts.txt"
+from cart_file import LISTING, LOADED_HEADER
+
+INDEX = "carts.bin"
+INDEX_MAGIC = 0x31534350  # "PCS1"
+# src/cart_loaded.h's CartLoadedStored: the id and game NUL-padded, the size, the crc, the abi, then the cart's
+# listing as its file has it
+RECORD = struct.Struct(f"<32s32sIII{LISTING.size}s")
 
 
 @dataclass(frozen=True)
@@ -20,28 +27,38 @@ class StoredCart:
     game: str
     size: int
     crc: int
+    abi: int
+    listing: bytes
+
+    @staticmethod
+    def of_file(cart_id: str, game: str, data: bytes) -> "StoredCart":
+        """A cart file as the console's store lists it once it's in."""
+        abi = struct.unpack_from("<I", data, 4)[0]
+        listing = data[LOADED_HEADER.size:LOADED_HEADER.size + LISTING.size]
+        return StoredCart(cart_id, game, len(data), zlib.crc32(data), abi, listing)
 
 
 def read_index(store: Path) -> list[StoredCart]:
-    """carts.txt as the console reads it: "id game size crc"."""
+    """carts.bin as the console reads it."""
     index = store / INDEX
     if not index.exists():
         return []
+    data = index.read_bytes()
+    magic, count = struct.unpack_from("<II", data)
+    # the index is the store's own; one it didn't write is a bug or tampering
+    if magic != INDEX_MAGIC or len(data) != 8 + count * RECORD.size:
+        raise ValueError(f"{index}: not a store index")
     carts = []
-    for line in index.read_text().splitlines():
-        fields = line.split()
-        # the index is the store's own; one it didn't write is a bug or tampering
-        if len(fields) != 4:
-            raise ValueError(f"{index}: not an \"id game size crc\" line: {line!r}")
-        cart_id, game, size, crc = fields
-        carts.append(StoredCart(cart_id, game, int(size), int(crc, 16)))
+    for cart_id, game, size, crc, abi, listing in RECORD.iter_unpack(data[8:]):
+        carts.append(StoredCart(cart_id.rstrip(b"\0").decode(), game.rstrip(b"\0").decode(), size, crc, abi, listing))
     return carts
 
 
 def write_index(store: Path, carts: list[StoredCart]):
     """Whole or not at all, as the console writes it: to a temporary name, then over the old one."""
     temporary = store / f"{INDEX}.new"
-    temporary.write_text("".join(f"{c.id} {c.game} {c.size} {c.crc:08x}\n" for c in carts))
+    records = b"".join(RECORD.pack(c.id.encode(), c.game.encode(), c.size, c.crc, c.abi, c.listing) for c in carts)
+    temporary.write_bytes(struct.pack("<II", INDEX_MAGIC, len(carts)) + records)
     os.replace(temporary, store / INDEX)
 
 
@@ -71,7 +88,7 @@ def main():
             raise SystemExit(f"{cart}: not a cart of any game in {args.games}")
         data = cart.read_bytes()
         (args.store / f"{cart.stem}.cart").write_bytes(data)
-        stored.append(StoredCart(cart.stem, owner[cart.stem], len(data), zlib.crc32(data)))
+        stored.append(StoredCart.of_file(cart.stem, owner[cart.stem], data))
     write_index(args.store, stored)
 
 

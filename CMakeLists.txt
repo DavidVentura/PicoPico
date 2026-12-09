@@ -316,7 +316,7 @@ elseif(BACKEND STREQUAL "TEST")
 	games_manifest(loaded_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${loaded_games_plan} ${loaded_test_all})
 	set(loaded_test_store ${CMAKE_CURRENT_BINARY_DIR}/loaded_store)
 	cart_store_seed(${loaded_test_store} "${loaded_test_carts}" ${loaded_games_txt})
-	add_custom_target(loaded_test_store ALL DEPENDS ${loaded_test_store}/carts.txt)
+	add_custom_target(loaded_test_store ALL DEPENDS ${loaded_test_store}/carts.bin)
 	# the same games as a catalogue, read back and installed as the store screens would
 	set(catalogue_export ${CMAKE_CURRENT_BINARY_DIR}/catalogue_export)
 	add_custom_command(OUTPUT ${catalogue_export}/stamp

@@ -14,19 +14,26 @@
 #define CART_RAM_SIZE 0x4000
 
 #define CART_PAGE_SIZE 0x10000
-// Images are packed back to back on these boundaries rather than a page each (scripts/cart_file.py explains how
-// they run from anywhere in their page).
+// Carts are packed back to back on these boundaries, the flash's erase sectors, rather than a page each
+// (scripts/cart_file.py explains how they run from anywhere in their page): each owns its sectors, so installing
+// one erases nothing of another.
 #define CART_IMAGE_ALIGN 0x1000
-// The partition starts with two copies of the directory, a sector each. A change is written to the copy not in
-// use, with the next sequence number, so losing power halfway leaves the other intact.
-#define CART_DIR_SIZE 0x1000
-#define CART_DIR_COPIES 2
-// identifies the image format, header and CartAssets included; bumped when either changes
-#define CART_MAGIC 0x34434350  // "PCC4"
-#define CART_DIR_MAGIC 0x34524944  // "DIR4"
+// A stored cart is its preamble, then its file. The preamble's size keeps the image as aligned in its sector as
+// anything the linker lays out in it asks.
+#define CART_PREAMBLE_SIZE 0x200
+// The partition starts with two sectors of slots, the current one being the one with the higher sequence number.
+// A slot is where an installed cart starts, written into erased flash, so installing and removing never erase it:
+// installing writes a slot's place, then commits it; removing clears its state. Once the slots run out, the live
+// ones are copied into the other sector with the next sequence number, and its header written last.
+#define CART_SLOT_SECTORS 2
+// identifies the cart file format, header, CartAssets and listing included; bumped when any changes
+#define CART_MAGIC 0x35434350  // "PCC5"
+#define CART_SLOTS_MAGIC 0x31544c53  // "SLT1"
+#define CART_PREAMBLE_MAGIC 0x31525043  // "CPR1"
 #ifndef CART_LAYOUT_LD
 // CART_ID_LEN
 #include "cart_storage.h"
+#include "cart_assets.h"
 #endif
 
 #ifndef CART_LAYOUT_LD
@@ -50,26 +57,40 @@ typedef struct {
     uint32_t bss_size;
 } cart_image_header;
 
-// At the start of each directory copy, written by the console's installer.
+// At the start of each slot sector, written once the sector's slots are.
 typedef struct {
     uint32_t magic;
-    // the copy with the higher one is current
     uint32_t seq;
-    uint32_t count;
-    // CRC-32 (zlib's) of the entries; a copy that doesn't match was cut short
-    uint32_t crc;
-} cart_dir_header;
+} cart_slots_header;
 
-// A cart file: where it starts in the partition, on a CART_IMAGE_ALIGN boundary, and its whole length. Placing it
-// adjusts its addresses, so source_crc is the CRC-32 of the file as it was built, which catalogues list.
+// A slot's state, which only ever loses bits: erased, then committed once its place is written, then cleared when
+// the cart is removed. Anything else is a write that power was lost in the middle of, so no cart.
+#define CART_SLOT_ERASED 0xffff
+#define CART_SLOT_LIVE 0x00ff
+#define CART_SLOT_CLEARED 0x0000
+
 typedef struct {
-    char id[CART_ID_LEN] __attribute__((nonstring));
+    // where the cart starts, in CART_IMAGE_ALIGN sectors from the partition's start
+    uint16_t sector;
+    uint16_t state;
+} cart_slot;
+
+#define CART_SLOTS_PER_SECTOR ((CART_IMAGE_ALIGN - sizeof(cart_slots_header)) / sizeof(cart_slot))
+
+// In front of each stored cart: what the store and the menu need of it, in one read. Placing the cart adjusts its
+// file, so source_crc is the CRC-32 of the file as it was built, which catalogues list. The listing's section
+// offsets are from the preamble's start.
+typedef struct {
+    uint32_t magic;
+    char id[CART_ID_LEN];
     // the id of the cart its game starts from
-    char game[CART_ID_LEN] __attribute__((nonstring));
-    uint32_t offset;
+    char game[CART_ID_LEN];
     uint32_t size;
     uint32_t source_crc;
-} cart_dir_entry;
+    uint32_t abi;
+    CartListing listing;
+} cart_preamble;
+_Static_assert(sizeof(cart_preamble) <= CART_PREAMBLE_SIZE, "the preamble fits in front of the image");
 
 #endif
 

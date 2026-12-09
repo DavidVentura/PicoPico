@@ -205,8 +205,8 @@ endfunction()
 # fills a PC console's cart store with these cart files, replacing what it held, each a cart of the game games_txt
 # lists it in; for tests, which need carts installed
 function(cart_store_seed store files games_txt)
-	add_custom_command(OUTPUT ${store}/carts.txt
+	add_custom_command(OUTPUT ${store}/carts.bin
 		COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/host_store.py --store ${store} --games ${games_txt} ${files}
-		DEPENDS ${files} ${games_txt} ${PICOPICO_DIR}/scripts/host_store.py
+		DEPENDS ${files} ${games_txt} ${PICOPICO_DIR}/scripts/host_store.py ${PICOPICO_DIR}/scripts/cart_file.py
 		VERBATIM)
 endfunction()

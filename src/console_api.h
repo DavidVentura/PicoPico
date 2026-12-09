@@ -6,7 +6,8 @@
 // builtin calling convention. The compiler reads this list to resolve calls, and the firmware exports
 // every entry to the ELF loader, so it is the one place that defines the console API.
 // X(name, results, kinds, effects): how many values a call gives (VARIES: it depends on the arguments, as peek's
-// count or print's position do), the kinds they can be, NONE or NUMBER, BOOLEAN, STRING, TABLE and NIL joined by |, and
+// count does; BY_COUNT(n0, n1, ...): n0 for a call passing no arguments, n1 for one passing one, and the last for any
+// call passing more), the kinds they can be, NONE or NUMBER, BOOLEAN, STRING, TABLE and NIL joined by |, and
 // what else a call does, NONE or these joined by |: RETAINS, it keeps an argument past the call or gives a table,
 // both of which the compiler must place on the heap; READS, it reads the contents of a table in its first argument;
 // CALLS, it can run the cart's code; SUSPENDS, it can pause the cart until a later frame; ALLOCATES, what it gives
@@ -27,7 +28,7 @@
     X(dget, 1, NUMBER, NONE) \
     X(dset, 0, NONE, NONE) \
     X(extcmd, 0, NONE, NONE) \
-    X(fget, 1, NUMBER|BOOLEAN, NONE) \
+    X(fget, BY_COUNT(0, 1), NUMBER|BOOLEAN, NONE) \
     X(fillp, 1, NUMBER, NONE) \
     X(flip, 0, NONE, CALLS|SUSPENDS) \
     X(fset, 0, NONE, NONE) \
@@ -52,11 +53,11 @@
     X(poke, 0, NONE, NONE) \
     X(poke2, 0, NONE, NONE) \
     X(poke4, 0, NONE, NONE) \
-    X(print, 2, NUMBER, NONE) \
+    X(print, BY_COUNT(0, 2), NUMBER, NONE) \
     X(pset, 0, NONE, NONE) \
     X(rect, 0, NONE, NONE) \
     X(rectfill, 0, NONE, NONE) \
-    X(reload, 0, NONE, NONE) \
+    X(reload, 1, NUMBER, NONE) \
     X(reset, 0, NONE, NONE) \
     X(rrect, 0, NONE, NONE) \
     X(rrectfill, 0, NONE, NONE) \
@@ -66,14 +67,14 @@
     X(_update_buttons, 0, NONE, NONE) \
     X(holdframe, 0, NONE, NONE) \
     X(stop, 0, NONE, NONE) \
-    X(serial, 1, NUMBER, NONE) \
+    X(serial, VARIES, NUMBER, NONE) \
     X(sfx, 0, NONE, NONE) \
     X(sget, 1, NUMBER, NONE) \
     X(spr, 0, NONE, NONE) \
     X(sset, 0, NONE, NONE) \
     X(sspr, 0, NONE, NONE) \
     X(stat, 1, NUMBER|BOOLEAN|STRING|NIL, ALLOCATES) \
-    X(tline, 0, NONE, NONE) \
+    X(tline, BY_COUNT(1, 1, 0), NUMBER, NONE) \
     X(t, 1, NUMBER, NONE) \
     X(time, 1, NUMBER, NONE)
 
@@ -92,7 +93,7 @@
 #define CONSOLE_DIRECT_API(X) \
     X(time, p8_time_value, NUMBER, 0, MANY) \
     X(t, p8_time_value, NUMBER, 0, MANY) \
-    X(print, p8_print_cursor, NUMBER, 0, 2, ARGS) \
+    X(print, p8_print_cursor, NUMBER, 1, 2, ARGS) \
     X(print, p8_print_at, NUMBER, 3, MANY, ARGS) \
     X(sfx, p8_sfx_raw, NONE, 1, MANY, NUM(0), NUM(-1), NUM(0), NUM(0)) \
     X(sfx, p8_sfx_args, NONE, 0, MANY, ARGS) \

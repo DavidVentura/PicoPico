@@ -394,19 +394,32 @@ void gfx_rect(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t col
     }
 }
 
-// how far row `row` of an h-tall box with corner radius r is inset from each side, along the corner circles
+// How far row `row` of an h-tall box with corner radius r is inset from each side. Pico-8's corners are those of a
+// circle one wider than the radius, stepped as circles are (gfx_circle), over the radius's rows.
 static int16_t rrect_inset(int16_t row, int16_t h, int16_t r) {
     int16_t from_edge = row < h / 2 ? row : h - 1 - row;
     if (from_edge >= r) return 0;
-    int32_t dv = r - from_edge, run = 0;
-    while ((run + 1) * (run + 1) <= (int32_t)r * r - dv * dv) run++;
-    return r - run;
+    int16_t circle = r + 1, wanted = circle - from_edge, half = 0;
+    int16_t x = circle, y = 0, err = 1 - circle;
+    while (x >= y) {
+        if (y == wanted) half = MAX(half, x);
+        if (x == wanted) half = MAX(half, y);
+        y++;
+        if (err < 0) {
+            err += 2 * y + 1;
+        } else {
+            x--;
+            err += 2 * (y - x) + 1;
+        }
+    }
+    return circle - half;
 }
 
-// pico-8's rounded rectangles take a size rather than a second corner; the radius is capped at half the size
+// pico-8's rounded rectangles take a size rather than a second corner; the radius is capped a pixel short of half
+// the size
 void gfx_rrect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, palidx_t color, bool fill) {
     if (w <= 0 || h <= 0) return;
-    r = MAX(0, MIN(r, MIN(w, h) / 2));
+    r = MAX(0, MIN(r, MIN(w, h) / 2 - 1));
     for (int16_t row = 0; row < h; row++) {
         int16_t inset = rrect_inset(row, h, r);
         if (fill || row == 0 || row == h - 1) {

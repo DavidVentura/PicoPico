@@ -124,10 +124,12 @@ static void memory_registers_boot(void) {
 // reset(): pico-8 sets its draw state back to how it boots, all but the print cursor and 0x5f24
 void draw_state_reset(void) {
     uint8_t cursor_x = drawstate.cursor_x, cursor_y = drawstate.cursor_y;
+    int16_t tline_precision = drawstate.tline_precision;
     uint8_t kept = ram[0x5f24 - 0x4300];
     drawstate = drawstate_at_boot;
     drawstate.cursor_x = cursor_x;
     drawstate.cursor_y = cursor_y;
+    drawstate.tline_precision = tline_precision;
     palettes_reset();
     memory_registers_boot();
     ram[0x5f24 - 0x4300] = kept;

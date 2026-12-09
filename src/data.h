@@ -86,6 +86,9 @@ typedef struct {
 	int16_t x0, y0, x1, y1;
 } ClipBounds;
 
+// tline's map coordinates have this many fraction bits unless a cart sets others, which makes 1 a map cell
+#define TLINE_CELL_PRECISION 13
+
 typedef struct DrawState_s {
 	uint8_t     pen_color   ;
 	uint8_t     bg_color    ;
@@ -108,6 +111,8 @@ typedef struct DrawState_s {
 	uint8_t     fill_secondary;
 	// pico-8's screen transformation register (0x5f2c): how the screen is shown, not how it's drawn
 	uint8_t     screen_mode;
+	// tline(bits): the fraction bits of tline's map coordinates, 13 for coordinates in cells; reset() keeps it
+	int16_t     tline_precision;
 } DrawState_t;
 
 DrawState_t DrawState;
@@ -116,6 +121,7 @@ DrawState_t DrawState;
 DrawState_t drawstate = {
 	.pen_color   = 6,
 	.bg_color    = 0,
+	.tline_precision = TLINE_CELL_PRECISION,
 	.clip_corners = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT},
 	.clip        = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT},
 	.camera_x    = 0,

@@ -109,9 +109,14 @@ void p8_memset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
 }
 
 // reload(dest, source, length, [file]): copies a cart's data into memory, the running cart's unless a file
-// names another; without arguments, all of the running cart's
+// names another; a call that doesn't pass the length reloads all of it, whatever else it passes, as pico-8 does. It
+// gives the length.
 void p8_reload(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    ret_none(out, nout);
+    bool partial = nargs >= 3;
+    uint16_t dst = partial ? (uint16_t)rt_arg_int(args, nargs, 0) : 0;
+    uint16_t src = partial ? (uint16_t)rt_arg_int(args, nargs, 1) : 0;
+    int16_t len = partial ? rt_arg_int(args, nargs, 2) : 0x4300;
+    ret_int(out, nout, len);
     const GameCart* cart = loaded_cart;
     if (nargs > 3 && args[3].tag != RT_NIL) {
         if (!rt_is_str(args[3])) rt_error("reload: the file must be a string");
@@ -119,9 +124,6 @@ void p8_reload(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
         // like a file that isn't there: carts probe for the files they might have
         if (cart == NULL) return;
     }
-    uint16_t dst = (uint16_t)rt_arg_opt_int(args, nargs, 0, 0);
-    uint16_t src = (uint16_t)rt_arg_opt_int(args, nargs, 1, 0);
-    int16_t len = rt_arg_int_or(args, nargs, 2, 0x4300);
     if (len <= 0) return;
     if (src + len > 0x4300) rt_error("reload: 0x%x+0x%x reaches past the cart's data into its code", src, len);
     rom_copy(cart, dst, src, len);
@@ -275,7 +277,25 @@ void p8_map(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     ret_none(out, nout);
 }
 
+// a map coordinate of tline's at the precision a cart set, at the one that makes 1 a map cell, which tline() draws
+// with
+static fix32_t tline_coordinate(fix32_t at) {
+    int16_t shift = drawstate.tline_precision - TLINE_CELL_PRECISION;
+    if (shift >= 32 || shift <= -32) return __ZERO;
+    return (fix32_t){.bits = shift >= 0 ? at.bits >> shift : (int32_t)((uint32_t)at.bits << -shift)};
+}
+
 void p8_tline(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    // tline(bits) sets the precision, 0 the default, and gives the one it replaces, as tline() gives the precision
+    if (nargs < 2) {
+        int16_t previous = drawstate.tline_precision;
+        if (nargs == 1) {
+            int16_t bits = rt_arg_int(args, nargs, 0);
+            drawstate.tline_precision = bits == 0 ? TLINE_CELL_PRECISION : bits;
+        }
+        ret_int(out, nout, previous);
+        return;
+    }
     int16_t x0 = rt_arg_opt_int(args, nargs, 0, 0);
     int16_t y0 = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0);
@@ -286,7 +306,8 @@ void p8_tline(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
     fix32_t mdx = rt_arg_num_or(args, nargs, 6, (fix32_t){.bits = 0x2000});
     fix32_t mdy = rt_arg_num(args, nargs, 7, __ZERO);
     MapLayer layer = map_layer(rt_arg_opt_int(args, nargs, 8, 0));
-    tline(x0, y0, x1, y1, mx, my, mdx, mdy, layer);
+    tline(x0, y0, x1, y1, tline_coordinate(mx), tline_coordinate(my), tline_coordinate(mdx), tline_coordinate(mdy),
+          layer);
     ret_none(out, nout);
 }
 
@@ -322,7 +343,12 @@ static bool flag_bit(int16_t bit) {
 }
 
 void p8_fget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    int16_t n = rt_arg_opt_int(args, nargs, 0, 0);
+    // fget() gives nothing, where fget(nil) is sprite 0's flags
+    if (nargs == 0) {
+        ret_none(out, nout);
+        return;
+    }
+    int16_t n = rt_arg_int(args, nargs, 0);
     uint8_t flags = flag_sprite(n) ? graphics.game.flags[n] : 0;
     if (nargs < 2) {
         ret_int(out, nout, flags);
@@ -594,11 +620,9 @@ int32_t p8_print_at(const rt_value* args, uint16_t nargs) {
 
 // gives where the text ended: its right edge, and the line below it, where the cursor now is
 void p8_print(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    // print() prints nothing, where print(nil) prints nil's text; pico-8 gives nothing for it either, but print's
-    // results are numbers to the compiler, so it gives where the cursor is
+    // print() prints and gives nothing, where print(nil) prints nil's text
     if (nargs == 0) {
-        rt_value cursor[2] = {RT_INT(drawstate.cursor_x), RT_INT(drawstate.cursor_y)};
-        rt_return(out, nout, cursor, 2);
+        ret_none(out, nout);
         return;
     }
     int32_t right = nargs < 3 ? p8_print_cursor(args, nargs) : p8_print_at(args, nargs);
@@ -990,6 +1014,11 @@ void p8_music(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
 // on the BBS, so those channels and the rest take nothing. Gives the length taken, in the 1/8ths of a byte gpio
 // bit strings count in.
 void p8_serial(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    // pico-8 gives nothing for text in place of an address with no length, and moves nothing
+    if (nargs == 2 && rt_is_str(args[1])) {
+        ret_none(out, nout);
+        return;
+    }
     int16_t channel = rt_arg_int(args, nargs, 0);
     uint16_t address = (uint16_t)rt_arg_int(args, nargs, 1);
     fix32_t length = rt_arg_num(args, nargs, 2, __ZERO);
@@ -1102,9 +1131,11 @@ void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
             ret_int(out, nout, status.music_playing ? status.pattern : -1);
             return;
         }
-        case 55: // patterns played since music() started
-            ret_int(out, nout, sound_status().patterns_played);
+        case 55: { // patterns played since music() started
+            SoundStatus status = sound_status();
+            ret_int(out, nout, status.music_playing ? status.patterns_played : -1);
             return;
+        }
         case 56: { // ticks played of the current pattern
             SoundStatus status = sound_status();
             ret_int(out, nout, status.music_playing ? (int32_t)status.pattern_ticks : -1);

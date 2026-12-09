@@ -85,19 +85,22 @@
 // in an int32_t with the default for a missing argument, VALUE, an rt_value that is nil when missing, or ARGS,
 // the argument array as the call gives it. A last NUMS(default) takes every argument past the others as an array
 // of fix32 words and their count, each the number the generic entry reads for it: a call fits when it passes a
-// known number of arguments and each of these is a number or a constant, which the compiler reads as a number. The firmware exports every function named here.
+// known number of arguments and each of these is a number or a constant, which the compiler reads as a number. A
+// last COUNT is a uint16_t, how many arguments the call passes, for an entry that reads an argument the call
+// doesn't pass otherwise than the nil or default it is given for it, as pico-8 reads spr's height as 0 when the call
+// passes a width alone. The firmware exports every function named here.
 #define CONSOLE_DIRECT_API(X) \
     X(time, p8_time_value, NUMBER, 0, MANY) \
     X(t, p8_time_value, NUMBER, 0, MANY) \
     X(print, p8_print_cursor, NUMBER, 0, 2, ARGS) \
     X(print, p8_print_at, NUMBER, 3, MANY, ARGS) \
-    X(sfx, p8_sfx_raw, NONE, 0, MANY, NUM(0), NUM(-1), NUM(0), NUM(0)) \
+    X(sfx, p8_sfx_raw, NONE, 1, MANY, NUM(0), NUM(-1), NUM(0), NUM(0)) \
     X(sfx, p8_sfx_args, NONE, 0, MANY, ARGS) \
-    X(pset, p8_pset_values, NONE, 0, MANY, VALUE, VALUE, VALUE) \
-    X(spr, p8_spr_raw, NONE, 0, 5, NUM(0), NUM(0), NUM(0), NUM(1), NUM(1)) \
-    X(spr, p8_spr_values, NONE, 0, 7, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE) \
+    X(pset, p8_pset_values, NONE, 0, MANY, VALUE, VALUE, VALUE, COUNT) \
+    X(spr, p8_spr_raw, NONE, 0, 5, NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), COUNT) \
+    X(spr, p8_spr_values, NONE, 0, 7, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, COUNT) \
     X(spr, p8_spr_args, NONE, 0, MANY, ARGS) \
-    X(sspr, p8_sspr_values, NONE, 0, 10, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE) \
+    X(sspr, p8_sspr_values, NONE, 0, 10, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, COUNT) \
     X(pal, p8_pal_reset, NONE, 0, 0) \
     X(pal, p8_pal_raw, NUMBER, 2, MANY, NUM(0), NUM(0), NUM(0)) \
     X(btn, p8_btn_mask, NUMBER, 0, 0) \
@@ -108,7 +111,7 @@
     X(btnp, p8_btnp_raw, BOOLEAN, 1, MANY, NUM(0), NUM(0)) \
     X(btnp, p8_btnp_value, BOOLEAN, 1, MANY, VALUE, VALUE) \
     X(btnp, p8_btnp_args, SCALAR, 0, MANY, ARGS) \
-    X(poke4, p8_poke4_words, NONE, 0, MANY, NUM(0), NUMS(0))
+    X(poke4, p8_poke4_words, NONE, 2, MANY, NUM(0), NUMS(0))
 
 int32_t p8_time_value(void);
 void p8_poke4_words(int32_t addr, const int32_t* words, uint16_t count);
@@ -117,12 +120,13 @@ int32_t p8_print_cursor(const rt_value* args, uint16_t nargs);
 
 void p8_sfx_raw(int32_t n, int32_t channel, int32_t offset, int32_t length);
 void p8_sfx_args(const rt_value* args, uint16_t nargs);
-void p8_spr_raw(int32_t n, int32_t x, int32_t y, int32_t w, int32_t h);
+void p8_spr_raw(int32_t n, int32_t x, int32_t y, int32_t w, int32_t h, uint16_t nargs);
 void p8_spr_args(const rt_value* args, uint16_t nargs);
-void p8_pset_values(rt_value x, rt_value y, rt_value color);
-void p8_spr_values(rt_value n, rt_value x, rt_value y, rt_value w, rt_value h, rt_value flip_x, rt_value flip_y);
-void p8_sspr_values(rt_value sx, rt_value sy, rt_value sw, rt_value sh, rt_value dx, rt_value dy, rt_value dw, rt_value dh,
-                    rt_value flip_x, rt_value flip_y);
+void p8_pset_values(rt_value x, rt_value y, rt_value color, uint16_t nargs);
+void p8_spr_values(rt_value n, rt_value x, rt_value y, rt_value w, rt_value h, rt_value flip_x, rt_value flip_y,
+                   uint16_t nargs);
+void p8_sspr_values(rt_value sx, rt_value sy, rt_value sw, rt_value sh, rt_value dx, rt_value dy, rt_value dw,
+                    rt_value dh, rt_value flip_x, rt_value flip_y, uint16_t nargs);
 void p8_pal_reset(void);
 int32_t p8_pal_raw(int32_t color, int32_t to, int32_t mode);
 int32_t p8_btn_mask(void);

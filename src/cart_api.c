@@ -26,7 +26,7 @@ uint8_t rt_peek(uint16_t addr) {
 // values from consecutive addresses (pico-8 0.2), as carts read back a save in one call
 static void peek_values(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs, uint8_t width) {
     uint16_t addr = (uint16_t)rt_arg_int(args, nargs, 0);
-    int16_t n = rt_arg_opt_int(args, nargs, 1, 1);
+    int16_t n = rt_arg_int_or(args, nargs, 1, 1);
     // only the values the caller takes are read
     uint16_t count = n <= 0 ? 0 : nout == RT_MULTRET ? (uint16_t)n : MIN((uint16_t)n, nout);
     rt_value inline_values[8];
@@ -53,14 +53,20 @@ void p8_peek4(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
     peek_values(out, nout, args, nargs, 4);
 }
 
+// poke, poke2 and poke4 write a value even when the call passes none, which reads 0 as nil does
 void p8_poke(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0);
+    if (nargs < 2) mem_write(a, 0);
     for (uint16_t i = 1; i < nargs; i++) mem_write(a + i - 1, (uint8_t)rt_arg_int(args, nargs, i));
     ret_none(out, nout);
 }
 
 void p8_poke2(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0);
+    if (nargs < 2) {
+        mem_write(a, 0);
+        mem_write(a + 1, 0);
+    }
     for (uint16_t i = 1; i < nargs; i++) {
         uint16_t v = (uint16_t)rt_arg_int(args, nargs, i);
         mem_write(a + (i - 1) * 2, v & 0xff);
@@ -75,6 +81,7 @@ static void poke4_word(uint16_t a, uint32_t v) {
 
 void p8_poke4(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0);
+    if (nargs < 2) poke4_word(a, 0);
     for (uint16_t i = 1; i < nargs; i++) poke4_word(a + (i - 1) * 4, (uint32_t)rt_arg_num(args, nargs, i, __ZERO).bits);
     ret_none(out, nout);
 }
@@ -114,7 +121,7 @@ void p8_reload(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
     }
     uint16_t dst = (uint16_t)rt_arg_opt_int(args, nargs, 0, 0);
     uint16_t src = (uint16_t)rt_arg_opt_int(args, nargs, 1, 0);
-    int16_t len = rt_arg_opt_int(args, nargs, 2, 0x4300);
+    int16_t len = rt_arg_int_or(args, nargs, 2, 0x4300);
     if (len <= 0) return;
     if (src + len > 0x4300) rt_error("reload: 0x%x+0x%x reaches past the cart's data into its code", src, len);
     rom_copy(cart, dst, src, len);
@@ -174,17 +181,25 @@ void p8_cls(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     ret_none(out, nout);
 }
 
-void p8_spr_raw(int32_t n, int32_t x, int32_t y, int32_t w, int32_t h) {
+// spr draws one sprite unless the call passes a width, and then reads its height too, which it doesn't pass reading 0
+// as nil does
+static bool spr_sized(uint16_t nargs) {
+    return nargs > 3;
+}
+
+void p8_spr_raw(int32_t n, int32_t x, int32_t y, int32_t w, int32_t h, uint16_t nargs) {
+    fix32_t width = spr_sized(nargs) ? (fix32_t){.bits=w} : __ONE;
+    fix32_t height = spr_sized(nargs) ? (fix32_t){.bits=h} : __ONE;
     render_many(&graphics.game, ((fix32_t){.bits=n}).i, ((fix32_t){.bits=x}).i,
-                ((fix32_t){.bits=y}).i, -1, false, false, (fix32_t){.bits=w}, (fix32_t){.bits=h});
+                ((fix32_t){.bits=y}).i, -1, false, false, width, height);
 }
 
 void p8_spr_args(const rt_value* args, uint16_t nargs) {
     int16_t n = rt_arg_int(args, nargs, 0);
     int16_t x = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t y = rt_arg_opt_int(args, nargs, 2, 0);
-    fix32_t w = rt_arg_num(args, nargs, 3, __ONE);
-    fix32_t h = rt_arg_num(args, nargs, 4, __ONE);
+    fix32_t w = spr_sized(nargs) ? rt_arg_num(args, nargs, 3, __ZERO) : __ONE;
+    fix32_t h = spr_sized(nargs) ? rt_arg_num(args, nargs, 4, __ZERO) : __ONE;
     bool flip_x = rt_arg_opt_bool(args, nargs, 5, false);
     bool flip_y = rt_arg_opt_bool(args, nargs, 6, false);
     render_many(&graphics.game, n, x, y, -1, flip_x, flip_y, w, h);
@@ -195,18 +210,15 @@ static inline int16_t value_int(rt_value v) {
     return v.tag == RT_NUM ? v.num.i : rt_int_value(v);
 }
 
-static inline int16_t value_opt_int(rt_value v, int16_t dflt) {
-    return v.tag == RT_NUM ? v.num.i : rt_opt_int_value(v, dflt);
-}
-
-// spr given values the compiler couldn't prove numbers, or flips, one by one rather than in an array built for it;
-// a missing argument comes as nil, which the generic entry reads the same as, and they're read in its order
-void p8_spr_values(rt_value n, rt_value x, rt_value y, rt_value w, rt_value h, rt_value flip_x, rt_value flip_y) {
+// spr given values the compiler couldn't prove numbers, or flips, one by one rather than in an array built for it,
+// with how many the call passes; a missing argument comes as nil, and they're read in the generic entry's order
+void p8_spr_values(rt_value n, rt_value x, rt_value y, rt_value w, rt_value h, rt_value flip_x, rt_value flip_y,
+                   uint16_t nargs) {
     int16_t sprite = value_int(n);
-    int16_t at_x = value_opt_int(x, 0);
-    int16_t at_y = value_opt_int(y, 0);
-    fix32_t width = rt_num_value(w, __ONE);
-    fix32_t height = rt_num_value(h, __ONE);
+    int16_t at_x = value_int(x);
+    int16_t at_y = value_int(y);
+    fix32_t width = spr_sized(nargs) ? rt_num_value(w, __ZERO) : __ONE;
+    fix32_t height = spr_sized(nargs) ? rt_num_value(h, __ZERO) : __ONE;
     render_many(&graphics.game, sprite, at_x, at_y, -1, rt_truthy(flip_x), rt_truthy(flip_y), width, height);
 }
 
@@ -215,16 +227,22 @@ void p8_spr(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     ret_none(out, nout);
 }
 
-void p8_sspr_values(rt_value sx, rt_value sy, rt_value sw, rt_value sh, rt_value dx, rt_value dy, rt_value dw, rt_value dh,
-                    rt_value flip_x, rt_value flip_y) {
+// sspr draws at the size it takes unless the call passes a width, and then reads its height too, which it doesn't
+// pass reading 0 as nil does
+static bool sspr_sized(uint16_t nargs) {
+    return nargs > 6;
+}
+
+void p8_sspr_values(rt_value sx, rt_value sy, rt_value sw, rt_value sh, rt_value dx, rt_value dy, rt_value dw,
+                    rt_value dh, rt_value flip_x, rt_value flip_y, uint16_t nargs) {
     int16_t from_x = value_int(sx);
     int16_t from_y = value_int(sy);
     int16_t from_w = value_int(sw);
     int16_t from_h = value_int(sh);
     int16_t to_x = value_int(dx);
     int16_t to_y = value_int(dy);
-    int16_t to_w = value_opt_int(dw, from_w);
-    int16_t to_h = value_opt_int(dh, from_h);
+    int16_t to_w = sspr_sized(nargs) ? value_int(dw) : from_w;
+    int16_t to_h = sspr_sized(nargs) ? value_int(dh) : from_h;
     render_stretched(&graphics.game, from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h, rt_truthy(flip_x),
                      rt_truthy(flip_y));
 }
@@ -236,8 +254,8 @@ void p8_sspr(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     int16_t sh = rt_arg_int(args, nargs, 3);
     int16_t dx = rt_arg_int(args, nargs, 4);
     int16_t dy = rt_arg_int(args, nargs, 5);
-    int16_t dw = rt_arg_opt_int(args, nargs, 6, sw);
-    int16_t dh = rt_arg_opt_int(args, nargs, 7, sh);
+    int16_t dw = sspr_sized(nargs) ? rt_arg_int(args, nargs, 6) : sw;
+    int16_t dh = sspr_sized(nargs) ? rt_arg_int(args, nargs, 7) : sh;
     bool flip_x = rt_arg_opt_bool(args, nargs, 8, false);
     bool flip_y = rt_arg_opt_bool(args, nargs, 9, false);
     render_stretched(&graphics.game, sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y);
@@ -265,7 +283,7 @@ void p8_tline(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
     fix32_t mx = rt_arg_num(args, nargs, 4, __ZERO);
     fix32_t my = rt_arg_num(args, nargs, 5, __ZERO);
     // one map pixel per screen pixel, along x
-    fix32_t mdx = rt_arg_num(args, nargs, 6, (fix32_t){.bits = 0x2000});
+    fix32_t mdx = rt_arg_num_or(args, nargs, 6, (fix32_t){.bits = 0x2000});
     fix32_t mdy = rt_arg_num(args, nargs, 7, __ZERO);
     MapLayer layer = map_layer(rt_arg_opt_int(args, nargs, 8, 0));
     tline(x0, y0, x1, y1, mx, my, mdx, mdy, layer);
@@ -315,6 +333,11 @@ void p8_fget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 }
 
 void p8_fset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    // fset(n) sets nothing, where fset(n, nil) clears every flag
+    if (nargs < 2) {
+        ret_none(out, nout);
+        return;
+    }
     int16_t n = rt_arg_int(args, nargs, 0);
     if (nargs < 3) {
         uint8_t flags = rt_arg_int(args, nargs, 1);
@@ -336,7 +359,7 @@ void p8_fset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 // a pico-8 color argument: the low nibble is the color, the high one the fill pattern's second color, which
 // needs fillp(); without it only the color is kept, as everything that draws indexes 16-entry tables with it
 static uint8_t color_arg(const rt_value* args, uint16_t nargs, uint8_t i, uint8_t fallback) {
-    return rt_arg_opt_int(args, nargs, i, fallback) & 0x0f;
+    return rt_arg_int_or(args, nargs, i, fallback) & 0x0f;
 }
 
 #define FILL_FLAGS_REGISTER 0x5f34
@@ -357,12 +380,12 @@ static Pen pen_arg(const rt_value* args, uint16_t nargs, uint8_t i) {
     int16_t current = drawstate.pen_color | drawstate.fill_secondary << 4;
     // without the flags only the integer part matters, and every shape call reads one
     if (!(flags & 0x3)) {
-        int16_t raw = rt_arg_opt_int(args, nargs, i, current);
+        int16_t raw = rt_arg_int_or(args, nargs, i, current);
         drawstate.fill_secondary = (raw >> 4) & 0x0f;
         drawstate.pen_color = raw & 0x0f;
         return (Pen){drawstate.pen_color, false};
     }
-    uint32_t bits = (uint32_t)rt_arg_num(args, nargs, i, (fix32_t){.bits = current << 16}).bits;
+    uint32_t bits = (uint32_t)rt_arg_num_or(args, nargs, i, (fix32_t){.bits = current << 16}).bits;
     if ((flags & 0x1) && (bits & 0x10000000)) {
         uint16_t pattern = bits & 0xffff;
         uint16_t fraction = (bits >> 24 & 1) << 15 | (bits >> 25 & 1) << 14 | (bits >> 26 & 1) << 13;
@@ -384,7 +407,9 @@ static uint8_t pen(const rt_value* args, uint16_t nargs, uint8_t i) {
 #define LINE_END_UNSET_REGISTER 0x5f35
 
 void p8_line(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    if (nargs == 0) {
+    // line() and line(col) leave no end to continue from, line(col) setting the color
+    if (nargs < 2) {
+        if (nargs == 1) pen(args, nargs, 0);
         ram[LINE_END_UNSET_REGISTER - 0x4300] = 1;
         ret_none(out, nout);
         return;
@@ -469,11 +494,20 @@ typedef struct {
 } CircleRadius;
 
 static CircleRadius circle_radius(const rt_value* args, uint16_t nargs) {
-    fix32_t r = rt_arg_num(args, nargs, 2, fix32_from_int16(4));
+    fix32_t r = rt_arg_num_or(args, nargs, 2, fix32_from_int16(4));
     return (CircleRadius){.whole = r.i, .widen = feature_on(FEATURE_EVEN_CIRCLES) && (r.f & 0x8000) ? 1 : 0};
 }
 
+// a circle needs the call to pass where it is, nil as it may be
+static bool circle_placed(uint16_t nargs) {
+    return nargs >= 2;
+}
+
 void p8_circ(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    if (!circle_placed(nargs)) {
+        ret_none(out, nout);
+        return;
+    }
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
     CircleRadius r = circle_radius(args, nargs);
     uint8_t color = pen(args, nargs, 3);
@@ -482,6 +516,10 @@ void p8_circ(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 }
 
 void p8_circfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    if (!circle_placed(nargs)) {
+        ret_none(out, nout);
+        return;
+    }
     int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
     CircleRadius r = circle_radius(args, nargs);
     Pen p = pen_arg(args, nargs, 3);
@@ -514,11 +552,20 @@ void p8_ovalfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nar
     ret_none(out, nout);
 }
 
+// what print shows of a value, as tostr gives it: pico-8 prints any value, numbers, booleans and nil included
+static rt_value print_text(rt_value v) {
+    if (rt_is_str(v)) {
+        rt_incref(v);
+        return v;
+    }
+    char text[32];
+    rt_tostr_text(v, text);
+    return rt_str_new((const uint8_t*)text, strlen(text));
+}
+
 // Without coordinates print goes at the cursor, through the camera, and its \n goes back to the left margin.
 int32_t p8_print_cursor(const rt_value* args, uint16_t nargs) {
-    // pico-8 prints any value, numbers and booleans included
-    rt_value text = RT_NIL_V;
-    rt_tostring(&text, rt_arg(args, nargs, 0));
+    rt_value text = print_text(rt_arg(args, nargs, 0));
     uint8_t color = color_arg(args, nargs, 1, drawstate.pen_color);
     int16_t cx = drawstate.camera_x, cy = drawstate.camera_y;
     PrintEnd end = print_cart((const char*)rt_str_data(text), rt_str_len(text), drawstate.cursor_x - cx,
@@ -530,8 +577,7 @@ int32_t p8_print_cursor(const rt_value* args, uint16_t nargs) {
 }
 
 int32_t p8_print_at(const rt_value* args, uint16_t nargs) {
-    rt_value text = RT_NIL_V;
-    rt_tostring(&text, rt_arg(args, nargs, 0));
+    rt_value text = print_text(rt_arg(args, nargs, 0));
     int16_t x = rt_arg_opt_int(args, nargs, 1, 0);
     int16_t y = rt_arg_opt_int(args, nargs, 2, 0);
     uint8_t color = color_arg(args, nargs, 3, drawstate.pen_color);
@@ -548,6 +594,13 @@ int32_t p8_print_at(const rt_value* args, uint16_t nargs) {
 
 // gives where the text ended: its right edge, and the line below it, where the cursor now is
 void p8_print(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    // print() prints nothing, where print(nil) prints nil's text; pico-8 gives nothing for it either, but print's
+    // results are numbers to the compiler, so it gives where the cursor is
+    if (nargs == 0) {
+        rt_value cursor[2] = {RT_INT(drawstate.cursor_x), RT_INT(drawstate.cursor_y)};
+        rt_return(out, nout, cursor, 2);
+        return;
+    }
     int32_t right = nargs < 3 ? p8_print_cursor(args, nargs) : p8_print_at(args, nargs);
     rt_value results[2] = {RT_NUM_BITS(right), RT_INT(drawstate.cursor_y)};
     rt_return(out, nout, results, 2);
@@ -617,8 +670,9 @@ int32_t p8_pal_raw(int32_t color, int32_t to, int32_t mode) {
 }
 
 void p8_pal(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    // pico-8 resets for a nil or false first argument too, which carts pass for "no palette"
-    if (nargs == 0 || args[0].tag == RT_NIL || (args[0].tag == RT_BOOL && !args[0].b)) {
+    // pico-8 resets for a nil or false palette alone too, which carts pass for "no palette"; with a color to map it
+    // to, nil is color 0
+    if (nargs == 0 || (nargs == 1 && (args[0].tag == RT_NIL || (args[0].tag == RT_BOOL && !args[0].b)))) {
         p8_pal_reset();
         ret_none(out, nout);
         return;
@@ -671,19 +725,26 @@ void p8_palt(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     ret_int(out, nout, (int16_t)previous);
 }
 
-void p8_pset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
-    int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
-    _pset(x, y, pen(args, nargs, 2));
-    ret_none(out, nout);
+// a pixel needs the call to pass where it is, nil as it may be
+static bool pixel_placed(uint16_t nargs) {
+    return nargs >= 2;
 }
 
-// pset given its values one by one rather than in an array built for it; a missing argument comes as nil, which
-// the generic entry reads the same as
-void p8_pset_values(rt_value x, rt_value y, rt_value color) {
-    int16_t at_x = value_opt_int(x, 0);
-    int16_t at_y = value_opt_int(y, 0);
-    _pset(at_x, at_y, pen(&color, 1, 0));
+void p8_pset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    ret_none(out, nout);
+    if (!pixel_placed(nargs)) return;
+    int16_t x = rt_arg_int(args, nargs, 0);
+    int16_t y = rt_arg_int(args, nargs, 1);
+    _pset(x, y, pen(args, nargs, 2));
+}
+
+// pset given its values one by one rather than in an array built for it, with how many the call passes; a missing
+// argument comes as nil
+void p8_pset_values(rt_value x, rt_value y, rt_value color, uint16_t nargs) {
+    if (!pixel_placed(nargs)) return;
+    int16_t at_x = value_int(x);
+    int16_t at_y = value_int(y);
+    _pset(at_x, at_y, pen(&color, nargs - 2, 0));
 }
 
 void p8_pget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -730,15 +791,16 @@ void p8_clip(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
                                 RT_INT(drawstate.clip.y1 - drawstate.clip.y0)};
         rt_return(out, nout, previous, 4);
     }
-    if (nargs == 0) {
+    // a call that doesn't pass the whole rectangle, nil as any of it may be, resets it
+    if (nargs < 4) {
         clip_reset();
         return;
     }
-    int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
-    int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
+    int16_t x = rt_arg_int(args, nargs, 0);
+    int16_t y = rt_arg_int(args, nargs, 1);
     int16_t x0 = MAX(x, 0), y0 = MAX(y, 0);
-    int16_t x1 = MIN(x + rt_arg_opt_int(args, nargs, 2, SCREEN_WIDTH), SCREEN_WIDTH);
-    int16_t y1 = MIN(y + rt_arg_opt_int(args, nargs, 3, SCREEN_HEIGHT), SCREEN_HEIGHT);
+    int16_t x1 = MIN(x + rt_arg_int(args, nargs, 2), SCREEN_WIDTH);
+    int16_t y1 = MIN(y + rt_arg_int(args, nargs, 3), SCREEN_HEIGHT);
     if (nargs > 4 && rt_arg_opt_bool(args, nargs, 4, false)) {
         x0 = MAX(x0, drawstate.clip.x0);
         y0 = MAX(y0, drawstate.clip.y0);
@@ -892,8 +954,10 @@ void p8_sfx_raw(int32_t n_bits, int32_t channel_bits, int32_t offset_bits, int32
 }
 
 void p8_sfx_args(const rt_value* args, uint16_t nargs) {
+    // sfx() does nothing, where sfx(nil) plays sfx 0
+    if (nargs == 0) return;
     int16_t n = rt_arg_int(args, nargs, 0);
-    int16_t channel = rt_arg_opt_int(args, nargs, 1, CHANNEL_AUTO);
+    int16_t channel = rt_arg_int_or(args, nargs, 1, CHANNEL_AUTO);
     int16_t offset = rt_arg_opt_int(args, nargs, 2, 0);
     int16_t length = rt_arg_opt_int(args, nargs, 3, 0);
     p8_sfx_raw(RT_INT(n).num.bits, RT_INT(channel).num.bits, RT_INT(offset).num.bits, RT_INT(length).num.bits);
@@ -950,7 +1014,8 @@ void p8_serial(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
 #define PCM_SAMPLES_WANTED 256
 
 void p8_stat(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint8_t n = rt_arg_int(args, nargs, 0);
+    // stat() is stat(1), where stat(nil) is stat(0)
+    uint8_t n = rt_arg_int_or(args, nargs, 0, 1);
     // 16..26 are deprecated aliases of 46..56
     if (n >= 16 && n <= 26) n += 30;
     switch (n) {

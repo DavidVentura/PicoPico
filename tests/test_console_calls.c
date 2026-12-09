@@ -8,7 +8,9 @@ void gfx_flip(void) {}
 static InputRead hardware;
 InputRead handle_input(void) { return hardware; }
 
-// the defaults the compiler passes for missing arguments, from the same list it reads them from
+// the defaults the compiler passes for missing arguments, from the same list it reads them from, where the count an
+// entry may take last has none
+#define COUNT 0
 #define NUM(number) ((int32_t)((number) * 65536))
 #define VALUE 0
 #define ARGS 0
@@ -16,7 +18,7 @@ InputRead handle_input(void) { return hardware; }
 #define DIRECT_DEFAULTS(name, symbol, result, fewest, most, ...) {#symbol, {__VA_ARGS__}},
 static const struct {
     const char* symbol;
-    int32_t defaults[8];
+    int32_t defaults[11];
 } direct_defaults[] = {CONSOLE_DIRECT_API(DIRECT_DEFAULTS)};
 
 // argument i of a raw call, as the compiler passes it
@@ -126,14 +128,26 @@ static void compare_sprites(void) {
             gfx_cls(0);
             p8_spr_raw(raw_arg("p8_spr_raw", args, n, 0), raw_arg("p8_spr_raw", args, n, 1),
                        raw_arg("p8_spr_raw", args, n, 2), raw_arg("p8_spr_raw", args, n, 3),
-                       raw_arg("p8_spr_raw", args, n, 4));
+                       raw_arg("p8_spr_raw", args, n, 4), n);
             assert(memcmp(pixels, frontbuffer, sizeof(pixels)) == 0);
         }
         gfx_cls(0);
         rt_value given[7];
         for (uint16_t i = 0; i < 7; i++) given[i] = rt_arg(args, n, i);
-        p8_spr_values(given[0], given[1], given[2], given[3], given[4], given[5], given[6]);
+        p8_spr_values(given[0], given[1], given[2], given[3], given[4], given[5], given[6], n);
         assert(memcmp(pixels, frontbuffer, sizeof(pixels)) == 0);
+    }
+    // a width the call passes reads its height too, which it passes as nil or not at all: 0, as pico-8 has it, where
+    // a call passing neither draws one sprite
+    rt_value sized[] = {RT_INT(1), RT_INT(7), RT_INT(9), RT_INT(1), RT_NIL_V};
+    for (uint16_t n = 3; n <= 5; n++) {
+        gfx_cls(0);
+        p8_spr(NULL, 0, sized, n);
+        palidx_t blank[sizeof(frontbuffer)] = {0};
+        assert((memcmp(blank, frontbuffer, sizeof(blank)) == 0) == (n > 3));
+        gfx_cls(0);
+        p8_spr_values(sized[0], sized[1], sized[2], rt_arg(sized, n, 3), RT_NIL_V, RT_NIL_V, RT_NIL_V, n);
+        assert((memcmp(blank, frontbuffer, sizeof(blank)) == 0) == (n > 3));
     }
     // sspr's direct entry takes its arguments as values, missing ones nil, with dw and dh the source's size then
     rt_value stretch[] = {RT_INT(3), RT_INT(2), RT_INT(9), RT_INT(5), RT_INT(20), RT_INT(30), RT_INT(-14), RT_INT(11),
@@ -147,7 +161,8 @@ static void compare_sprites(void) {
         gfx_cls(0);
         rt_value given[10];
         for (uint16_t i = 0; i < 10; i++) given[i] = rt_arg(stretch, n, i);
-        p8_sspr_values(given[0], given[1], given[2], given[3], given[4], given[5], given[6], given[7], given[8], given[9]);
+        p8_sspr_values(given[0], given[1], given[2], given[3], given[4], given[5], given[6], given[7], given[8],
+                       given[9], n);
         assert(memcmp(pixels, frontbuffer, sizeof(pixels)) == 0);
     }
 }
@@ -175,13 +190,16 @@ static void compare_palettes(void) {
         assert(memcmp(expected_palette, palette, sizeof(palette)) == 0);
         assert(memcmp(&expected, &drawstate, sizeof(drawstate)) == 0);
     }
-    // a nil or false palette resets, as pal() does
+    // a nil or false palette alone resets, as pal() does, and with a color to map it to is color 0
     rt_value none[] = {RT_NIL_V, RT_FALSE_V};
     for (uint8_t i = 0; i < 2; i++) {
         engine_boot_look();
         pal_map[1] = 7;
         p8_pal(NULL, 0, &none[i], 1);
         assert(pal_map[1] == 1);
+        rt_value mapped[] = {none[i], RT_INT(9)};
+        p8_pal(NULL, 0, mapped, 2);
+        assert(pal_map[0] == 9);
     }
     rt_value t = rt_table_new(0, 1);
     rt_rawset(t, RT_INT(2), RT_INT(5));
@@ -212,12 +230,25 @@ static void compare_sounds(void) {
             sound = initial;
             p8_sfx_args(args, n);
             assert(memcmp(&expected, &sound, sizeof(sound)) == 0);
+            // sfx() does nothing, which only the generic entry sees
+            if (n == 0) {
+                assert(memcmp(&initial, &sound, sizeof(sound)) == 0);
+                continue;
+            }
             sound = initial;
             p8_sfx_raw(raw_arg("p8_sfx_raw", args, n, 0), raw_arg("p8_sfx_raw", args, n, 1),
                        raw_arg("p8_sfx_raw", args, n, 2), raw_arg("p8_sfx_raw", args, n, 3));
             assert(memcmp(&expected, &sound, sizeof(sound)) == 0);
         }
     }
+    // a channel the call doesn't pass is any free one, and nil is channel 0, busy as it is
+    rt_value picked[] = {RT_INT(1), RT_NIL_V};
+    sound = initial;
+    p8_sfx(NULL, 0, picked, 1);
+    assert(sound.voices[0].owner == VOICE_SFX && sound.voices[1].owner == VOICE_SFX);
+    sound = initial;
+    p8_sfx(NULL, 0, picked, 2);
+    assert(sound.voices[0].track.sfx == 1 && sound.voices[1].owner != VOICE_SFX);
     sound = idle;
 }
 
@@ -1501,7 +1532,7 @@ int main(void) {
     rt_value table = rt_table_new(0, 0);
     rt_value values[] = {text, RT_INT(123), RT_TRUE_V, RT_NIL_V, table};
     for (uint8_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
-        for (uint16_t n = 0; n <= 5; n++) compare_print(values[i], n);
+        for (uint16_t n = 1; n <= 5; n++) compare_print(values[i], n);
     }
     rt_release(&text);
     rt_release(&table);

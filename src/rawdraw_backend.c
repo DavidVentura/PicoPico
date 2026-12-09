@@ -1,354 +1,470 @@
-//Make it so we don't need to include any other C files in our build.
-#include "rawdraw/os_generic.h"
+// rawdraw draws through OpenGL in an X11 window, or through EGL on Android, and cnfa plays the sound (ALSA on Linux,
+// OpenSL ES on Android). Like the SDL backend, everything touching the window runs on the thread that started the
+// game (game_stack.h): GL wants its context used from the thread that made it, and on Android that thread also owns
+// the activity's event loop.
+#include <errno.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <time.h>
 #ifdef ANDROID_BACKEND
-#include <GLES3/gl3.h>
-#include <android/asset_manager.h>
-#include <android/asset_manager_jni.h>
+#include <android/input.h>
 #include <android_native_app_glue.h>
-#include <android/sensor.h>
-#include "CNFGAndroid.h"
 #endif
 
-#define CNFA_IMPLEMENTATION
 #define CNFG_IMPLEMENTATION
 #define CNFGOGL
-
-#include "cnfa/CNFA.h"
+#define CNFA_IMPLEMENTATION
+#include "rawdraw/os_generic.h"
+// rawdraw's Android driver has a handle_input of its own, which backend.h's would clash with in this file
+#define handle_input rawdraw_handle_input
 #include "rawdraw/CNFG.h"
+#undef handle_input
+#include "cnfa/CNFA.h"
 
-
-#include <time.h>
-#include <sys/time.h>
 #include "backend.h"
+#include "game_stack.h"
 #ifndef ENGINE
 #include "engine.c"
 #endif
 #include "data.h"
 
-#ifdef ANDROID_BACKEND
-const uint8_t UPSCALE_FACTOR = 8;
-#else
-const uint8_t UPSCALE_FACTOR = 4;
-#endif
-uint32_t* _rgb32_buf = NULL;
-unsigned int tex = 0;
+#define PICTURE_HEIGHT (SCREEN_HEIGHT + HUD_HEIGHT)
 
+// the HUD in the top rows, then the game; uploaded at the console's size and scaled by the GPU
+static uint32_t picture[SCREEN_WIDTH * PICTURE_HEIGHT];
+static unsigned int picture_tex;
 
-struct CNFADriver * cnfa = NULL;
+static FrameTiming perf_timing;
 
-typedef struct {
-    uint16_t x;
-    uint16_t y;
-} coords_t;
-
-typedef struct {
-    uint8_t buttonMask;
-    coords_t coords;
-    coords_t size;
-    uint32_t color;
-} button_coords_t;
-
-// for each button, a bit for each touch on it, and the keyboard's own
-static uint8_t controls_held[BUTTON_COUNT];
-
-const button_coords_t button_coords[] = {
-    { 1 << BTN_IDX_UP,    {200, 1200}, {195, 195}, 0x00000000},
-    { 1 << BTN_IDX_LEFT,  {  0, 1400}, {195, 195}, 0x00000000},
-    { 1 << BTN_IDX_RIGHT, {400, 1400}, {195, 195}, 0x00000000},
-    { 1 << BTN_IDX_DOWN,  {200, 1600}, {195, 195}, 0x00000000},
-
-    // diagonals
-    { (1 << BTN_IDX_UP)   | (1 << BTN_IDX_LEFT),    {  0, 1200}, {195, 195}, 0x00000000},
-    { (1 << BTN_IDX_DOWN) | (1 << BTN_IDX_LEFT),    {  0, 1600}, {195, 195}, 0x00000000},
-    { (1 << BTN_IDX_UP)   | (1 << BTN_IDX_RIGHT),   {400, 1200}, {195, 195}, 0x00000000},
-    { (1 << BTN_IDX_DOWN) | (1 << BTN_IDX_RIGHT),   {400, 1600}, {195, 195}, 0x00000000},
-
-    { 1 << BTN_IDX_A,  {650, 1400}, {250, 250}, 0xFFFFFF44},
-    { 1 << BTN_IDX_B,  {800, 1250}, {250, 250}, 0xFFFFFF44},
-
-};
-
-short screenx, screeny;
-
-volatile static bool exiting;
 bool init_platform() {
-	exiting = false;
+    const char* perf = getenv("PICOPICO_PERF");
+    if (perf == NULL || strcmp(perf, "0") == 0) {
+        perf_timing = FRAME_TIMING_OFF;
+        return true;
+    }
+    if (strcmp(perf, "1") != 0) {
+        printf("PICOPICO_PERF must be 0 or 1, not '%s'\n", perf);
+        return false;
+    }
+    perf_timing = FRAME_TIMING_ON;
     return true;
 }
 
-void Callback( struct CNFADriver * sd, short * out, short * in, int framesp, int framesr )
-{
-	if (exiting) return;
-	// framesp = size of 1 channel in samples
-
-	fill_buffer(out, framesp);
+FrameTiming frame_timing(void) {
+    return perf_timing;
 }
 
-bool init_audio() {
-	printf("Init Audio - Registering callback\n");
+TaskTime task_time(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (TaskTime){.wall_us = (uint64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000};
+}
+
+uint32_t now() {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint32_t)((uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000);
+}
+
+typedef struct {
+    int x, y, w, h;
+} Rect;
+
+static bool rect_has(Rect r, int x, int y) {
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+// Where things go on the screen: the picture as big as fits at a whole multiple of its size, and on a phone the
+// touch controls in the room left, below it when upright and beside it when sideways.
+typedef struct {
+    Rect picture;
+    Rect dpad, a, b, pause;
+} Layout;
+
+static Layout layout_for(int w, int h) {
+    Layout l = {0};
 #ifdef ANDROID_BACKEND
-	InitCNFAAndroid( Callback, "IDK APP", SAMPLE_RATE, 0, 1, 0, SAMPLES_PER_DURATION*2, 0, 0, 0 );
+    bool upright = h > w;
+    // the share of the screen the picture may take, leaving the rest to thumbs
+    int room_w = upright ? w : w * 6 / 10;
+    int room_h = upright ? h * 55 / 100 : h;
 #else
-	cnfa = CNFAInit( 
-		// no audio on pulse?
-		//"PULSE",
-		"ALSA", //You can select a plaback driver, or use 0 for default.
-		//0, //default
-		"cnfa_example", Callback,
-		SAMPLE_RATE, //Requested samplerate for playback
-		0, //Requested samplerate for recording
-		1, //Number of playback channels.
-		0, //Number of record channels.
-		SAMPLES_PER_DURATION, //Buffer size in frames.
-		0, //Could be a string, for the selected input device - but 0 means default.
-		0,  //Could be a string, for the selected output device - but 0 means default.
-		0 // 'opaque' value if the driver wanted it.
-	 );
+    int room_w = w, room_h = h;
+#endif
+    int scale = room_w / SCREEN_WIDTH < room_h / PICTURE_HEIGHT ? room_w / SCREEN_WIDTH : room_h / PICTURE_HEIGHT;
+    if (scale < 1) scale = 1;
+    l.picture.w = SCREEN_WIDTH * scale;
+    l.picture.h = PICTURE_HEIGHT * scale;
+    l.picture.x = (w - l.picture.w) / 2;
+#ifdef ANDROID_BACKEND
+    if (upright) {
+        int pad = w * 45 / 100;
+        int button = pad * 2 / 5;
+        l.picture.y = h / 20;
+        int top = l.picture.y + l.picture.h;
+        int mid = top + (h - top) / 2;
+        l.dpad = (Rect){w / 20, mid - pad / 2, pad, pad};
+        l.a = (Rect){w - w / 20 - button * 2, mid, button, button};
+        l.b = (Rect){w - w / 20 - button, mid - button, button, button};
+        l.pause = (Rect){w / 2 - button / 2, h - button, button, button / 2};
+        return l;
+    }
+    int side = (w - l.picture.w) / 2;
+    int pad = side * 85 / 100;
+    int button = pad * 2 / 5;
+    int mid = h / 2;
+    int right = l.picture.x + l.picture.w;
+    l.picture.y = (h - l.picture.h) / 2;
+    l.dpad = (Rect){(side - pad) / 2, mid - pad / 2, pad, pad};
+    l.a = (Rect){right + (side - button * 2) / 2, mid, button, button};
+    l.b = (Rect){right + (side - button * 2) / 2 + button, mid - button, button, button};
+    l.pause = (Rect){right + (side - button) / 2, h - button, button, button / 2};
+#else
+    l.picture.y = (h - l.picture.h) / 2;
+#endif
+    return l;
+}
+
+static Layout screen_layout(void) {
+    short w, h;
+    CNFGGetDimensions(&w, &h);
+    return layout_for(w, h);
+}
+
+// what each finger, the keyboard and a gamepad hold, a bit per button; a button is held while any of them holds it
+#define POINTERS 10
+static uint8_t pointer_buttons[POINTERS];
+static uint8_t key_buttons;
+static bool quit_asked;
+
+static uint8_t touched_buttons(const Layout* l, int x, int y) {
+    if (rect_has(l->a, x, y)) return 1 << BTN_IDX_A;
+    if (rect_has(l->b, x, y)) return 1 << BTN_IDX_B;
+    if (rect_has(l->pause, x, y)) return 1 << BTN_IDX_PAUSE;
+    if (!rect_has(l->dpad, x, y)) return 0;
+    // the pad in thirds each way: a side's third presses that way, and its corners both ways
+    int col = (x - l->dpad.x) * 3 / l->dpad.w;
+    int row = (y - l->dpad.y) * 3 / l->dpad.h;
+    uint8_t held = 0;
+    if (col == 0) held |= 1 << BTN_IDX_LEFT;
+    if (col == 2) held |= 1 << BTN_IDX_RIGHT;
+    if (row == 0) held |= 1 << BTN_IDX_UP;
+    if (row == 2) held |= 1 << BTN_IDX_DOWN;
+    return held;
+}
+
+static uint8_t controls_held(void) {
+    uint8_t held = key_buttons;
+    for (uint8_t p = 0; p < POINTERS; p++) held |= pointer_buttons[p];
+    return held;
+}
+
+static void key_set(uint8_t button, bool down) {
+    if (down) key_buttons |= 1 << button;
+    else key_buttons &= ~(1 << button);
+}
+
+#ifdef ANDROID_BACKEND
+// rawdraw's own handler pops up the soft keyboard on every touch, so the console reads the activity's input itself
+static int32_t android_input(struct android_app* app, AInputEvent* event) {
+    if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_MOTION) {
+        int32_t action = AMotionEvent_getAction(event);
+        int32_t kind = action & AMOTION_EVENT_ACTION_MASK;
+        size_t index = (action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
+        Layout l = screen_layout();
+        for (size_t i = 0; i < AMotionEvent_getPointerCount(event); i++) {
+            int32_t id = AMotionEvent_getPointerId(event, i);
+            if (id < 0 || id >= POINTERS) continue;
+            bool lifted = kind == AMOTION_EVENT_ACTION_UP || kind == AMOTION_EVENT_ACTION_CANCEL ||
+                          (kind == AMOTION_EVENT_ACTION_POINTER_UP && i == index);
+            pointer_buttons[id] =
+                lifted ? 0 : touched_buttons(&l, AMotionEvent_getX(event, i), AMotionEvent_getY(event, i));
+        }
+        return 1;
+    }
+    if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_KEY) return 0;
+    bool down = AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN;
+    switch (AKeyEvent_getKeyCode(event)) {
+        case AKEYCODE_DPAD_LEFT: key_set(BTN_IDX_LEFT, down); return 1;
+        case AKEYCODE_DPAD_RIGHT: key_set(BTN_IDX_RIGHT, down); return 1;
+        case AKEYCODE_DPAD_UP: key_set(BTN_IDX_UP, down); return 1;
+        case AKEYCODE_DPAD_DOWN: key_set(BTN_IDX_DOWN, down); return 1;
+        case AKEYCODE_BUTTON_A: case AKEYCODE_Z: key_set(BTN_IDX_A, down); return 1;
+        case AKEYCODE_BUTTON_B: case AKEYCODE_X: key_set(BTN_IDX_B, down); return 1;
+        // back opens the pause menu, which is where a game is left from
+        case AKEYCODE_BACK: case AKEYCODE_BUTTON_START: case AKEYCODE_ENTER: key_set(BTN_IDX_PAUSE, down); return 1;
+        default: return 0;
+    }
+}
+
+// whether the activity is in the background, where the game waits; rawdraw's handler, which keeps the GL surface,
+// sees every command too
+static bool android_paused;
+static void (*rawdraw_cmd)(struct android_app* app, int32_t cmd);
+
+static void android_cmd(struct android_app* app, int32_t cmd) {
+    if (cmd == APP_CMD_PAUSE) android_paused = true;
+    if (cmd == APP_CMD_RESUME) android_paused = false;
+    rawdraw_cmd(app, cmd);
+}
 #endif
 
-    return true;
+// rawdraw's callbacks: keys on X11, and the window closing
+void HandleKey(int keycode, int bDown) {
+#ifndef ANDROID_BACKEND
+    switch (keycode) {
+        case CNFG_KEY_LEFT_ARROW: key_set(BTN_IDX_LEFT, bDown); break;
+        case CNFG_KEY_RIGHT_ARROW: key_set(BTN_IDX_RIGHT, bDown); break;
+        case CNFG_KEY_TOP_ARROW: key_set(BTN_IDX_UP, bDown); break;
+        case CNFG_KEY_BOTTOM_ARROW: key_set(BTN_IDX_DOWN, bDown); break;
+        case 'z': key_set(BTN_IDX_A, bDown); break;
+        case 'x': key_set(BTN_IDX_B, bDown); break;
+        case CNFG_KEY_ENTER: key_set(BTN_IDX_PAUSE, bDown); break;
+        case CNFG_KEY_ESCAPE: case 'q': if (bDown) quit_asked = true; break;
+    }
+#endif
 }
-void _init_tex() {
-	if(tex) {
-		CNFGDeleteTex(tex);
-	}
-    tex = CNFGTexImage(_rgb32_buf, SCREEN_WIDTH*UPSCALE_FACTOR, SCREEN_HEIGHT * UPSCALE_FACTOR);
-    CNFGGetDimensions(&screenx, &screeny );
-    glBindTexture( GL_TEXTURE_2D, tex );
+void HandleButton(int x, int y, int button, int bDown) {}
+void HandleMotion(int x, int y, int mask) {}
+int HandleDestroy() {
+    quit_asked = true;
+    return 0;
 }
 
-bool init_video()
-{
+// GL lost everything with the surface when the activity went to the background
+void HandleResume() {
+    picture_tex = CNFGTexImage(picture, SCREEN_WIDTH, PICTURE_HEIGHT);
+}
+void HandleSuspend() {}
+
+static void video_open(void* opened) {
+#ifdef ANDROID_BACKEND
+    CNFGSetupFullscreen("picopico", 0);
+    gapp->onInputEvent = android_input;
+    rawdraw_cmd = gapp->onAppCmd;
+    gapp->onAppCmd = android_cmd;
+#else
+    if (CNFGSetup("picopico", SCREEN_WIDTH * 4, PICTURE_HEIGHT * 4) != 0) {
+        *(bool*)opened = false;
+        return;
+    }
+#endif
+    picture_tex = CNFGTexImage(picture, SCREEN_WIDTH, PICTURE_HEIGHT);
+    *(bool*)opened = true;
+}
+
+bool init_video() {
     memset(frontbuffer, 0, sizeof(frontbuffer));
-#ifdef ANDROID_BACKEND
-    CNFGSetupFullscreen( "PicoPico", 0 );
-#else
-    CNFGSetup("PicoPico", SCREEN_WIDTH*UPSCALE_FACTOR, SCREEN_HEIGHT * UPSCALE_FACTOR);
-#endif
-    _rgb32_buf = (uint32_t*)malloc(SCREEN_WIDTH * SCREEN_HEIGHT * sizeof(uint32_t) * UPSCALE_FACTOR*UPSCALE_FACTOR);
-	_init_tex();
-    return true;
+    bool opened;
+    host_call(video_open, &opened);
+    return opened;
 }
 
-void video_close()
-{
-	exiting = true;
-	delay(1);
-	if(cnfa) CNFAClose(cnfa);
-	if(tex) CNFGDeleteTex(tex);
-	if (_rgb32_buf) free(_rgb32_buf);
+static void video_close_on_host(void* unused) {
+    CNFGDeleteTex(picture_tex);
+}
+
+void video_close() {
+    host_call(video_close_on_host, NULL);
+}
+
+static uint32_t rgba(color_t color) {
+    uint8_t r = (color >> 11) << 3, g = ((color >> 5) & 0x3f) << 2, b = (color & 0x1f) << 3;
+    // rawdraw's blit reads a texel's bytes backwards
+    return ((uint32_t)r << 24) | ((uint32_t)g << 16) | ((uint32_t)b << 8) | 0xff;
+}
+
+void draw_hud() {
+    for (uint8_t y = 0; y < HUD_HEIGHT; y++)
+        for (uint8_t x = 0; x < SCREEN_WIDTH; x++) {
+            uint16_t at = (x + y * SCREEN_WIDTH) * 2;
+            picture[y * SCREEN_WIDTH + x] = rgba(((uint16_t)hud_buffer[at] << 8) | hud_buffer[at + 1]);
+        }
+}
+
+static void control_draw(Rect r, bool held, uint32_t color) {
+    CNFGColor(held ? 0xffffffff : color);
+    CNFGTackRectangle(r.x, r.y, r.x + r.w, r.y + r.h);
+}
+
+static void flip_on_host(void* unused) {
+    Layout l = screen_layout();
+    CNFGBGColor = 0x000000ff;
+    CNFGClearFrame();
+    glBindTexture(GL_TEXTURE_2D, picture_tex);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SCREEN_WIDTH, PICTURE_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, picture);
+    CNFGBlitTex(picture_tex, l.picture.x, l.picture.y, l.picture.w, l.picture.h);
+#ifdef ANDROID_BACKEND
+    uint8_t held = controls_held();
+    Rect d = l.dpad;
+    int third = d.w / 3;
+    control_draw((Rect){d.x, d.y + third, third, third}, held & (1 << BTN_IDX_LEFT), 0x404040ff);
+    control_draw((Rect){d.x + 2 * third, d.y + third, third, third}, held & (1 << BTN_IDX_RIGHT), 0x404040ff);
+    control_draw((Rect){d.x + third, d.y, third, third}, held & (1 << BTN_IDX_UP), 0x404040ff);
+    control_draw((Rect){d.x + third, d.y + 2 * third, third, third}, held & (1 << BTN_IDX_DOWN), 0x404040ff);
+    control_draw(l.a, held & (1 << BTN_IDX_A), 0xc03030ff);
+    control_draw(l.b, held & (1 << BTN_IDX_B), 0x3060c0ff);
+    control_draw(l.pause, held & (1 << BTN_IDX_PAUSE), 0x303030ff);
+#endif
+    CNFGSwapBuffers();
 }
 
 void gfx_flip() {
-	if(!tex) {
-		printf("TRIED TO FLIP WITH NO TEX\n");
-		return;
-	}
-
-    uint8_t r,g,b,a;
-    a = 0xff ;
-
     const Presentation shown = presentation_now();
-    for(uint16_t y=0; y<SCREEN_HEIGHT*UPSCALE_FACTOR; y++) {
-        for(uint16_t x=0; x<SCREEN_WIDTH*UPSCALE_FACTOR; x++){
-            uint8_t sx = x/UPSCALE_FACTOR;
-            uint8_t sy = y/UPSCALE_FACTOR;
-
-            color_t color = shown_color(frontbuffer, &shown, palette, sx, sy);
-
-            r = (color >> 11) << 3;
-            g = ((color >> 5) & 0x3f) << 2;
-            b = (color & 0x1f) << 3;
-
-            _rgb32_buf[y*SCREEN_WIDTH*UPSCALE_FACTOR+x] = (r << 24) | (g << 16) | (b << 8) | a;
-        }
-    }
-
-
-    CNFGClearFrame();
-    glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, SCREEN_WIDTH * UPSCALE_FACTOR, SCREEN_HEIGHT*UPSCALE_FACTOR, GL_RGBA, GL_UNSIGNED_BYTE, _rgb32_buf);
-    CNFGBlitTex(tex, (screenx - SCREEN_WIDTH * UPSCALE_FACTOR)/2, 0, SCREEN_WIDTH * UPSCALE_FACTOR, SCREEN_HEIGHT*UPSCALE_FACTOR);
-
-    draw_hud();
-
-    CNFGSwapBuffers();
-
+    for (uint8_t y = 0; y < SCREEN_HEIGHT; y++)
+        for (uint8_t x = 0; x < SCREEN_WIDTH; x++)
+            picture[(y + HUD_HEIGHT) * SCREEN_WIDTH + x] = rgba(shown_color(frontbuffer, &shown, palette, x, y));
+    host_call(flip_on_host, NULL);
 }
 
-void draw_onscreen_controls() {
-	CNFGColor( 0x444444FF );
-
-	const float radius = 290.f;
-	const int numSegments = 48;  // Number of line segments
-	const float angleIncrement = 4*M_PI / (2.0f * numSegments);  // Angle increment
-
-	// Calculate and draw quads for a filled circle
-    for (int i = 0; i < numSegments; ++i) {
-        float angle1 = 2.0f * M_PI * ((float)(i) / numSegments);
-        float angle2 = 2.0f * M_PI * ((float)(i + 1) / numSegments);
-        
-        float x1 = radius * cos(angle1) + 300;
-        float y1 = radius * sin(angle1) + 1500;
-        float x2 = radius * cos(angle2) + 300;
-        float y2 = radius * sin(angle2) + 1500;
-        // good EmitQuad(0.0f, 0.0f, x1, y1, x2, y2, 0.0f, 0.0f);
-		// bad EmitQuad(x1, y1, x2, y2, x2, y2, x1, y1);
-		EmitQuad( 300,1500,x1,y1,x2,y2,x2,1500 ); // idk reqct
-											 // lmao circle made of rects
-	}
-
-    for(uint8_t i = 0; i<sizeof(button_coords)/ sizeof(button_coords_t); i++) {
-        bool set = true;
-        int bitIndex = 0;
-        int mask = button_coords[i].buttonMask; // this is something like (1 << UP) | (1 << LEFT)
-        while (mask != 0) {
-            if (mask & 1) {
-                //printf("bitindex %d \n", bitIndex);
-                set &= controls_held[bitIndex] > 0;
-            }
-            mask >>= 1;
-            bitIndex++;
-        }
-		if (set || button_coords[i].color != 0) {
-			set ? CNFGColor( 0x00000022 ) : CNFGColor( button_coords[i].color );
-			CNFGTackRectangle(button_coords[i].coords.x,
-					button_coords[i].coords.y,
-					button_coords[i].coords.x + button_coords[i].size.x,
-					button_coords[i].coords.y + button_coords[i].size.y);
-		}
-    }
-	CNFGColor( 0x000000FF );
-	CNFGTackSegment(200, 1200, 200, 1800); // first vertical
-	CNFGTackSegment(400, 1200, 400, 1800); // second vertical
-	CNFGTackSegment(201, 1200, 201, 1800); // first vertical
-	CNFGTackSegment(401, 1200, 401, 1800); // second vertical
-	CNFGTackSegment(199, 1200, 199, 1800); // first vertical
-	CNFGTackSegment(399, 1200, 399, 1800); // second vertical
-
-	CNFGTackSegment(  0, 1400, 600, 1400); // first horizontal
-	CNFGTackSegment(  0, 1600, 600, 1600); // second horizontal
-
-}
-void draw_hud() {
-#ifdef ANDROID_BACKEND
-	draw_onscreen_controls();
-#endif
-}
 void delay(uint16_t ms) {
-    OGUSleep(ms*1000);
+    OGUSleep(ms * 1000);
 }
+
+static void input_on_host(void* read) {
+    bool open = CNFGHandleInput();
+#ifdef ANDROID_BACKEND
+    // in the background the game waits for the activity to come back
+    while (android_paused && !quit_asked) {
+        OGUSleep(50 * 1000);
+        CNFGHandleInput();
+    }
+#endif
+    InputRead* r = read;
+    r->quit = !open || quit_asked;
+    uint8_t held = controls_held();
+    for (uint8_t i = 0; i < BUTTON_COUNT; i++) r->held[i] = (held >> i) & 1;
+}
+
 InputRead handle_input(void) {
-    InputRead read = {.quit = !CNFGHandleInput()};
-    for (uint8_t i = 0; i < BUTTON_COUNT; i++) read.held[i] = controls_held[i] != 0;
+    InputRead read;
+    host_call(input_on_host, &read);
     return read;
 }
-uint32_t now() {
-    double milliseconds = OGGetAbsoluteTime() * 1000.0;
-    double integerPart, decimalPart;
 
-    decimalPart = modf(milliseconds, &integerPart);
+static struct CNFADriver* cnfa;
+static pthread_mutex_t sound_mutex = PTHREAD_MUTEX_INITIALIZER;
+static volatile bool sound_active;
 
-    integerPart = fmod(integerPart, UINT32_MAX - 1000);
-    return integerPart + decimalPart;
+static void sound_fill(struct CNFADriver* sd, short* out, short* in, int framesp, int framesr) {
+    sound_lock();
+    if (sound_active) fill_buffer(out, framesp);
+    else memset(out, 0, framesp * sizeof(short));
+    sound_unlock();
 }
+
+void sound_lock() {
+    pthread_mutex_lock(&sound_mutex);
+}
+
+void sound_unlock() {
+    pthread_mutex_unlock(&sound_mutex);
+}
+
+// sound only plays while a cart runs
+void audio_set_active(bool active) {
+    sound_lock();
+    sound_active = active;
+    sound_unlock();
+}
+
+static void audio_open(void* unused) {
+    cnfa = CNFAInit(NULL, "picopico", sound_fill, SAMPLE_RATE, 0, 1, 0, SAMPLES_PER_DURATION, NULL, NULL, NULL);
+}
+
+bool init_audio() {
+    host_call(audio_open, NULL);
+    if (cnfa == NULL) printf("no sound: cnfa found no output\n");
+    // a machine without sound still plays
+    return true;
+}
+
+// cart data goes to one file per cart id, beside the settings
+static char data_dir[512];
+
+static bool dir_make(const char* path) {
+    if (mkdir(path, 0755) == 0 || errno == EEXIST) return true;
+    printf("storage: can't create %s: %s\n", path, strerror(errno));
+    return false;
+}
+
+bool init_storage() {
+#ifdef ANDROID_BACKEND
+    snprintf(data_dir, sizeof(data_dir), "%s", gapp->activity->internalDataPath);
+    if (!dir_make(data_dir)) return false;
+#else
+    const char* home = getenv("HOME");
+    if (home == NULL) {
+        printf("storage: HOME isn't set\n");
+        return false;
+    }
+    const char* parts[] = {"/.local", "/.local/share", "/.local/share/picopico"};
+    for (uint8_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+        snprintf(data_dir, sizeof(data_dir), "%s%s", home, parts[i]);
+        if (!dir_make(data_dir)) return false;
+    }
+#endif
+    char cartdata[600];
+    snprintf(cartdata, sizeof(cartdata), "%s/cartdata", data_dir);
+    return dir_make(cartdata);
+}
+
+bool storage_load_cartdata(const CartdataId* id, uint8_t data[CARTDATA_SIZE]) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/cartdata/%s", data_dir, id->text);
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) return false;
+    size_t got = fread(data, 1, CARTDATA_SIZE, f);
+    fclose(f);
+    if (got != CARTDATA_SIZE) rt_error("cartdata: %s is %zu bytes, not %d", path, got, CARTDATA_SIZE);
+    return true;
+}
+
+void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZE]) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/cartdata/%s", data_dir, id->text);
+    FILE* f = fopen(path, "wb");
+    if (f == NULL || fwrite(data, 1, CARTDATA_SIZE, f) != CARTDATA_SIZE) rt_error("cartdata: can't write %s", path);
+    fclose(f);
+}
+
+bool storage_load_settings(Settings* out) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/settings", data_dir);
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) return false;
+    size_t got = fread(out, 1, sizeof(*out), f);
+    fclose(f);
+    return got == sizeof(*out);
+}
+
+void storage_save_settings(const Settings* settings) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/settings", data_dir);
+    FILE* f = fopen(path, "wb");
+    if (f == NULL || fwrite(settings, 1, sizeof(*settings), f) != sizeof(*settings))
+        rt_error("settings: can't write %s", path);
+    fclose(f);
+}
+
+// the system keeps the screen's brightness
+void video_set_brightness(uint8_t level) {}
+
 uint8_t current_hour() {
-    return 0;
+    time_t t = time(NULL);
+    return localtime(&t)->tm_hour;
 }
+
 uint8_t current_minute() {
-    return 0;
+    time_t t = time(NULL);
+    return localtime(&t)->tm_min;
 }
+
+// carts are built in, so there's no network to show
 uint8_t wifi_strength() {
     return 0;
 }
+
 uint8_t battery_left() {
-    return 0;
+    return 3;
 }
-
-
-// dumbo
-void HandleKey( int keycode, int bDown ) {
-    if( keycode == 27 ) exit( 0 );
-    switch(keycode) {
-        case 65361: // left
-            controls_held[BTN_IDX_LEFT] = bDown;
-            break;
-        case 65362: // up
-            controls_held[BTN_IDX_UP] = bDown;
-            break;
-        case 65363: // right
-            controls_held[BTN_IDX_RIGHT] = bDown;
-            break;
-        case 65364: // down
-            controls_held[BTN_IDX_DOWN] = bDown;
-            break;
-        case 122: // z
-            controls_held[BTN_IDX_A] = bDown;
-            break;
-        case 120: // x
-            controls_held[BTN_IDX_B] = bDown;
-            break;
-    }
-
-#ifdef ANDROID
-    if( keycode == 4 ) { AndroidSendToBack( 1 ); } //Handle Physical Back Button.
-#endif
-    fflush(stdout);
-}
-void deal_with_button( int x, int y, int button, int bDown) {
-    if(!bDown) {
-        for(uint8_t i = 0; i<sizeof(controls_held)/sizeof(uint8_t); i++) {
-            controls_held[i] &= ~(1 << button);
-        }
-    } else {
-        for(uint8_t i = 0; i<sizeof(button_coords)/sizeof(button_coords_t); i++) {
-            if (x>=button_coords[i].coords.x && x<=(button_coords[i].coords.x+button_coords[i].size.x) && y>=button_coords[i].coords.y && y<=(button_coords[i].coords.y+button_coords[i].size.y)) {
-                int bitIndex = 0;
-                int mask = button_coords[i].buttonMask; // this is something like (1 << UP) | (1 << LEFT)
-                while (mask != 0) {
-                    if (mask & 1) {
-                        controls_held[bitIndex] |= (1 << button); // bitIndex = "UP" or "LEFT"
-                    }
-                    mask >>= 1;
-                    bitIndex++;
-                }
-            }
-        }
-    }
-}
-void HandleButton( int x, int y, int button, int bDown ) {
-#ifdef ANDROID
-    deal_with_button(x, y, button, bDown);
-#endif
-}
-
-void HandleMotion( int x, int y, int button ) {
-#ifdef ANDROID_BACKEND
-    bool seen = false;
-    for(uint8_t i = 0; i<sizeof(button_coords)/sizeof(button_coords_t); i++) {
-        if (x>=button_coords[i].coords.x && x<=(button_coords[i].coords.x+button_coords[i].size.x) && y>=button_coords[i].coords.y && y<=(button_coords[i].coords.y+button_coords[i].size.y)) {
-            deal_with_button(x, y, button, 1);
-            seen = true;
-        }
-    }
-    if(!seen) deal_with_button(x, y, button, 0);
-#endif
-}
-void HandleDestroy() {
-    exit(0);
-}
-
-#ifdef ANDROID_BACKEND
-void HandleSuspend()
-{
-	if(tex) {
-		CNFGDeleteTex(tex);
-	}
-}
-
-void HandleResume()
-{
-	_init_tex();
-	suspended = false;
-}
-#endif
-

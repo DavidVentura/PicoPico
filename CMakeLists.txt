@@ -21,6 +21,16 @@ add_definitions(-DWASM_BACKEND)
 elseif(BACKEND STREQUAL "ANDROID")
 add_definitions(-DANDROID_BACKEND)
 add_definitions(-DRAWDRAW_BACKEND)
+# the NDK's own toolchain, for a 64-bit ARM phone; an earlier configure or the command line may have picked others
+set(ANDROID_NDK_ROOT "$ENV{HOME}/Android/Sdk/ndk" CACHE PATH "where the NDKs are; the newest is used")
+if(NOT CMAKE_TOOLCHAIN_FILE)
+	file(GLOB ndk_versions LIST_DIRECTORIES true ${ANDROID_NDK_ROOT}/*)
+	list(SORT ndk_versions COMPARE NATURAL)
+	list(GET ndk_versions -1 ndk)
+	set(CMAKE_TOOLCHAIN_FILE ${ndk}/build/cmake/android.toolchain.cmake)
+endif()
+set(ANDROID_ABI arm64-v8a CACHE STRING "")
+set(ANDROID_PLATFORM 26 CACHE STRING "the oldest Android the APK runs on")
 elseif(BACKEND STREQUAL "THREEDS")
 add_definitions(-DTHREEDS_BACKEND)
 elseif(BACKEND STREQUAL "TEST")
@@ -143,142 +153,87 @@ elseif(BACKEND STREQUAL "THREEDS")
 		AUTHOR "David Ventura" ICON ${CMAKE_SOURCE_DIR}/artifacts/3ds_icon.png)
 	ctr_create_3dsx(picopico SMDH ${CMAKE_CURRENT_BINARY_DIR}/picopico.smdh)
 
-elseif(BACKEND STREQUAL "ANDROID")
-	set(APPNAME "cnfgtest")
-	# setting vars before `add_subdirectory` is important
-	# TODO generic vars
-	SET(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffunction-sections -Os -fdata-sections -Wall -fvisibility=hidden -std=c++11")
-
-	add_library("${APPNAME}" SHARED
-		src/generated/static_game_data.h
-		src/entrypoint.cpp
-		rawdrawandroid/android_native_app_glue.c
-		)
-
-
-	SET(ANDROIDVERSION "30")
-	SET(ANDROIDTARGET "${ANDROIDVERSION}")
-	set(LABEL "${APPNAME}")
-	if(NOT DEFINED ANDROIDSDK)
-		set(ANDROIDSDK "/home/david/AndroidCrap")
+elseif(BACKEND STREQUAL "RAWDRAW" OR BACKEND STREQUAL "ANDROID")
+	# rawdraw's window, X11 here and EGL in an Android app, with the EXTRA_CARTS linked in as the TEST builds link
+	# theirs: nothing to install, and no store
+	find_package(Threads REQUIRED)
+	static_game_data(game_data)
+	cart_games(rawdraw_carts "" all ${EXTRA_CARTS})
+	game_stack_bytes(rawdraw_game_stack PLAIN)
+	set(rawdraw_compile_options -g -O2 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
+	set(rawdraw_sources src/entrypoint.c src/native_cart_static.c ${LBW_RUNTIME})
+	if(BACKEND STREQUAL "RAWDRAW")
+		set(rawdraw_target rawdraw_pico)
+		add_executable(rawdraw_pico ${rawdraw_sources})
+		target_link_libraries(rawdraw_pico PRIVATE X11 Xext Xinerama GL asound)
+	else()
+		# NativeActivity loads lib${rawdraw_target}.so, which the manifest names
+		set(rawdraw_target picopico)
+		add_library(picopico SHARED ${rawdraw_sources} rawdrawandroid/android_native_app_glue.c)
+		target_compile_definitions(picopico PRIVATE ANDROID ANDROIDVERSION=${ANDROID_PLATFORM_LEVEL} APPNAME="picopico")
+		# cnfa includes the NDK's native_activity.h without its android/ directory
+		target_include_directories(picopico PRIVATE rawdrawandroid ${CMAKE_SYSROOT}/usr/include/android)
+		target_link_libraries(picopico PRIVATE GLESv3 EGL android log OpenSLES)
+		# the glue's entry point, which only the activity calls
+		target_link_options(picopico PRIVATE -uANativeActivity_onCreate)
 	endif()
-	set(NDK "${ANDROIDSDK}/ndk/21.3.6528147")
+	link_static_carts(${rawdraw_target} rawdraw "${rawdraw_carts}" ${rawdraw_compile_options} -Os)
+	add_dependencies(${rawdraw_target} static_game_data)
+	target_compile_options(${rawdraw_target} PRIVATE ${rawdraw_compile_options})
+	target_compile_definitions(${rawdraw_target} PRIVATE GAME_STACK_BYTES=${rawdraw_game_stack})
+	target_include_directories(${rawdraw_target} PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS}
+		${GENERATED_DIR} ${CMAKE_SOURCE_DIR}/rawdraw)
+	target_link_libraries(${rawdraw_target} PRIVATE z m Threads::Threads)
 
-	SET(OS_NAME "linux-x86_64")
-	set(PACKAGENAME "org.yourorg.${APPNAME}")
-	SET(CC_ARM64 "${NDK}/toolchains/llvm/prebuilt/${OS_NAME}/bin/aarch64-linux-android${ANDROIDVERSION}-clang")
-	SET(BUILD_TOOLS "${ANDROIDSDK}/build-tools/30.0.2")
-	SET(AAPT "${BUILD_TOOLS}/aapt")
-	SET(ADB "${ANDROIDSDK}/platform-tools/adb")
-	SET(KEYSTOREFILE "${CMAKE_CURRENT_SOURCE_DIR}/rawdrawandroid/my-release-key.keystore")
-	SET(STOREPASS "password")
-	SET(ALIASNAME "standkey")
-	SET(DNAME "CN=example.com, OU=ID, O=Example, L=Doe, S=John, C=GB")
-	SET(APKFILE "${APPNAME}.apk")
-	#SET(CC_ARM32 "${NDK}/toolchains/llvm/prebuilt/${OS_NAME}/bin/armv7a-linux-androideabi${ANDROIDVERSION}-clang")
-	#SET(CC_x86 "${NDK}/toolchains/llvm/prebuilt/${OS_NAME}/bin/i686-linux-android${ANDROIDVERSION}-clang")
-	#SET(CC_x86_64 "${NDK}/toolchains/llvm/prebuilt/${OS_NAME}/bin/x86_64-linux-android${ANDROIDVERSION}-clang")
-
-	set(CMAKE_C_COMPILER "${CC_ARM64}")
-
-
-	target_link_libraries("${APPNAME}"
-		-Wl,--gc-sections -Wl,-Map=output.map
-		-s
-		-static-libstdc++
-		-lm -lGLESv3 -lEGL -landroid -llog 
-		-lOpenSLES
-		-shared -uANativeActivity_onCreate
-		)
-
-	target_include_directories("${APPNAME}" PUBLIC
-		${CMAKE_CURRENT_SOURCE_DIR}
-		rawdrawandroid
-		rawdrawandroid/rawdraw
-		${NDK}/toolchains/llvm/prebuilt/${OS_NAME}/sysroot/usr/include
-		${NDK}/toolchains/llvm/prebuilt/${OS_NAME}/sysroot/usr/include/android
-		)
-
-	target_compile_options("${APPNAME}" PRIVATE -DRAWDRAW_BACKEND=1 -DANDROID_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12 -DAPPNAME="cnfgtest" -DANDROIDVERSION=${ANDROIDVERSION} -DANDROID)
-
-	add_custom_target(render_xml ALL
-		COMMAND PACKAGENAME=${PACKAGENAME} ANDROIDVERSION=${ANDROIDVERSION} ANDROIDTARGET=${ANDROIDTARGET} APPNAME=${APPNAME} LABEL=${LABEL} envsubst '$$ANDROIDTARGET $$ANDROIDVERSION $$APPNAME $$PACKAGENAME $$LABEL' < "${CMAKE_CURRENT_SOURCE_DIR}/rawdrawandroid/AndroidManifest.xml.template" > AndroidManifest.xml
-		)
-
-	add_custom_command(
-		OUTPUT "${KEYSTOREFILE}"
-		COMMAND keytool -genkey -v -keystore ${KEYSTOREFILE} -alias ${ALIASNAME} -keyalg RSA -keysize 2048 -validity 10000 -storepass ${STOREPASS} -keypass ${STOREPASS} -dname ${DNAME}
-		)
-
-	# are you supposed to have a full shell script in here
-	add_custom_target(makeapk ALL
-		BYPRODUCTS "${APKFILE}"
-		BYPRODUCTS "${APKFILE}.idsig"
-		BYPRODUCTS "activity_name"
-		DEPENDS "${KEYSTOREFILE}"
-		COMMAND mkdir -p makecapk/assets makecapk/lib/arm64-v8a/
-		COMMAND cp "${CMAKE_CURRENT_BINARY_DIR}/lib${APPNAME}.so" makecapk/lib/arm64-v8a/
-		COMMAND cp -r "${CMAKE_CURRENT_SOURCE_DIR}/rawdrawandroid/Sources/assets/*" makecapk/assets
-		COMMAND rm -rf temp.apk
-		COMMAND ${AAPT} package -f -F temp.apk -I ${ANDROIDSDK}/platforms/android-${ANDROIDVERSION}/android.jar -M AndroidManifest.xml -S "${CMAKE_CURRENT_SOURCE_DIR}/rawdrawandroid/Sources/res" -A makecapk/assets -v --target-sdk-version ${ANDROIDTARGET}
-		COMMAND unzip -o temp.apk -d makecapk
-		COMMAND rm -rf makecapk.apk
-		COMMAND cd makecapk && zip -D5r ../makecapk.apk . && zip -D0r ../makecapk.apk ./resources.arsc ./AndroidManifest.xml
-		COMMAND rm -rf ${APKFILE}
-		COMMAND ${BUILD_TOOLS}/zipalign -p -v 4 makecapk.apk ${APKFILE}
-		# #Using the apksigner in this way is only required on Android 30+
-		COMMAND ${BUILD_TOOLS}/apksigner sign --key-pass pass:${STOREPASS} --ks-pass pass:${STOREPASS} --ks ${KEYSTOREFILE} ${APKFILE}
-		COMMAND ${AAPT} dump badging ${APKFILE} | grep "launchable-activity" | cut -f 2 -d"'" >activity_name
-		)
-	add_dependencies(makeapk "${APPNAME}")
-
-	add_custom_target(run
-		DEPENDS ${APKFILE}
-		COMMAND ${ADB} install -r ${APKFILE}
-		COMMAND ${ADB} shell am start -n ${PACKAGENAME}/android.app.NativeActivity
-		# TODO: android.app.NativeActivity is actually $(cat activity_name)
-	)
-	add_dependencies(run makeapk)
-
-elseif(BACKEND STREQUAL "RAWDRAW")
-	add_executable(rawdraw_pico
-		src/generated/static_game_data.h
-		src/entrypoint.c
-		~/git/lua-but-worse/fix32.c
-		#~/git/lua-but-worse/lua.c
-		#~/git/lua-but-worse/lua_math.c
-		#~/git/lua-but-worse/lua_table.c
-		)
-
-	add_subdirectory(lua)
-	target_link_libraries(rawdraw_pico
-		asound
-		m
-		Xext
-		GL
-		dl
-		X11
-		Xinerama
-		my_lua_lib
-		)
-
-	target_include_directories(rawdraw_pico PUBLIC
-		${CMAKE_CURRENT_SOURCE_DIR}
-		rawdraw
-		#/home/david/git/lua-but-worse/
-		/home/david/git/PicoPico/lua/
-		)
-
-	SET(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -pg -fsingle-precision-constant -Wall -Wno-unused-parameter -Wshadow -Wundef -fsanitize=address -Wmissing-field-initializers -g")
-	#SET(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -pg -lX11 -lpthread -lXinerama -lXext -lGL -g -lm -ldl")
-	SET(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -pg")
-	SET(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -pg")
-	target_compile_options(rawdraw_pico PRIVATE -c -DRAWDRAW_BACKEND=1 -DLUA_USE_LINUX=1 -DW_SCREEN_HEIGHT=512 -DW_SCREEN_WIDTH=512 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
-	target_link_options(rawdraw_pico PRIVATE -rdynamic)
-	add_compile_options(
-		-g3
-		-fsingle-precision-constant
-		)
+	if(BACKEND STREQUAL "ANDROID")
+		# the APK by hand as rawdrawandroid's Makefile makes it: aapt packs the manifest and resources, the library
+		# goes in beside them, and it's aligned and signed with a key of the build's own
+		set(ANDROID_SDK "$ENV{HOME}/Android/Sdk" CACHE PATH "the Android SDK, with build-tools and platforms")
+		set(ANDROID_TARGET_SDK 34 CACHE STRING "the API level the APK targets, whose platform the SDK must have")
+		file(GLOB build_tools_versions LIST_DIRECTORIES true ${ANDROID_SDK}/build-tools/*)
+		list(SORT build_tools_versions COMPARE NATURAL)
+		list(GET build_tools_versions -1 build_tools)
+		set(android_jar ${ANDROID_SDK}/platforms/android-${ANDROID_TARGET_SDK}/android.jar)
+		if(NOT EXISTS ${android_jar})
+			message(FATAL_ERROR "no ${android_jar}: install the platform for API ${ANDROID_TARGET_SDK}, or set ANDROID_TARGET_SDK")
+		endif()
+		set(apk_dir ${CMAKE_CURRENT_BINARY_DIR}/apk)
+		set(manifest ${CMAKE_CURRENT_BINARY_DIR}/AndroidManifest.xml)
+		set(keystore ${CMAKE_CURRENT_BINARY_DIR}/picopico.keystore)
+		set(apk ${CMAKE_CURRENT_BINARY_DIR}/picopico.apk)
+		set(PACKAGENAME org.picopico)
+		set(ANDROIDVERSION ${ANDROID_PLATFORM_LEVEL})
+		set(ANDROIDTARGET ${ANDROID_TARGET_SDK})
+		set(APPNAME picopico)
+		set(LABEL picopico)
+		configure_file(rawdrawandroid/AndroidManifest.xml.template ${manifest})
+		add_custom_command(OUTPUT ${keystore}
+			COMMAND keytool -genkey -keystore ${keystore} -alias picopico -keyalg RSA -keysize 2048 -validity 10000
+				-storepass picopico -keypass picopico -dname CN=picopico
+			VERBATIM)
+		add_custom_command(OUTPUT ${apk}
+			COMMAND ${CMAKE_COMMAND} -E rm -rf ${apk_dir} ${apk}.packed ${apk}.unaligned ${apk}
+			COMMAND ${build_tools}/aapt package -f -F ${apk}.packed -I ${android_jar} -M ${manifest}
+				-S ${CMAKE_SOURCE_DIR}/rawdrawandroid/Sources/res --target-sdk-version ${ANDROID_TARGET_SDK}
+			COMMAND unzip -q ${apk}.packed -d ${apk_dir}
+			COMMAND ${CMAKE_COMMAND} -E make_directory ${apk_dir}/lib/${ANDROID_ABI}
+			COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:picopico> ${apk_dir}/lib/${ANDROID_ABI}/
+			COMMAND ${CMAKE_STRIP} ${apk_dir}/lib/${ANDROID_ABI}/libpicopico.so
+			# Android 11 on wants the resource table stored, so it can be mapped straight from the APK
+			COMMAND ${CMAKE_COMMAND} -E chdir ${apk_dir} zip -qr -9 ${apk}.unaligned . -x resources.arsc
+			COMMAND ${CMAKE_COMMAND} -E chdir ${apk_dir} zip -q -0 ${apk}.unaligned resources.arsc
+			COMMAND ${build_tools}/zipalign -p 4 ${apk}.unaligned ${apk}
+			COMMAND ${build_tools}/apksigner sign --ks ${keystore} --ks-pass pass:picopico --key-pass pass:picopico ${apk}
+			COMMAND ${CMAKE_COMMAND} -E rm -f ${apk}.packed ${apk}.unaligned
+			DEPENDS picopico ${manifest} ${keystore}
+			VERBATIM)
+		add_custom_target(apk ALL DEPENDS ${apk})
+		add_custom_target(install_apk
+			COMMAND ${ANDROID_SDK}/platform-tools/adb install -r ${apk}
+			COMMAND ${ANDROID_SDK}/platform-tools/adb shell am start -n ${PACKAGENAME}/android.app.NativeActivity
+			DEPENDS ${apk}
+			VERBATIM)
+	endif()
 elseif(BACKEND STREQUAL "WASM")
        set(CMAKE_AR "emar")
        set(CMAKE_FLAGS "-s")

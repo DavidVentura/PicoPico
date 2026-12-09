@@ -82,8 +82,11 @@ function(link_static_carts target variant carts)
 			target_include_directories(${lib} PRIVATE ${LBW_INCLUDE_DIRS})
 			add_custom_command(
 				OUTPUT ${obj}
+				# renamed first and localized after, in two runs: GNU objcopy matches --keep-global-symbol against the
+				# names as renamed, llvm-objcopy (the NDK's) against the names as they were
 				COMMAND ${CMAKE_OBJCOPY} --redefine-sym cart_exports=cart_exports_${id} --redefine-sym cart_assets=cart_assets_${id}
-					--keep-global-symbol=cart_exports_${id} --keep-global-symbol=cart_assets_${id} $<TARGET_OBJECTS:${lib}> ${obj}
+					$<TARGET_OBJECTS:${lib}> ${obj}
+				COMMAND ${CMAKE_OBJCOPY} --keep-global-symbol=cart_exports_${id} --keep-global-symbol=cart_assets_${id} ${obj}
 				COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/check_cart_object.py ${obj}
 				DEPENDS ${lib} $<TARGET_OBJECTS:${lib}> ${PICOPICO_DIR}/scripts/check_cart_object.py ${PICOPICO_DIR}/scripts/cart_vector.py
 				COMMAND_EXPAND_LISTS

@@ -161,7 +161,8 @@ static void game_stack_serve(void) {
 // game's result, from a thread with the game's stack
 static int game_stack_run(GameMain game) {
     const size_t page = sysconf(_SC_PAGESIZE);
-    game_stack.size = GAME_STACK_GUARD_BYTES + page + GAME_STACK_BYTES + GAME_STACK_TOP_BYTES;
+    // in whole pages, which Android's C library insists a thread's stack is
+    game_stack.size = (GAME_STACK_GUARD_BYTES + page + GAME_STACK_BYTES + GAME_STACK_TOP_BYTES + page - 1) & ~(page - 1);
     game_stack.base = mmap(NULL, game_stack.size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
     if (game_stack.base == MAP_FAILED) {
         perror("game stack: mmap");

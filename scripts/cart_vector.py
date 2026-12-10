@@ -22,8 +22,7 @@ LIBC = ["memset", "memcpy"]
 # What a 32-bit machine's compiler calls to divide 64-bit numbers, which the ESP32 has no instruction for: its ROM's
 # routines take long enough that fix32.h divides in 32 bits instead, and a cart's division going back to them by
 # accident would go unnoticed but for its frame times. No console gives carts these, so a cart calling one is an error
-# when it's linked (vector_ld), loaded (cart_file.py --loaded), or linked into a host's executable
-# (check_cart_object.py).
+# when it's linked (vector_ld) or loaded (cart_file.py --loaded).
 DIVISION_HELPERS = ["__divdi3", "__moddi3", "__udivdi3", "__umoddi3", "__divmoddi4", "__udivmoddi4", "__aeabi_ldivmod",
                     "__aeabi_uldivmod"]
 # A RAM-loading console's carts link no library either, so they import the helpers their machine's compiler calls:

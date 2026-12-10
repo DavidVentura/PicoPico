@@ -8,7 +8,7 @@
 #include "src/game_stack.c"
 #include "random_input.h"
 
-// Plays one statically linked cart headless, as scripted on the command line, and saves screenshots.
+// Plays one cart from the store headless, as scripted on the command line, and saves screenshots.
 //
 //   play_<cart> [--frames N] [--press FRAME:BUTTONS[:HOLD]]... [--shot FRAME:FILE.png]... [--scale S] [--random]
 //               [--wav FILE.wav] [--launcher] [--heap-use]
@@ -16,8 +16,8 @@
 // A frame is one flip(), whether from the harness loop or a cart's own flip() loop. BUTTONS is any of
 // l r u d (d-pad), o (O / z) and x (X / x); they are held for HOLD frames, 1 by default. --random adds the
 // input test_native_cart plays with, to look at what it runs into. --wav records the sound, as mixed for the
-// backends, 16-bit mono at SAMPLE_RATE. --launcher starts at the console's menu, listing every cart the harness
-// has, plays the one picked there, and goes back to the menu when the game exits. --heap-use
+// backends, 16-bit mono at SAMPLE_RATE. --launcher starts at the console's menu, listing every game in the store,
+// plays the one picked there, and goes back to the menu when the game exits. --heap-use
 // prints what the runtime's pools and the heap handed out (rt_debug_heap_use) after each cart's _init and at the end.
 
 #define MAX_EVENTS 256

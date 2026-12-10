@@ -154,30 +154,29 @@ elseif(BACKEND STREQUAL "THREEDS")
 	ctr_create_3dsx(picopico SMDH ${CMAKE_CURRENT_BINARY_DIR}/picopico.smdh)
 
 elseif(BACKEND STREQUAL "RAWDRAW" OR BACKEND STREQUAL "ANDROID")
-	# rawdraw's window, X11 here and EGL in an Android app. On X11 the EXTRA_CARTS are linked in as the TEST builds
-	# link theirs: nothing to install, and no store. The Android app, like a PC, keeps its carts as cart files in a
-	# store in the app's own data and downloads games from a catalogue of this build's own (scripts/serve_carts.py
-	# --build), whose address is typed in on the phone; the store starts empty.
+	# rawdraw's window, X11 here and EGL in an Android app. Like a PC, it keeps its carts as cart files in a store and
+	# downloads games from a catalogue of this build's own (scripts/serve_carts.py --build); the store starts empty.
+	# On X11 the store is the build's directory `store`, which scripts/install_game.py --store can fill too; the
+	# Android app's is in its own data, and the catalogue's address is typed in on the phone.
 	find_package(Threads REQUIRED)
 	static_game_data(game_data)
+	set(rawdraw_games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
+	cart_games(rawdraw_carts ${rawdraw_games_plan} all ${EXTRA_CARTS})
+	loaded_carts(rawdraw_cart_files cart_imports "${rawdraw_carts}")
+	games_manifest(rawdraw_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${rawdraw_games_plan} ${rawdraw_carts})
+	add_custom_target(rawdraw_carts ALL DEPENDS ${rawdraw_cart_files} ${rawdraw_games_txt})
 	game_stack_bytes(rawdraw_game_stack PLAIN)
 	set(rawdraw_compile_options -g -O2 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
+	set(rawdraw_sources src/entrypoint.c src/native_cart_loaded.c src/cart_code_host.c ${cart_imports} ${LBW_RUNTIME})
 	if(BACKEND STREQUAL "RAWDRAW")
 		set(rawdraw_target rawdraw_pico)
-		cart_games(rawdraw_carts "" all ${EXTRA_CARTS})
-		add_executable(rawdraw_pico src/entrypoint.c src/native_cart_static.c ${LBW_RUNTIME})
-		link_static_carts(rawdraw_pico rawdraw "${rawdraw_carts}" ${rawdraw_compile_options} -Os)
+		add_executable(rawdraw_pico ${rawdraw_sources})
+		target_compile_definitions(rawdraw_pico PRIVATE HOST_STORE PICOPICO_STORE_DIR="${CMAKE_CURRENT_BINARY_DIR}/store")
 		target_link_libraries(rawdraw_pico PRIVATE X11 Xext Xinerama GL asound)
 	else()
 		# NativeActivity loads lib${rawdraw_target}.so, which the manifest names
 		set(rawdraw_target picopico)
-		set(android_games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
-		cart_games(android_carts ${android_games_plan} all ${EXTRA_CARTS})
-		loaded_carts(android_cart_files cart_imports "${android_carts}")
-		games_manifest(android_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${android_games_plan} ${android_carts})
-		add_custom_target(android_carts ALL DEPENDS ${android_cart_files} ${android_games_txt})
-		add_library(picopico SHARED src/entrypoint.c src/native_cart_loaded.c src/cart_code_host.c ${cart_imports}
-			${LBW_RUNTIME} rawdrawandroid/android_native_app_glue.c)
+		add_library(picopico SHARED ${rawdraw_sources} rawdrawandroid/android_native_app_glue.c)
 		# the store's directory is the app's, which the backend only learns once the app runs; a phone has room for
 		# far more than the PC's default
 		target_compile_definitions(picopico PRIVATE ANDROID ANDROIDVERSION=${ANDROID_PLATFORM_LEVEL} APPNAME="picopico"
@@ -277,22 +276,12 @@ elseif(BACKEND STREQUAL "TEST")
 			message(FATAL_ERROR "gcc -m32 can't build here: it needs gcc's 32-bit support with the 32-bit C library, "
 				"and 32-bit zlib (on Debian or Ubuntu, apt install gcc-multilib lib32z1-dev)")
 		endif()
-		# position-independent i386 code finds its own address through thunk functions that objects share, which a
-		# cart's object no longer reaches once link_static_carts makes its symbols local
-		add_compile_options(-m32 -fno-pie)
-		add_link_options(-m32 -no-pie)
+		add_compile_options(-m32)
+		add_link_options(-m32)
 	endif()
-	# one executable per cart: host builds link the cart's C statically, so carts can't share an executable
-	# some take minutes to compile, and every executable links every cart, so they're built only when asked for
-	option(PICOPICO_TEST_EXTRA_CARTS "Build and test the EXTRA_CARTS" OFF)
-	set(TEST_CARTS "")
-	if(PICOPICO_TEST_EXTRA_CARTS)
-		set(TEST_CARTS ${EXTRA_CARTS})
-	endif()
-	# the parts the carts' load() calls find, linked in beside them
-	cart_games(test_linked_carts "" all ${TEST_CARTS})
 	static_game_data(game_data)
-	# sanitizers make the carts' generated C slow to compile, so they're for a thorough run, not every one
+	# The engine and runtime under the sanitizers, for a thorough run. The carts are cart files built as the consoles'
+	# are, so their own C runs without them.
 	option(PICOPICO_SANITIZE "Build the tests with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 	set(test_sanitizers $<$<BOOL:${PICOPICO_SANITIZE}>:-fsanitize=address,undefined>)
 	if(PICOPICO_SANITIZE)
@@ -305,28 +294,52 @@ elseif(BACKEND STREQUAL "TEST")
 	# a host build measures predicts the board
 	set(test_compile_options -g -O2 -fno-omit-frame-pointer ${test_sanitizers} -mgeneral-regs-only
 		-DTEST_BACKEND=1 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
-	set(test_cart_compile_options ${test_compile_options} -Os)
-
 	enable_testing()
-	add_executable(test_console_calls tests/test_console_calls.c src/native_cart_static.c ${LBW_RUNTIME})
-	link_static_carts(test_console_calls test "${test_linked_carts}" ${test_cart_compile_options})
-	add_dependencies(test_console_calls static_game_data)
-	target_compile_options(test_console_calls PRIVATE ${test_compile_options})
-	target_link_options(test_console_calls PRIVATE ${test_sanitizers})
-	target_include_directories(test_console_calls PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
-	target_link_libraries(test_console_calls PRIVATE z m)
-	add_test(NAME test_console_calls COMMAND test_console_calls)
-	set_tests_properties(test_console_calls PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
-	# a few games again as cart files, loaded into RAM from a store as the PC console does; tests/carts/mc_title.p8
-	# is a game of several carts
-	set(LOADED_TEST_CARTS carts/hello-world.p8 carts/celeste.p8 carts/terranova.p8 tests/carts/mc_title.p8)
+
+	# The games the tests run, as cart files in a store that the harness loads them from into RAM, as the PC console
+	# does; tests/carts/mc_title.p8 is a game of several carts. The EXTRA_CARTS join them when asked: some take
+	# minutes to compile.
+	option(PICOPICO_TEST_EXTRA_CARTS "Build and test the EXTRA_CARTS" OFF)
+	set(TEST_CARTS carts/hello-world.p8 carts/celeste.p8 carts/terranova.p8 tests/carts/mc_title.p8)
+	if(PICOPICO_TEST_EXTRA_CARTS)
+		list(APPEND TEST_CARTS ${EXTRA_CARTS})
+	endif()
 	set(loaded_games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
-	cart_games(loaded_test_all ${loaded_games_plan} all ${LOADED_TEST_CARTS})
+	cart_games(loaded_test_all ${loaded_games_plan} all ${TEST_CARTS})
 	loaded_carts(loaded_test_carts loaded_test_imports "${loaded_test_all}")
 	games_manifest(loaded_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${loaded_games_plan} ${loaded_test_all})
-	set(loaded_test_store ${CMAKE_CURRENT_BINARY_DIR}/loaded_store)
-	cart_store_seed(${loaded_test_store} "${loaded_test_carts}" ${loaded_games_txt})
-	add_custom_target(loaded_test_store ALL DEPENDS ${loaded_test_store}/carts.bin)
+	cart_store_seed(${CMAKE_CURRENT_BINARY_DIR}/loaded_test_store "${loaded_test_carts}" ${loaded_games_txt})
+	add_custom_target(loaded_test_store ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/loaded_test_store/carts.bin)
+	# A cart that recurses without end, in a store of its own: in the one above, the console's menu would list it,
+	# and the tests that pick games there could start it. Its games.txt is kept apart from carts/games.txt, which
+	# the catalogue lists.
+	set(overflow_cart tests/carts/stack_overflow.p8)
+	set(overflow_dir ${CMAKE_CURRENT_BINARY_DIR}/overflow)
+	file(MAKE_DIRECTORY ${overflow_dir})
+	cart_games(overflow_all ${overflow_dir}/games.json all ${overflow_cart})
+	loaded_carts(overflow_carts overflow_imports "${overflow_all}")
+	games_manifest(overflow_games_txt ${overflow_dir} ${overflow_dir}/games.json ${overflow_all})
+	cart_store_seed(${CMAKE_CURRENT_BINARY_DIR}/overflow_test_store "${overflow_carts}" ${overflow_games_txt})
+	add_custom_target(overflow_test_store ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/overflow_test_store/carts.bin)
+
+	# an executable of the console made of these sources, whose cart store is the build's directory `store`, which
+	# the target of that name fills
+	function(test_console target store)
+		add_executable(${target} ${ARGN} src/native_cart_loaded.c src/cart_code_host.c ${loaded_test_imports}
+			${LBW_RUNTIME})
+		add_dependencies(${target} static_game_data ${store})
+		target_compile_options(${target} PRIVATE ${test_compile_options})
+		target_compile_definitions(${target} PRIVATE HOST_STORE PICOPICO_STORE_DIR="${CMAKE_CURRENT_BINARY_DIR}/${store}"
+			GAME_STACK_BYTES=${test_game_stack})
+		target_link_options(${target} PRIVATE ${test_sanitizers})
+		target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS}
+			${GENERATED_DIR})
+		target_link_libraries(${target} PRIVATE z m Threads::Threads)
+	endfunction()
+
+	test_console(test_console_calls loaded_test_store tests/test_console_calls.c)
+	add_test(NAME test_console_calls COMMAND test_console_calls)
+	set_tests_properties(test_console_calls PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
 	# the same games as a catalogue, read back and installed as the store screens would
 	set(catalogue_export ${CMAKE_CURRENT_BINARY_DIR}/catalogue_export)
 	add_custom_command(OUTPUT ${catalogue_export}/stamp
@@ -336,15 +349,10 @@ elseif(BACKEND STREQUAL "TEST")
 		DEPENDS ${loaded_test_carts} ${loaded_games_txt} ${CMAKE_CURRENT_BINARY_DIR}/carts/abi ${CMAKE_SOURCE_DIR}/scripts/serve_carts.py
 		VERBATIM)
 	add_custom_target(catalogue_export DEPENDS ${catalogue_export}/stamp)
-	add_executable(test_catalogue tests/test_catalogue.c src/native_cart_loaded.c src/cart_code_host.c ${loaded_test_imports} ${LBW_RUNTIME})
-	add_dependencies(test_catalogue static_game_data catalogue_export)
-	target_compile_options(test_catalogue PRIVATE ${test_compile_options})
-	target_compile_definitions(test_catalogue PRIVATE HOST_STORE PICOPICO_STORE_DIR="${loaded_test_store}"
-		CATALOGUE_EXPORT="${catalogue_export}" CATALOGUE_BUILD="${CMAKE_CURRENT_BINARY_DIR}"
-		SERVE_CARTS="${CMAKE_SOURCE_DIR}/scripts/serve_carts.py")
-	target_link_options(test_catalogue PRIVATE ${test_sanitizers})
-	target_include_directories(test_catalogue PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
-	target_link_libraries(test_catalogue PRIVATE z m)
+	test_console(test_catalogue loaded_test_store tests/test_catalogue.c)
+	add_dependencies(test_catalogue catalogue_export)
+	target_compile_definitions(test_catalogue PRIVATE CATALOGUE_EXPORT="${catalogue_export}"
+		CATALOGUE_BUILD="${CMAKE_CURRENT_BINARY_DIR}" SERVE_CARTS="${CMAKE_SOURCE_DIR}/scripts/serve_carts.py")
 	add_test(NAME test_catalogue COMMAND test_catalogue)
 	set_tests_properties(test_catalogue PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
 	# the ESP's cart store over a partition in RAM: its directory, placing carts in gaps, and games
@@ -379,71 +387,30 @@ elseif(BACKEND STREQUAL "TEST")
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
 	add_test(NAME test_bench_board COMMAND ${PYTHON3} -m unittest -q test_bench_board
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
-	foreach(cart ${LOADED_TEST_CARTS})
-		native_cart_sources(cart_c ${cart})
-		get_filename_component(id ${cart_c} NAME_WE)
-		set(test_name test_loaded_${id})
-		add_executable(${test_name} tests/test_native_cart.c src/native_cart_loaded.c src/cart_code_host.c ${loaded_test_imports} ${LBW_RUNTIME})
-		add_dependencies(${test_name} static_game_data loaded_test_store)
-		target_compile_options(${test_name} PRIVATE ${test_compile_options})
-		target_compile_definitions(${test_name} PRIVATE CART_ID="${id}" HOST_STORE PICOPICO_STORE_DIR="${loaded_test_store}"
-			GAME_STACK_BYTES=${test_game_stack})
-		target_link_options(${test_name} PRIVATE ${test_sanitizers})
-		target_include_directories(${test_name} PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
-		target_link_libraries(${test_name} PRIVATE z m Threads::Threads)
-		add_test(NAME ${test_name} COMMAND ${test_name})
-		set_tests_properties(${test_name} PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
-	endforeach()
-	# a cart that recurses without end, under the player
-	set(overflow_cart tests/carts/stack_overflow.p8)
-	native_cart_sources(overflow_c ${overflow_cart})
-	get_filename_component(overflow_id ${overflow_c} NAME_WE)
-	add_executable(play_stack_overflow tests/play.c src/native_cart_static.c ${LBW_RUNTIME})
-	link_static_carts(play_stack_overflow test ${overflow_cart} ${test_compile_options})
-	add_dependencies(play_stack_overflow static_game_data)
-	target_compile_options(play_stack_overflow PRIVATE ${test_compile_options} -DCART_ID="${overflow_id}")
-	target_compile_definitions(play_stack_overflow PRIVATE GAME_STACK_BYTES=${test_game_stack})
-	target_link_options(play_stack_overflow PRIVATE ${test_sanitizers})
-	target_include_directories(play_stack_overflow PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS}
-		${GENERATED_DIR})
-	target_link_libraries(play_stack_overflow PRIVATE z m Threads::Threads)
-	add_test(NAME test_stack_overflow COMMAND ${CMAKE_COMMAND} -DPLAYER=$<TARGET_FILE:play_stack_overflow>
-		-P ${CMAKE_SOURCE_DIR}/tests/expect_stack_overflow.cmake)
-	set_tests_properties(test_stack_overflow PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
+	# each game's entry, under tests/test_native_cart.c and under tests/play.c (scripted input and screenshots)
 	foreach(cart ${TEST_CARTS})
 		get_filename_component(cart_name ${cart} NAME_WE)
 		string(REPLACE "-" "_" cart_name ${cart_name})
-		set(test_name test_native_${cart_name})
-		add_executable(${test_name} tests/test_native_cart.c src/native_cart_static.c ${LBW_RUNTIME})
-		# every cart, so one can load() another
-		link_static_carts(${test_name} test "${test_linked_carts}" ${test_cart_compile_options})
-		# carts' assets are zlib streams
-		target_link_libraries(${test_name} PRIVATE z)
-		add_test(NAME ${test_name} COMMAND ${test_name})
-		set_tests_properties(${test_name} PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
-
-		# the same cart under tests/play.c: scripted input and screenshots
-		set(play_name play_${cart_name})
-		add_executable(${play_name} tests/play.c src/native_cart_static.c ${LBW_RUNTIME})
-		link_static_carts(${play_name} test "${test_linked_carts}" ${test_cart_compile_options})
-		# carts' assets are zlib streams
-		target_link_libraries(${play_name} PRIVATE z)
-
 		native_cart_sources(cart_c ${cart})
 		get_filename_component(cart_id ${cart_c} NAME_WE)
-		foreach(exe ${test_name} ${play_name})
-			add_dependencies(${exe} static_game_data)
-			target_compile_options(${exe} PRIVATE ${test_compile_options} -DCART_ID="${cart_id}")
-			target_compile_definitions(${exe} PRIVATE GAME_STACK_BYTES=${test_game_stack})
-			target_link_options(${exe} PRIVATE ${test_sanitizers})
-			target_include_directories(${exe} PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${LBW_INCLUDE_DIRS} ${GENERATED_DIR})
-			target_link_libraries(${exe} PRIVATE m Threads::Threads)
-		endforeach()
+		set(test_name test_native_${cart_name})
+		set(play_name play_${cart_name})
+		test_console(${test_name} loaded_test_store tests/test_native_cart.c)
+		test_console(${play_name} loaded_test_store tests/play.c)
+		target_compile_definitions(${test_name} PRIVATE CART_ID="${cart_id}")
+		target_compile_definitions(${play_name} PRIVATE CART_ID="${cart_id}")
+		add_test(NAME ${test_name} COMMAND ${test_name})
+		set_tests_properties(${test_name} PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
 	endforeach()
+	native_cart_sources(overflow_c ${overflow_cart})
+	get_filename_component(overflow_id ${overflow_c} NAME_WE)
+	test_console(play_stack_overflow overflow_test_store tests/play.c)
+	target_compile_definitions(play_stack_overflow PRIVATE CART_ID="${overflow_id}")
+	add_test(NAME test_stack_overflow COMMAND ${CMAKE_COMMAND} -DPLAYER=$<TARGET_FILE:play_stack_overflow>
+		-P ${CMAKE_SOURCE_DIR}/tests/expect_stack_overflow.cmake)
+	set_tests_properties(test_stack_overflow PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
 	# the console's menu, from the top of the list into a game and back again
-	if(TARGET play_celeste)
-		add_test(NAME test_launcher_returns COMMAND ${CMAKE_COMMAND} -DPLAYER=$<TARGET_FILE:play_celeste>
-			-DOUT=${CMAKE_CURRENT_BINARY_DIR}/launcher_returns -P ${CMAKE_SOURCE_DIR}/tests/expect_launcher_returns.cmake)
-		set_tests_properties(test_launcher_returns PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
-	endif()
+	add_test(NAME test_launcher_returns COMMAND ${CMAKE_COMMAND} -DPLAYER=$<TARGET_FILE:play_celeste>
+		-DOUT=${CMAKE_CURRENT_BINARY_DIR}/launcher_returns -P ${CMAKE_SOURCE_DIR}/tests/expect_launcher_returns.cmake)
+	set_tests_properties(test_launcher_returns PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
 endif()

@@ -6,7 +6,7 @@
 #include "src/game_stack.c"
 #include "random_input.h"
 
-// Runs one statically linked cart headless for many frames with scripted input, under ASan/UBSan.
+// Runs one cart from the store headless for many frames with scripted input, under ASan/UBSan.
 // Live object counts may grow with game state, but a reference count that keeps growing is a leak:
 // every unreleased reference to a shared value adds one per frame.
 

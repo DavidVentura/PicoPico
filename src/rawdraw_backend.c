@@ -26,9 +26,7 @@
 
 #include "backend.h"
 #include "game_stack.h"
-#ifdef ANDROID_BACKEND
 #include "network.h"
-#endif
 #ifndef ENGINE
 #include "engine.c"
 #endif
@@ -572,13 +570,9 @@ uint8_t current_minute() {
 }
 
 uint8_t wifi_strength() {
-#ifdef ANDROID_BACKEND
-    // the phone doesn't tell an app without code its signal, only whether it's online
+    // the phone doesn't tell an app without code its signal, only whether it's online, and on X11 joining is
+    // simulated (src/network_host.c): either way, full strength once connected
     return network_status() == NETWORK_CONNECTED ? 3 : 0;
-#else
-    // carts are built in, so there's no network to show
-    return 0;
-#endif
 }
 
 uint8_t battery_left() {

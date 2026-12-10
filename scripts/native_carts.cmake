@@ -64,47 +64,6 @@ function(static_game_data out_var)
 	set(${out_var} ${header} PARENT_SCOPE)
 endfunction()
 
-# Links carts' compiled C into a host executable. Each cart's entry point is renamed after its id and its
-# other symbols are localized, so carts can share an executable and can't clash with libc; a generated table
-# lets native_cart_static.c find them by id. Executables built with the same `variant` share cart objects,
-# compiled with the options that follow.
-function(link_static_carts target variant carts)
-	set(decls "")
-	set(entries "")
-	foreach(cart ${carts})
-		native_cart_sources(cart_c ${cart})
-		get_filename_component(id ${cart_c} NAME_WE)
-		set(lib ${variant}_cart_${id})
-		set(obj ${CMAKE_CURRENT_BINARY_DIR}/${lib}.o)
-		if(NOT TARGET ${lib})
-			add_library(${lib} OBJECT ${cart_c})
-			target_compile_options(${lib} PRIVATE ${ARGN})
-			target_include_directories(${lib} PRIVATE ${LBW_INCLUDE_DIRS})
-			add_custom_command(
-				OUTPUT ${obj}
-				# renamed first and localized after, in two runs: GNU objcopy matches --keep-global-symbol against the
-				# names as renamed, llvm-objcopy (the NDK's) against the names as they were
-				COMMAND ${CMAKE_OBJCOPY} --redefine-sym cart_exports=cart_exports_${id} --redefine-sym cart_assets=cart_assets_${id}
-					$<TARGET_OBJECTS:${lib}> ${obj}
-				COMMAND ${CMAKE_OBJCOPY} --keep-global-symbol=cart_exports_${id} --keep-global-symbol=cart_assets_${id} ${obj}
-				COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/check_cart_object.py ${obj}
-				DEPENDS ${lib} $<TARGET_OBJECTS:${lib}> ${PICOPICO_DIR}/scripts/check_cart_object.py ${PICOPICO_DIR}/scripts/cart_vector.py
-				COMMAND_EXPAND_LISTS
-				)
-			# one target owns the command; executables depending on the output directly could run it concurrently
-			add_custom_target(${lib}_localized DEPENDS ${obj})
-		endif()
-		add_dependencies(${target} ${lib}_localized)
-		target_link_libraries(${target} PRIVATE ${obj})
-		string(APPEND decls "const rt_cart* cart_exports_${id}(void);\nextern const CartAssets cart_assets_${id};\n")
-		string(APPEND entries "    {\"${id}\", cart_exports_${id}, &cart_assets_${id}},\n")
-	endforeach()
-	list(LENGTH carts count)
-	set(table ${CMAKE_CURRENT_BINARY_DIR}/${target}_carts.c)
-	file(CONFIGURE OUTPUT ${table} CONTENT "#include \"native_cart_static.h\"\n${decls}const StaticCart static_carts[] = {\n${entries}};\nconst size_t static_cart_count = ${count};\n" @ONLY)
-	target_sources(${target} PRIVATE ${table})
-endfunction()
-
 # Builds carts as cart files for a console on this machine that loads them into RAM (scripts/cart_file.py
 # --loaded), and the table of console functions their imports index. Position-independent, so a cart runs
 # wherever it's loaded; hidden symbols keep its own calls direct, which leaves only its pointers and its calls

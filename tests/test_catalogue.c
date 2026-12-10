@@ -344,7 +344,8 @@ int main(void) {
     assert(page.state == STORE_READY);
     for (uint8_t i = 0; i < page.count; i++) {
         StoreGame* downloaded = &page.games[i];
-        if (downloaded->cart_count == 1) assert(store_remove(downloaded->id) == NULL);
+        // all but the game that didn't fit above are still installed
+        if (strcmp(downloaded->id, game->id) != 0) assert(store_remove(downloaded->id) == NULL);
         assert(store_installed(downloaded) == INSTALLED_NONE);
         assert(store_install(downloaded, progress) == NULL);
         assert(progress_done == downloaded->size && progress_total == downloaded->size);

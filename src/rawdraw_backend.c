@@ -7,6 +7,9 @@
 #include <sys/stat.h>
 #include <time.h>
 #ifdef ANDROID_BACKEND
+#include <math.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <android/input.h>
 #include <android_native_app_glue.h>
 #endif
@@ -23,6 +26,9 @@
 
 #include "backend.h"
 #include "game_stack.h"
+#ifdef ANDROID_BACKEND
+#include "network.h"
+#endif
 #ifndef ENGINE
 #include "engine.c"
 #endif
@@ -141,15 +147,17 @@ static uint8_t touched_buttons(const Layout* l, int x, int y) {
     if (rect_has(l->a, x, y)) return 1 << BTN_IDX_A;
     if (rect_has(l->b, x, y)) return 1 << BTN_IDX_B;
     if (rect_has(l->pause, x, y)) return 1 << BTN_IDX_PAUSE;
-    if (!rect_has(l->dpad, x, y)) return 0;
-    // the pad in thirds each way: a side's third presses that way, and its corners both ways
-    int col = (x - l->dpad.x) * 3 / l->dpad.w;
-    int row = (y - l->dpad.y) * 3 / l->dpad.h;
+    // The pad is a disc read in eight slices: within 22.5 degrees of an axis (29/70 is tan 22.5) presses that way
+    // alone, and between two axes both. The middle presses nothing, so a resting thumb doesn't drift into a
+    // direction, and a thumb that slides a little past the rim keeps pressing.
+    int r = l->dpad.w / 2;
+    int dx = x - (l->dpad.x + r), dy = y - (l->dpad.y + r);
+    int distance2 = dx * dx + dy * dy;
+    if (distance2 < r * r / 16 || distance2 > r * r * 16 / 9) return 0;
+    int ax = abs(dx), ay = abs(dy);
     uint8_t held = 0;
-    if (col == 0) held |= 1 << BTN_IDX_LEFT;
-    if (col == 2) held |= 1 << BTN_IDX_RIGHT;
-    if (row == 0) held |= 1 << BTN_IDX_UP;
-    if (row == 2) held |= 1 << BTN_IDX_DOWN;
+    if (ax * 70 > ay * 29) held |= 1 << (dx < 0 ? BTN_IDX_LEFT : BTN_IDX_RIGHT);
+    if (ay * 70 > ax * 29) held |= 1 << (dy < 0 ? BTN_IDX_UP : BTN_IDX_DOWN);
     return held;
 }
 
@@ -165,8 +173,65 @@ static void key_set(uint8_t button, bool down) {
 }
 
 #ifdef ANDROID_BACKEND
+// Typing, which network setup asks for: while it's on, the phone's keyboard types into the text instead of pressing
+// the controls, and a touch brings the keyboard back after the phone has put it away
+typedef enum { TYPING_OFF, TYPING_ON, TYPING_ENTERED, TYPING_CANCELLED } TypingState;
+static TypingState typing_state;
+static char typed[CATALOGUE_URL_MAX];
+static size_t typed_len;
+
+static void typing_key(AInputEvent* event) {
+    if (AKeyEvent_getAction(event) != AKEY_EVENT_ACTION_DOWN) return;
+    int32_t code = AKeyEvent_getKeyCode(event);
+    if (code == AKEYCODE_ENTER) {
+        typing_state = TYPING_ENTERED;
+        return;
+    }
+    if (code == AKEYCODE_BACK) {
+        typing_state = TYPING_CANCELLED;
+        return;
+    }
+    if (code == AKEYCODE_DEL) {
+        if (typed_len > 0) typed[--typed_len] = 0;
+        return;
+    }
+    int unicode = AndroidGetUnicodeChar(code, AKeyEvent_getMetaState(event));
+    // what the console's font draws, and a catalogue's address is made of
+    if (unicode < ' ' || unicode > '~' || typed_len + 1 >= sizeof(typed)) return;
+    typed[typed_len++] = (char)unicode;
+    typed[typed_len] = 0;
+}
+
+static void keyboard_on_host(void* show) {
+    AndroidDisplayKeyboard(*(bool*)show);
+}
+
+static void typing_begin(const char* text) {
+    typed_len = (size_t)snprintf(typed, sizeof(typed), "%s", text);
+    typing_state = TYPING_ON;
+    bool show = true;
+    host_call(keyboard_on_host, &show);
+}
+
+// the text so far, and whether it's been entered or let go
+static TypingState typing_poll(const char** text) {
+    *text = typed;
+    return typing_state;
+}
+
+static void typing_end(void) {
+    typing_state = TYPING_OFF;
+    bool show = false;
+    host_call(keyboard_on_host, &show);
+}
+
 // rawdraw's own handler pops up the soft keyboard on every touch, so the console reads the activity's input itself
 static int32_t android_input(struct android_app* app, AInputEvent* event) {
+    if (typing_state == TYPING_ON) {
+        if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY) typing_key(event);
+        else if ((AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK) == AMOTION_EVENT_ACTION_UP) AndroidDisplayKeyboard(1);
+        return 1;
+    }
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_MOTION) {
         int32_t action = AMotionEvent_getAction(event);
         int32_t kind = action & AMOTION_EVENT_ACTION_MASK;
@@ -205,6 +270,16 @@ static void (*rawdraw_cmd)(struct android_app* app, int32_t cmd);
 static void android_cmd(struct android_app* app, int32_t cmd) {
     if (cmd == APP_CMD_PAUSE) android_paused = true;
     if (cmd == APP_CMD_RESUME) android_paused = false;
+    // a finger lifted or a key let go while the activity is away never reaches it, so what's held is let go as it
+    // leaves rather than kept down for good
+    if (cmd == APP_CMD_PAUSE || cmd == APP_CMD_LOST_FOCUS || cmd == APP_CMD_INPUT_CHANGED) {
+        memset(pointer_buttons, 0, sizeof(pointer_buttons));
+        key_buttons = 0;
+    }
+    // Android can make the activity again in this same process, but the engine starts only once: the process ends
+    // with the activity, as it would if Android had killed it in the background, and the next one starts afresh.
+    // Saves and settings are already written by then.
+    if (cmd == APP_CMD_DESTROY) _exit(0);
     rawdraw_cmd(app, cmd);
 }
 #endif
@@ -287,6 +362,42 @@ static void control_draw(Rect r, bool held, uint32_t color) {
     CNFGTackRectangle(r.x, r.y, r.x + r.w, r.y + r.h);
 }
 
+#ifdef ANDROID_BACKEND
+static void disc_draw(int cx, int cy, int r, uint32_t color) {
+    enum { SIDES = 32 };
+    RDPoint points[SIDES];
+    for (int i = 0; i < SIDES; i++) {
+        float angle = i * 2 * (float)M_PI / SIDES;
+        points[i] = (RDPoint){(short)(cx + r * cosf(angle)), (short)(cy + r * sinf(angle))};
+    }
+    CNFGColor(color);
+    CNFGTackPoly(points, SIDES);
+}
+
+// The pad: a disc with an arrow each way, and while it's pressed a knob toward where it's pressed, any of eight ways
+static void dpad_draw(Rect d, uint8_t held) {
+    int r = d.w / 2, cx = d.x + r, cy = d.y + r;
+    disc_draw(cx, cy, r, 0x303030ff);
+    const int ways[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    for (int i = 0; i < 4; i++) {
+        int ux = ways[i][0], uy = ways[i][1];
+        RDPoint arrow[3] = {
+            {(short)(cx + ux * r * 85 / 100), (short)(cy + uy * r * 85 / 100)},
+            {(short)(cx + ux * r * 6 / 10 - uy * r / 6), (short)(cy + uy * r * 6 / 10 + ux * r / 6)},
+            {(short)(cx + ux * r * 6 / 10 + uy * r / 6), (short)(cy + uy * r * 6 / 10 - ux * r / 6)},
+        };
+        CNFGColor(0x606060ff);
+        CNFGTackPoly(arrow, 3);
+    }
+    int px = ((held >> BTN_IDX_RIGHT) & 1) - ((held >> BTN_IDX_LEFT) & 1);
+    int py = ((held >> BTN_IDX_DOWN) & 1) - ((held >> BTN_IDX_UP) & 1);
+    if (px == 0 && py == 0) return;
+    // a diagonal's knob as far out as a side's, not a corner's distance
+    int reach = px != 0 && py != 0 ? r * 42 / 100 : r * 6 / 10;
+    disc_draw(cx + px * reach, cy + py * reach, r * 3 / 10, 0xffffffff);
+}
+#endif
+
 static void flip_on_host(void* unused) {
     Layout l = screen_layout();
     CNFGBGColor = 0x000000ff;
@@ -296,12 +407,7 @@ static void flip_on_host(void* unused) {
     CNFGBlitTex(picture_tex, l.picture.x, l.picture.y, l.picture.w, l.picture.h);
 #ifdef ANDROID_BACKEND
     uint8_t held = controls_held();
-    Rect d = l.dpad;
-    int third = d.w / 3;
-    control_draw((Rect){d.x, d.y + third, third, third}, held & (1 << BTN_IDX_LEFT), 0x404040ff);
-    control_draw((Rect){d.x + 2 * third, d.y + third, third, third}, held & (1 << BTN_IDX_RIGHT), 0x404040ff);
-    control_draw((Rect){d.x + third, d.y, third, third}, held & (1 << BTN_IDX_UP), 0x404040ff);
-    control_draw((Rect){d.x + third, d.y + 2 * third, third, third}, held & (1 << BTN_IDX_DOWN), 0x404040ff);
+    dpad_draw(l.dpad, held);
     control_draw(l.a, held & (1 << BTN_IDX_A), 0xc03030ff);
     control_draw(l.b, held & (1 << BTN_IDX_B), 0x3060c0ff);
     control_draw(l.pause, held & (1 << BTN_IDX_PAUSE), 0x303030ff);
@@ -381,6 +487,10 @@ bool init_audio() {
 
 // cart data goes to one file per cart id, beside the settings
 static char data_dir[512];
+#ifdef ANDROID_BACKEND
+// the cart store's directory (src/cart_store_host.c), which is the app's own, so only known once it runs
+static char android_store_dir[520];
+#endif
 
 static bool dir_make(const char* path) {
     if (mkdir(path, 0755) == 0 || errno == EEXIST) return true;
@@ -392,6 +502,7 @@ bool init_storage() {
 #ifdef ANDROID_BACKEND
     snprintf(data_dir, sizeof(data_dir), "%s", gapp->activity->internalDataPath);
     if (!dir_make(data_dir)) return false;
+    snprintf(android_store_dir, sizeof(android_store_dir), "%s/carts", data_dir);
 #else
     const char* home = getenv("HOME");
     if (home == NULL) {
@@ -460,9 +571,14 @@ uint8_t current_minute() {
     return localtime(&t)->tm_min;
 }
 
-// carts are built in, so there's no network to show
 uint8_t wifi_strength() {
+#ifdef ANDROID_BACKEND
+    // the phone doesn't tell an app without code its signal, only whether it's online
+    return network_status() == NETWORK_CONNECTED ? 3 : 0;
+#else
+    // carts are built in, so there's no network to show
     return 0;
+#endif
 }
 
 uint8_t battery_left() {

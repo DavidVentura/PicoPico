@@ -154,30 +154,40 @@ elseif(BACKEND STREQUAL "THREEDS")
 	ctr_create_3dsx(picopico SMDH ${CMAKE_CURRENT_BINARY_DIR}/picopico.smdh)
 
 elseif(BACKEND STREQUAL "RAWDRAW" OR BACKEND STREQUAL "ANDROID")
-	# rawdraw's window, X11 here and EGL in an Android app, with the EXTRA_CARTS linked in as the TEST builds link
-	# theirs: nothing to install, and no store
+	# rawdraw's window, X11 here and EGL in an Android app. On X11 the EXTRA_CARTS are linked in as the TEST builds
+	# link theirs: nothing to install, and no store. The Android app, like a PC, keeps its carts as cart files in a
+	# store in the app's own data and downloads games from a catalogue of this build's own (scripts/serve_carts.py
+	# --build), whose address is typed in on the phone; the store starts empty.
 	find_package(Threads REQUIRED)
 	static_game_data(game_data)
-	cart_games(rawdraw_carts "" all ${EXTRA_CARTS})
 	game_stack_bytes(rawdraw_game_stack PLAIN)
 	set(rawdraw_compile_options -g -O2 -DSCREEN_WIDTH=128 -DSCREEN_HEIGHT=128 -DHUD_HEIGHT=12)
-	set(rawdraw_sources src/entrypoint.c src/native_cart_static.c ${LBW_RUNTIME})
 	if(BACKEND STREQUAL "RAWDRAW")
 		set(rawdraw_target rawdraw_pico)
-		add_executable(rawdraw_pico ${rawdraw_sources})
+		cart_games(rawdraw_carts "" all ${EXTRA_CARTS})
+		add_executable(rawdraw_pico src/entrypoint.c src/native_cart_static.c ${LBW_RUNTIME})
+		link_static_carts(rawdraw_pico rawdraw "${rawdraw_carts}" ${rawdraw_compile_options} -Os)
 		target_link_libraries(rawdraw_pico PRIVATE X11 Xext Xinerama GL asound)
 	else()
 		# NativeActivity loads lib${rawdraw_target}.so, which the manifest names
 		set(rawdraw_target picopico)
-		add_library(picopico SHARED ${rawdraw_sources} rawdrawandroid/android_native_app_glue.c)
-		target_compile_definitions(picopico PRIVATE ANDROID ANDROIDVERSION=${ANDROID_PLATFORM_LEVEL} APPNAME="picopico")
+		set(android_games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
+		cart_games(android_carts ${android_games_plan} all ${EXTRA_CARTS})
+		loaded_carts(android_cart_files cart_imports "${android_carts}")
+		games_manifest(android_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${android_games_plan} ${android_carts})
+		add_custom_target(android_carts ALL DEPENDS ${android_cart_files} ${android_games_txt})
+		add_library(picopico SHARED src/entrypoint.c src/native_cart_loaded.c src/cart_code_host.c ${cart_imports}
+			${LBW_RUNTIME} rawdrawandroid/android_native_app_glue.c)
+		# the store's directory is the app's, which the backend only learns once the app runs; a phone has room for
+		# far more than the PC's default
+		target_compile_definitions(picopico PRIVATE ANDROID ANDROIDVERSION=${ANDROID_PLATFORM_LEVEL} APPNAME="picopico"
+			PICOPICO_STORE_DIR=android_store_dir HOST_STORE_DEFAULT_KB=262144)
 		# cnfa includes the NDK's native_activity.h without its android/ directory
 		target_include_directories(picopico PRIVATE rawdrawandroid ${CMAKE_SYSROOT}/usr/include/android)
 		target_link_libraries(picopico PRIVATE GLESv3 EGL android log OpenSLES)
 		# the glue's entry point, which only the activity calls
 		target_link_options(picopico PRIVATE -uANativeActivity_onCreate)
 	endif()
-	link_static_carts(${rawdraw_target} rawdraw "${rawdraw_carts}" ${rawdraw_compile_options} -Os)
 	add_dependencies(${rawdraw_target} static_game_data)
 	target_compile_options(${rawdraw_target} PRIVATE ${rawdraw_compile_options})
 	target_compile_definitions(${rawdraw_target} PRIVATE GAME_STACK_BYTES=${rawdraw_game_stack})
@@ -206,7 +216,7 @@ elseif(BACKEND STREQUAL "RAWDRAW" OR BACKEND STREQUAL "ANDROID")
 		set(ANDROIDTARGET ${ANDROID_TARGET_SDK})
 		set(APPNAME picopico)
 		set(LABEL picopico)
-		configure_file(rawdrawandroid/AndroidManifest.xml.template ${manifest})
+		configure_file(artifacts/AndroidManifest.xml.in ${manifest})
 		add_custom_command(OUTPUT ${keystore}
 			COMMAND keytool -genkey -keystore ${keystore} -alias picopico -keyalg RSA -keysize 2048 -validity 10000
 				-storepass picopico -keypass picopico -dname CN=picopico

@@ -23,6 +23,11 @@
 #include "cart_store_host.c"
 #include "catalogue.c"
 #include "store.c"
+#elif defined(ANDROID_BACKEND)
+#include "android_network.c"
+#include "cart_store_host.c"
+#include "catalogue.c"
+#include "store.c"
 #elif defined(THREEDS_BACKEND)
 #include "3ds_network.c"
 #include "cart_store_host.c"

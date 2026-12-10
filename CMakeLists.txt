@@ -104,6 +104,8 @@ if(BACKEND STREQUAL "PC")
 	# has them put there by scripts/install_game.py --store. The store starts empty, like a new console's.
 	set(pc_games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
 	cart_games(pc_carts ${pc_games_plan} all ${EXTRA_CARTS})
+	set(LOADED_CART_CHECKS sanitized)
+	set(LOADED_CART_SYMBOLS ON)
 	loaded_carts(host_carts cart_imports "${pc_carts}")
 	games_manifest(pc_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${pc_games_plan} ${pc_carts})
 	add_custom_target(host_carts ALL DEPENDS ${host_carts} ${pc_games_txt})
@@ -280,15 +282,17 @@ elseif(BACKEND STREQUAL "TEST")
 		add_link_options(-m32)
 	endif()
 	static_game_data(game_data)
-	# The engine and runtime under the sanitizers, for a thorough run. The carts are cart files built as the consoles'
-	# are, so their own C runs without them.
+	# The engine and runtime under the sanitizers, for a thorough run, and the carts' C under
+	# UndefinedBehaviorSanitizer.
 	option(PICOPICO_SANITIZE "Build the tests with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 	set(test_sanitizers $<$<BOOL:${PICOPICO_SANITIZE}>:-fsanitize=address,undefined>)
 	if(PICOPICO_SANITIZE)
 		game_stack_bytes(test_game_stack SANITIZED)
+		set(LOADED_CART_CHECKS sanitized)
 	else()
 		game_stack_bytes(test_game_stack PLAIN)
 	endif()
+	set(LOADED_CART_SYMBOLS ON)
 	find_package(Threads REQUIRED)
 	# the console's levels, the engine and runtime for speed and the carts' C for size (esp/CMakeLists.txt), so what
 	# a host build measures predicts the board

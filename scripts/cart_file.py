@@ -22,20 +22,24 @@ cart's own pointers, and write the addresses of the console functions it imports
 scripts/cart_vector.py lists them. Each relocated word already holds its addend (the pointer's value for a load
 address of 0), so the loader only adds. Layout, little-endian:
 
-    LOADED_MAGIC  u32 abi  u32 0  u32 image_size  u32 memory_size  u32 entry  u32 words  u32 imports
+    LOADED_MAGIC  u32 abi  u32 symbols_at  u32 image_size  u32 memory_size  u32 entry  u32 words  u32 imports
     the listing (LISTING)
     the image, padded to 4 bytes
     the relocated words' image offsets, as gaps counted in words like above
     the imports: for each, the gap to its word likewise, then the index of the function it takes
+    at symbols_at, unless it's 0: u32 count, then for each of the cart's functions by image offset, u32 offset,
+    u32 size and its NUL-terminated name
 
 image_size sits where an ESP cart's does, so a catalogue reads both alike; memory_size adds what the image
-doesn't carry (bss), zeroed at load. entry is the image offset of cart_exports. The listing is what the menu shows
+doesn't carry (bss), zeroed at load. Only a host's carts carry their functions' names (--symbols), for the console
+to tell perf where they are once loaded; elsewhere they'd only take room. entry is the image offset of cart_exports. The listing is what the menu shows
 of the cart and where its sections are, copied out of its cart_assets into a layout that doesn't depend on the
 machine's pointers (CartListing), so the console's store can keep it in its index and list carts without
 opening them: name, author, version and filename, each NUL-padded, then each section's file offset, then their
 packed lengths, then their lengths.
 """
 import argparse
+import enum
 import re
 import struct
 from pathlib import Path
@@ -175,11 +179,29 @@ LOADED_MACHINES = {
 }
 
 
-def loaded_cart(elf: ELFFile) -> bytes:
+class CartSymbols(enum.Enum):
+    CARRIED = enum.auto()
+    LEFT_OUT = enum.auto()
+
+
+def function_symbols(elf: ELFFile, image_size: int) -> bytes:
+    """The section at symbols_at: the cart's functions, by image offset."""
+    functions = sorted((sym["st_value"], sym["st_size"], sym.name)
+                       for sym in elf.get_section_by_name(".symtab").iter_symbols()
+                       if sym["st_info"]["type"] == "STT_FUNC" and sym["st_shndx"] != "SHN_UNDEF" and sym["st_size"])
+    out = bytearray(struct.pack("<I", len(functions)))
+    for offset, size, name in functions:
+        if offset + size > image_size:
+            raise SystemExit(f"the cart's function {name} is outside its image")
+        out += struct.pack("<II", offset, size) + name.encode() + b"\0"
+    return bytes(out)
+
+
+def loaded_cart(elf: ELFFile, checks: "CartChecks", symbols: CartSymbols) -> bytes:
     from cart_vector import DIVISION_HELPERS, abi_hash, division_helper_error, loaded_symbols
     machine = elf["e_machine"]
     # the hash the console built for this machine has (cart_vector.py --machine)
-    abi = abi_hash(loaded_symbols(machine), machine)
+    abi = abi_hash(loaded_symbols(machine, checks), machine)
     if machine not in LOADED_MACHINES:
         raise SystemExit(f"carts can't be loaded on {machine} yet")
     word, rela, relative_types, absolute_types, slot_types = LOADED_MACHINES[machine]
@@ -189,7 +211,7 @@ def loaded_cart(elf: ELFFile) -> bytes:
     memory_size = max(seg["p_vaddr"] + seg["p_memsz"] for seg in loads)
     for seg in loads:
         image[seg["p_vaddr"]:seg["p_vaddr"] + seg["p_filesz"]] = seg.data()
-    imports = {name: i for i, name in enumerate(loaded_symbols(machine))}
+    imports = {name: i for i, name in enumerate(loaded_symbols(machine, checks))}
     words, imported = [], []
     for section in elf.iter_sections():
         if not isinstance(section, RelocationSection) or section["sh_flags"] & 2 == 0:
@@ -221,28 +243,39 @@ def loaded_cart(elf: ELFFile) -> bytes:
     own = {sym.name: sym["st_value"] for sym in elf.get_section_by_name(".symtab").iter_symbols()}
     words.sort()
     imported.sort()
-    header = LOADED_HEADER.pack(LOADED_MAGIC, abi, 0, len(image), memory_size, own["cart_exports"], len(words),
-                                len(imported))
-    out = bytearray(header + listing(image, own["cart_assets"], word, 0, IMAGE_AT) + image + b"\0" * (-len(image) % 4) +
+    out = bytearray(listing(image, own["cart_assets"], word, 0, IMAGE_AT) + image + b"\0" * (-len(image) % 4) +
                     gaps(words, word))
     previous = 0
     for offset, index in imported:
         out += uleb128((offset - previous) // word) + uleb128(index)
         previous = offset
-    return bytes(out)
+    symbols_at = 0
+    if symbols is CartSymbols.CARRIED:
+        symbols_at = LOADED_HEADER.size + len(out)
+        out += function_symbols(elf, len(image))
+    header = LOADED_HEADER.pack(LOADED_MAGIC, abi, symbols_at, len(image), memory_size, own["cart_exports"],
+                                len(words), len(imported))
+    return header + bytes(out)
 
 
 def main():
+    from cart_vector import CartChecks
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--elf", type=Path, required=True, help="the cart linked with --emit-relocs, or the shared object")
     p.add_argument("--image", type=Path, help="its raw image, from objcopy -O binary (not for --loaded)")
     p.add_argument("--target", help="the ESP chip whose windows the cart is linked for (not for --loaded)")
     p.add_argument("--loaded", action="store_true", help="a cart for a console that loads carts into RAM")
+    p.add_argument("--checks", type=CartChecks, metavar="{plain,sanitized}",
+                   help="whether its console runs under the sanitizers, as its imports were made for (with --loaded)")
+    p.add_argument("--symbols", action="store_true", help="carry the cart's functions' names (with --loaded)")
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     if args.loaded:
+        if args.checks is None:
+            p.error("a loaded cart needs --checks")
+        symbols = CartSymbols.CARRIED if args.symbols else CartSymbols.LEFT_OUT
         with args.elf.open("rb") as f:
-            args.out.write_bytes(loaded_cart(ELFFile(f)))
+            args.out.write_bytes(loaded_cart(ELFFile(f), args.checks, symbols))
         return
     if args.image is None or args.target is None:
         p.error("an ESP cart needs --image and --target")

@@ -16,8 +16,9 @@ typedef struct {
     uint32_t magic;
     // the console API it was built for (scripts/cart_vector.py), which also names the machine
     uint32_t abi;
-    // always 0: an ESP cart's link_offset, kept so image_size is where an ESP cart has it
-    uint32_t unused;
+    // where an ESP cart has its link_offset, so image_size is where an ESP cart has it: the file offset of its
+    // functions' names, or 0 for a cart without them, which only a host's carry
+    uint32_t symbols_at;
     uint32_t image_size;
     // the image and its zeroed bss
     uint32_t memory_size;
@@ -53,6 +54,16 @@ extern const uint32_t cart_import_count;
 uint8_t* cart_code_alloc(size_t size);
 void cart_code_ready(uint8_t* memory, size_t size);
 void cart_code_free(uint8_t* memory, size_t size);
+
+// one of a loaded cart's functions, by its offset into the cart's memory
+typedef struct {
+    uint32_t offset;
+    uint32_t size;
+    const char* name;
+} CartSymbol;
+// Names a loaded cart's functions in its memory, for a host's profiler, which sees only anonymous memory; only
+// called for a cart that carries them.
+void cart_code_named(const uint8_t* memory, const CartSymbol* symbols, uint32_t count);
 
 // An installed cart's file, opened for reading parts of it: listing carts needs only a few fields of each, and a
 // whole file read from a 3DS's SD card for each took most of booting. NULL if it can't be opened, otherwise its

@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "backend.h"
+#include "cart_loaded.h"
 #include "network.h"
 #ifndef ENGINE
 #include "engine.c"
@@ -423,6 +424,11 @@ void cart_code_ready(uint8_t* memory, size_t size) {
     cart_code_protect(memory, size, MEMPERM_READ | MEMPERM_WRITE | MEMPERM_EXECUTE);
     svcFlushProcessDataCache(own_process, (u32)memory, cart_code_pages(size));
     svcBackdoor(instruction_cache_invalidate);
+}
+
+// only a host's carts carry their functions' names, and a host's carts are for another machine
+void cart_code_named(const uint8_t* memory, const CartSymbol* symbols, uint32_t count) {
+    stop_saying("a cart for the 3DS carries its functions' names, which only a host's carts do");
 }
 
 void cart_code_free(uint8_t* memory, size_t size) {

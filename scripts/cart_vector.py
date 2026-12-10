@@ -8,6 +8,7 @@ addresses, which a cart's imports index; their hash also names the machine, so a
 another's.
 """
 import argparse
+import enum
 import re
 import sys
 import zlib
@@ -28,6 +29,24 @@ DIVISION_HELPERS = ["__divdi3", "__moddi3", "__udivdi3", "__umoddi3", "__divmodd
 # A RAM-loading console's carts link no library either, so they import the helpers their machine's compiler calls:
 # the 3DS's ARM11 has no divide instruction at all, so its carts call the ARM EABI's 32-bit division helpers.
 LOADED_HELPERS = {"EM_ARM": ["__aeabi_idiv", "__aeabi_idivmod", "__aeabi_uidiv", "__aeabi_uidivmod"]}
+# A console under the sanitizers builds its carts under UndefinedBehaviorSanitizer, whose checks call these, in the
+# reporting (recoverable) forms, as the host's sanitizer runtime exports them; a check calling one left out of the
+# list fails when the cart file is made, as any unknown import does.
+UBSAN_HANDLERS = [f"__ubsan_handle_{check}" for check in (
+    "add_overflow", "sub_overflow", "mul_overflow", "negate_overflow", "divrem_overflow", "shift_out_of_bounds",
+    "out_of_bounds", "vla_bound_not_positive", "type_mismatch_v1", "pointer_overflow", "load_invalid_value",
+    "builtin_unreachable", "nonnull_arg", "nonnull_return_v1", "invalid_builtin")]
+# Its carts aren't under AddressSanitizer, but the runtime's inline functions they hold mark memory for it as the
+# runtime does (rt_arena_take), so the runtime's poisoned arena reads as theirs to use.
+ASAN_INTERFACE = ["__asan_poison_memory_region", "__asan_unpoison_memory_region"]
+
+
+class CartChecks(enum.Enum):
+    """Whether a RAM-loading console runs under the sanitizers, which its carts' imports follow."""
+    PLAIN = "plain"
+    SANITIZED = "sanitized"
+
+
 # l32r + jx, padded so every stub is a word-aligned call8 target
 STUB_SIZE = 8
 
@@ -45,9 +64,11 @@ def symbols() -> list[str]:
             + LIBC)
 
 
-def loaded_symbols(machine: str) -> list[str]:
-    """What a RAM-loading console on machine gives its carts, in import order."""
-    return symbols() + LOADED_HELPERS.get(machine, [])
+def loaded_symbols(machine: str, checks: CartChecks) -> list[str]:
+    """What a RAM-loading console on machine gives its carts, in import order. The sanitizer's handlers make the
+    list, and so the ABI hash, differ, so a sanitized console and a plain one never run each other's carts."""
+    sanitizer = UBSAN_HANDLERS + ASAN_INTERFACE if checks is CartChecks.SANITIZED else []
+    return symbols() + LOADED_HELPERS.get(machine, []) + sanitizer
 
 
 def division_helper_error(name: str) -> str:
@@ -141,13 +162,15 @@ def main():
     p.add_argument("--target", help="the ESP chip, as ESP-IDF names it (esp32, esp32s3)")
     p.add_argument("--imports", type=Path, help="a RAM-loading console's import table, with --machine")
     p.add_argument("--machine", help="the machine its carts are built for, as cart_file.py --loaded reads their ELF")
+    p.add_argument("--checks", type=CartChecks, metavar="{plain,sanitized}",
+                   help="whether the console runs under the sanitizers, with --imports")
     p.add_argument("--abi-out", type=Path, help="also write the ABI hash here, as 8 hex digits")
     args = p.parse_args()
     syms = symbols()
     if args.imports:
-        if not args.machine:
-            p.error("--imports needs --machine")
-        syms = loaded_symbols(args.machine)
+        if not args.machine or args.checks is None:
+            p.error("--imports needs --machine and --checks")
+        syms = loaded_symbols(args.machine, args.checks)
         abi = abi_hash(syms, args.machine)
         args.imports.write_text(imports_c(syms, abi))
     else:

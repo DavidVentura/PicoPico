@@ -68,6 +68,11 @@ endfunction()
 # --loaded), and the table of console functions their imports index. Position-independent, so a cart runs
 # wherever it's loaded; hidden symbols keep its own calls direct, which leaves only its pointers and its calls
 # into the console to relocate.
+# Two settings of the build's apply to all its carts, as its one table of imports serves them all: LOADED_CART_CHECKS
+# is plain, or sanitized for a console under the sanitizers (scripts/cart_vector.py's CartChecks);
+# LOADED_CART_SYMBOLS carries the carts' function names, for a host whose loader tells perf where they are.
+set(LOADED_CART_CHECKS plain)
+set(LOADED_CART_SYMBOLS OFF)
 function(loaded_carts files_var imports_var carts)
 	set(machine_flags)
 	if(PICOPICO_HOST_32BIT)
@@ -88,13 +93,28 @@ function(loaded_carts files_var imports_var carts)
 	if(ANDROID)
 		list(APPEND machine_flags --target=${CMAKE_C_COMPILER_TARGET} --sysroot=${CMAKE_SYSROOT})
 	endif()
+	if(LOADED_CART_CHECKS STREQUAL "sanitized")
+		# AddressSanitizer's instrumentation needs module constructors, which a loaded image doesn't run, so only
+		# UndefinedBehaviorSanitizer checks a cart; the define keeps the runtime's inline functions marking the arena
+		# for the console's AddressSanitizer, as they do in the runtime itself
+		set(check_flags -fsanitize=undefined -D__SANITIZE_ADDRESS__)
+	elseif(LOADED_CART_CHECKS STREQUAL "plain")
+		set(check_flags)
+	else()
+		message(FATAL_ERROR "LOADED_CART_CHECKS is plain or sanitized, not ${LOADED_CART_CHECKS}")
+	endif()
+	set(symbols_flag)
+	if(LOADED_CART_SYMBOLS)
+		set(symbols_flag --symbols)
+	endif()
 	set(dir ${CMAKE_CURRENT_BINARY_DIR}/carts)
 	file(MAKE_DIRECTORY ${dir})
 	file(GLOB headers ${PICOPICO_DIR}/lua-but-worse/rt/*.h ${PICOPICO_DIR}/src/console_api.h)
 	set(imports ${CMAKE_CURRENT_BINARY_DIR}/cart_imports.c)
 	if(NOT TARGET cart_imports_generated)
 		add_custom_command(OUTPUT ${imports} ${dir}/abi
-			COMMAND ${PYTHON3} scripts/cart_vector.py --imports ${imports} --machine ${machine} --abi-out ${dir}/abi
+			COMMAND ${PYTHON3} scripts/cart_vector.py --imports ${imports} --machine ${machine} --checks ${LOADED_CART_CHECKS}
+				--abi-out ${dir}/abi
 			WORKING_DIRECTORY ${PICOPICO_DIR}
 			DEPENDS ${PICOPICO_DIR}/scripts/cart_vector.py ${headers}
 			VERBATIM)
@@ -110,11 +130,12 @@ function(loaded_carts files_var imports_var carts)
 		if(NOT TARGET loaded_cart_${id})
 			add_custom_command(OUTPUT ${file}
 				COMMAND ${CMAKE_C_COMPILER} -std=gnu11 -Os -fPIC -fvisibility=hidden -fno-stack-protector -fno-plt -mgeneral-regs-only
-					-ffunction-sections -fdata-sections ${machine_flags} ${includes} -c ${cart_c} -o ${so}.o
+					-ffunction-sections -fdata-sections ${machine_flags} ${check_flags} ${includes} -c ${cart_c} -o ${so}.o
 				COMMAND ${CMAKE_C_COMPILER} ${machine_flags} -shared -nostdlib -Wl,-z,now -Wl,--gc-sections -Wl,-Bsymbolic
 					-Wl,-z,noseparate-code -Wl,-z,max-page-size=16 -Wl,-e,cart_exports -Wl,--undefined=cart_assets
 					${so}.o -o ${so}
-				COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/cart_file.py --loaded --elf ${so} --out ${file}
+				COMMAND ${PYTHON3} ${PICOPICO_DIR}/scripts/cart_file.py --loaded --checks ${LOADED_CART_CHECKS}
+					${symbols_flag} --elf ${so} --out ${file}
 				DEPENDS ${cart_c} ${headers} ${PICOPICO_DIR}/scripts/cart_file.py ${PICOPICO_DIR}/scripts/cart_vector.py
 				VERBATIM)
 			add_custom_target(loaded_cart_${id} DEPENDS ${file})

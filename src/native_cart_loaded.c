@@ -161,6 +161,46 @@ static bool relocate(uint8_t* memory, const CartLoadedHeader* header, const uint
     return true;
 }
 
+// The functions' names at the end of the file (cart_file.py --symbols); false for a section that doesn't hold
+// together or names a function outside the image.
+static bool name_functions(CartStoreFile* file, uint32_t size, const CartLoadedHeader* header, uint32_t lists_at) {
+    if (header->symbols_at < lists_at || header->symbols_at > size) return false;
+    uint32_t len = size - header->symbols_at;
+    uint8_t* section = malloc(len + 1);
+    assert(section != NULL);
+    // a name running to the end of the file stops at this NUL, but then its section doesn't hold together
+    section[len] = 0;
+    uint32_t count;
+    if (!cart_store_file_read(file, header->symbols_at, section, len) || len < sizeof(count)) {
+        free(section);
+        return false;
+    }
+    memcpy(&count, section, sizeof(count));
+    const uint32_t entry_len = 2 * sizeof(uint32_t);
+    // each takes more than its two words, so a count past this doesn't fit
+    if (count > len / entry_len) {
+        free(section);
+        return false;
+    }
+    CartSymbol* symbols = malloc((count + 1) * sizeof(CartSymbol));
+    assert(symbols != NULL);
+    uint32_t at = sizeof(count), i = 0;
+    for (; i < count; i++) {
+        if (len - at < entry_len + 1) break;
+        CartSymbol* symbol = &symbols[i];
+        memcpy(&symbol->offset, section + at, sizeof(symbol->offset));
+        memcpy(&symbol->size, section + at + sizeof(uint32_t), sizeof(symbol->size));
+        symbol->name = (const char*)section + at + entry_len;
+        at += entry_len + strlen(symbol->name) + 1;
+        if (at > len || !in_image(symbol->offset, symbol->size, header)) break;
+    }
+    bool whole = i == count;
+    if (whole) cart_code_named(cart_memory, symbols, count);
+    free(symbols);
+    free(section);
+    return whole;
+}
+
 // the image straight into the memory it runs from, then the lists to relocate it with
 static bool load_image(CartStoreFile* file, uint32_t size, const CartLoadedHeader* header, const char* id) {
     if (!cart_store_file_read(file, CART_LOADED_IMAGE_AT, cart_memory, header->image_size)) return false;
@@ -172,8 +212,15 @@ static bool load_image(CartStoreFile* file, uint32_t size, const CartLoadedHeade
     bool relocated = cart_store_file_read(file, lists_at, lists, lists_len) &&
                      relocate(cart_memory, header, lists, lists + lists_len);
     free(lists);
-    if (!relocated) printf("%s: its relocations don't fit its image\n", id);
-    return relocated;
+    if (!relocated) {
+        printf("%s: its relocations don't fit its image\n", id);
+        return false;
+    }
+    if (header->symbols_at != 0 && !name_functions(file, size, header, lists_at)) {
+        printf("%s: its functions' names don't fit its file\n", id);
+        return false;
+    }
+    return true;
 }
 
 bool native_cart_load(const GameCart* c) {

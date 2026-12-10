@@ -1,10 +1,11 @@
-"""scripts/cart_windows.py and the chip in scripts/cart_vector.py's ABI: where each ESP chip runs its carts."""
+"""scripts/cart_windows.py and the chip in scripts/cart_vector.py's ABI: where each ESP chip runs its carts. Also
+what tells apart a RAM-loading console's carts by whether they were built for the sanitizers."""
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from cart_vector import abi_hash, flash_machine, symbols  # noqa: E402
+from cart_vector import CartChecks, abi_hash, flash_machine, loaded_symbols, symbols  # noqa: E402
 from cart_windows import cart_windows  # noqa: E402
 
 # both buses of the ESP32-S3 see its MMU's 32MB space at these bases
@@ -35,6 +36,13 @@ class Abi(unittest.TestCase):
         syms = symbols()
         self.assertEqual(abi_hash(syms, flash_machine("esp32")), abi_hash(syms, None))
         self.assertNotEqual(abi_hash(syms, flash_machine("esp32s3")), abi_hash(syms, flash_machine("esp32")))
+
+    def test_a_sanitized_console_and_a_plain_one_refuse_each_others_carts(self):
+        machine = "EM_X86_64"
+        plain = loaded_symbols(machine, CartChecks.PLAIN)
+        checked = loaded_symbols(machine, CartChecks.SANITIZED)
+        self.assertEqual(checked[:len(plain)], plain)
+        self.assertNotEqual(abi_hash(checked, machine), abi_hash(plain, machine))
 
 
 if __name__ == "__main__":

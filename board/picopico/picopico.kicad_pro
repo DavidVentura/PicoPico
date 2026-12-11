@@ -604,7 +604,7 @@
     "netclass_patterns": [
       {
         "netclass": "Power",
-        "pattern": "^(VBUS|GND|\\+BATT|\\+3\\.3V|/VSYS|/VIN|/BUCK_SW)$"
+        "pattern": "^(VBUS|GND|\\+BATT|\\+3\\.3V|/Power/VSYS|/VIN|/Power/BUCK_SW)$"
       },
       {
         "netclass": "LCD",
@@ -777,6 +777,26 @@
     [
       "9401ce1f-46f1-4300-a945-39cfb9852d2b",
       ""
+    ],
+    [
+      "76371e1f-6395-436c-9241-0aefec36b6cb",
+      "USB"
+    ],
+    [
+      "f1c588c9-f9d4-43cc-8d96-1007bd9c3482",
+      "Charger"
+    ],
+    [
+      "298c9b44-8952-4d4a-80d8-97d5da915e2d",
+      "Power"
+    ],
+    [
+      "5636ae32-7cc6-4bba-8e10-80f5046464f8",
+      "Audio"
+    ],
+    [
+      "6c3659df-9e3f-4c61-ac29-13fc717fc6a4",
+      "RTC"
     ]
   ],
   "text_variables": {},

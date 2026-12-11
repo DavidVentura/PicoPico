@@ -2817,9 +2817,9 @@
 				)
 			)
 		)
-		(path "/9678180c-0e57-4a0a-84bd-5ee3eed9ae6c")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/5636ae32-7cc6-4bba-8e10-80f5046464f8/9678180c-0e57-4a0a-84bd-5ee3eed9ae6c")
+		(sheetname "Audio")
+		(sheetfile "../common/audio.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -2912,7 +2912,7 @@
 			(at 10.9 -3.025)
 			(size 0.6 1.55)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/SPK+")
+			(net "/Audio/SPK+")
 			(pinfunction "1_1")
 			(pintype "input")
 			(uuid "81ef85dc-68fa-4d2d-803e-ac5ae75f7fc2")
@@ -2921,7 +2921,7 @@
 			(at 9.9 -3.025)
 			(size 0.6 1.55)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/SPK-")
+			(net "/Audio/SPK-")
 			(pinfunction "2_2")
 			(pintype "input")
 			(uuid "368d6f3c-e4af-4d14-9e84-d96365445749")
@@ -4952,9 +4952,9 @@
 				(justify mirror)
 			)
 		)
-		(path "/8672ed54-7d99-4856-9ec2-5b3dd23b0c52")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/f1c588c9-f9d4-43cc-8d96-1007bd9c3482/8672ed54-7d99-4856-9ec2-5b3dd23b0c52")
+		(sheetname "Charger")
+		(sheetfile "../common/charger.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5425,9 +5425,9 @@
 			)
 		)
 		(property ki_fp_filters "R_*")
-		(path "/92f6ebf8-00f2-4918-94a1-8e6895a36ee5")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/76371e1f-6395-436c-9241-0aefec36b6cb/92f6ebf8-00f2-4918-94a1-8e6895a36ee5")
+		(sheetname "USB")
+		(sheetfile "../common/usb.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5553,7 +5553,7 @@
 			(size 1.3 1.75)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.192308)
-			(net "/CC2")
+			(net "/USB/CC2")
 			(pintype "passive")
 			(uuid "93bf2a50-88eb-4729-b5c9-b99295aabe02")
 		)
@@ -5670,9 +5670,9 @@
 				(justify mirror)
 			)
 		)
-		(path "/18dde89e-28dd-40fc-92d4-b4b952b9d99c")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/5636ae32-7cc6-4bba-8e10-80f5046464f8/18dde89e-28dd-40fc-92d4-b4b952b9d99c")
+		(sheetname "Audio")
+		(sheetfile "../common/audio.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5909,7 +5909,7 @@
 			(size 1.95 0.6)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
-			(net "/SPK-")
+			(net "/Audio/SPK-")
 			(pinfunction "VoN_5")
 			(pintype "output")
 			(uuid "79469819-b775-40da-b4a5-3386ff59c352")
@@ -5939,7 +5939,7 @@
 			(size 1.95 0.6)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
-			(net "/SPK+")
+			(net "/Audio/SPK+")
 			(pinfunction "VoP_8")
 			(pintype "output")
 			(uuid "f59c809a-0cb8-4813-aeaa-d6940478096a")
@@ -6143,9 +6143,9 @@
 			)
 		)
 		(property ki_fp_filters "SOIC*3.9x4.9mm*P1.27mm*")
-		(path "/c5e72873-54a8-4af2-b14c-7d0a13fcdc61")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/6c3659df-9e3f-4c61-ac29-13fc717fc6a4/c5e72873-54a8-4af2-b14c-7d0a13fcdc61")
+		(sheetname "RTC")
+		(sheetfile "../common/rtc.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -6313,7 +6313,7 @@
 			(size 1.95 0.6)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
-			(net "/RTC_OSCI")
+			(net "/RTC/RTC_OSCI")
 			(pinfunction "OSCI_1")
 			(pintype "input")
 			(uuid "ee7bc151-d596-4860-b489-48230b1114e4")
@@ -6323,7 +6323,7 @@
 			(size 1.95 0.6)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
-			(net "/RTC_OSCO")
+			(net "/RTC/RTC_OSCO")
 			(pinfunction "OSCO_2")
 			(pintype "output")
 			(uuid "82fc3e00-c2f4-4bbc-a6da-35f276ef0bb4")
@@ -6493,9 +6493,9 @@
 			)
 		)
 		(property ki_fp_filters "R_*")
-		(path "/2440350f-41d2-4c4a-be89-3dfaab36a643")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/76371e1f-6395-436c-9241-0aefec36b6cb/2440350f-41d2-4c4a-be89-3dfaab36a643")
+		(sheetname "USB")
+		(sheetfile "../common/usb.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -6621,7 +6621,7 @@
 			(size 1.3 1.75)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.192308)
-			(net "/CC1")
+			(net "/USB/CC1")
 			(pintype "passive")
 			(uuid "a771ecbe-c955-4d6d-b444-538f1901f47b")
 		)
@@ -6985,9 +6985,9 @@
 			)
 		)
 		(property ki_fp_filters "R_*")
-		(path "/93794570-650a-4a8d-9112-83669357ce26")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/93794570-650a-4a8d-9112-83669357ce26")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -7231,9 +7231,9 @@
 			)
 		)
 		(property ki_fp_filters "Crystal*")
-		(path "/ba93b720-26ba-4e48-9ecc-01b9ef5df0a8")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/6c3659df-9e3f-4c61-ac29-13fc717fc6a4/ba93b720-26ba-4e48-9ecc-01b9ef5df0a8")
+		(sheetname "RTC")
+		(sheetfile "../common/rtc.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -7358,7 +7358,7 @@
 			(at 1.25 0)
 			(size 1 1.8)
 			(layers "B.Cu" "B.Mask" "B.Paste")
-			(net "/RTC_OSCI")
+			(net "/RTC/RTC_OSCI")
 			(pinfunction "1_1")
 			(pintype "passive")
 			(uuid "b2be3eee-df22-467c-920a-90589d0fecb1")
@@ -7367,7 +7367,7 @@
 			(at -1.25 0)
 			(size 1 1.8)
 			(layers "B.Cu" "B.Mask" "B.Paste")
-			(net "/RTC_OSCO")
+			(net "/RTC/RTC_OSCO")
 			(pinfunction "2_2")
 			(pintype "passive")
 			(uuid "156aa6dc-ae72-4501-8463-1fff78d024bf")
@@ -7477,9 +7477,9 @@
 			)
 		)
 		(property ki_fp_filters "C_*")
-		(path "/105735d4-c7a5-4681-9ab2-cbf2e4c074c8")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/5636ae32-7cc6-4bba-8e10-80f5046464f8/105735d4-c7a5-4681-9ab2-cbf2e4c074c8")
+		(sheetname "Audio")
+		(sheetfile "../common/audio.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -7723,9 +7723,9 @@
 			)
 		)
 		(property ki_fp_filters "R_*")
-		(path "/65ecc654-4983-43b6-9b38-21c9f056dac8")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/65ecc654-4983-43b6-9b38-21c9f056dac8")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -7974,9 +7974,9 @@
 			)
 		)
 		(property ki_fp_filters "C_*")
-		(path "/774c92b7-68e5-4378-9657-9b5d40eda9e7")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/6c3659df-9e3f-4c61-ac29-13fc717fc6a4/774c92b7-68e5-4378-9657-9b5d40eda9e7")
+		(sheetname "RTC")
+		(sheetfile "../common/rtc.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -8102,7 +8102,7 @@
 			(size 1.325 1.8)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.188679)
-			(net "/RTC_OSCI")
+			(net "/RTC/RTC_OSCI")
 			(pintype "passive")
 			(uuid "aadf4fb0-f566-4cd8-9d24-29a93c9a1912")
 		)
@@ -8220,9 +8220,9 @@
 			)
 		)
 		(property ki_fp_filters "SOT?23*")
-		(path "/53f148c3-9290-463b-a5da-93b59a234d8c")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/53f148c3-9290-463b-a5da-93b59a234d8c")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -8400,7 +8400,7 @@
 			(size 1.475 0.6)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
-			(net "/VSYS")
+			(net "/Power/VSYS")
 			(pinfunction "S_2")
 			(pintype "passive")
 			(uuid "1883458f-a223-4cdf-8a07-ba3816b6ad3c")
@@ -8520,9 +8520,9 @@
 			)
 		)
 		(property ki_fp_filters "C_*")
-		(path "/18205a35-41cc-42ba-9809-c2ebf48db6a8")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/5636ae32-7cc6-4bba-8e10-80f5046464f8/18205a35-41cc-42ba-9809-c2ebf48db6a8")
+		(sheetname "Audio")
+		(sheetfile "../common/audio.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -8893,9 +8893,9 @@
 			)
 		)
 		(property ki_fp_filters "R_*")
-		(path "/bd014f67-1b29-46e6-9377-e362fec1c0a6")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/6c3659df-9e3f-4c61-ac29-13fc717fc6a4/bd014f67-1b29-46e6-9377-e362fec1c0a6")
+		(sheetname "RTC")
+		(sheetfile "../common/rtc.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -9139,9 +9139,9 @@
 			)
 		)
 		(property ki_fp_filters "Choke_* *Coil* Inductor_* L_*")
-		(path "/d482f83a-fc11-4f8a-87a1-3a476b8e26a3")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/d482f83a-fc11-4f8a-87a1-3a476b8e26a3")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -9306,7 +9306,7 @@
 			(at -1.5 0)
 			(size 1.1 3.7)
 			(layers "B.Cu" "B.Mask" "B.Paste")
-			(net "/BUCK_SW")
+			(net "/Power/BUCK_SW")
 			(pinfunction "1_1")
 			(pintype "passive")
 			(uuid "f54744bc-7e42-418c-8e28-a8fda02e8794")
@@ -9425,9 +9425,9 @@
 			)
 		)
 		(property ki_fp_filters "SOT?23*")
-		(path "/789514b3-6338-46d2-a5dd-a776ea207015")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/789514b3-6338-46d2-a5dd-a776ea207015")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -9605,7 +9605,7 @@
 			(size 1.56 0.65)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
-			(net "/BUCK_SW")
+			(net "/Power/BUCK_SW")
 			(pinfunction "SW_3")
 			(pintype "power_out")
 			(uuid "407580f5-885f-4340-9fa8-15cc013208b5")
@@ -9625,7 +9625,7 @@
 			(size 1.56 0.65)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
-			(net "/BUCK_FB")
+			(net "/Power/BUCK_FB")
 			(pinfunction "FB_5")
 			(pintype "input")
 			(uuid "f573922e-e86e-4139-a95f-baed38e06b55")
@@ -9735,9 +9735,9 @@
 			)
 		)
 		(property ki_fp_filters "C_*")
-		(path "/1ea2f566-d25e-40f7-b43d-ac520f6bceab")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/f1c588c9-f9d4-43cc-8d96-1007bd9c3482/1ea2f566-d25e-40f7-b43d-ac520f6bceab")
+		(sheetname "Charger")
+		(sheetfile "../common/charger.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -9981,9 +9981,9 @@
 			)
 		)
 		(property ki_fp_filters "R_*")
-		(path "/2056937b-7fae-4f3b-b5cd-3d6694c92802")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/5636ae32-7cc6-4bba-8e10-80f5046464f8/2056937b-7fae-4f3b-b5cd-3d6694c92802")
+		(sheetname "Audio")
+		(sheetfile "../common/audio.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -10227,9 +10227,9 @@
 			)
 		)
 		(property ki_fp_filters "C_*")
-		(path "/decce1ad-184e-4c24-a5c5-6acdd199e726")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/decce1ad-184e-4c24-a5c5-6acdd199e726")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -10478,9 +10478,9 @@
 			)
 		)
 		(property ki_fp_filters "R_*")
-		(path "/658d0a42-fefb-4860-850d-9a8b206cb034")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/6c3659df-9e3f-4c61-ac29-13fc717fc6a4/658d0a42-fefb-4860-850d-9a8b206cb034")
+		(sheetname "RTC")
+		(sheetfile "../common/rtc.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -11032,9 +11032,9 @@
 			)
 		)
 		(property ki_fp_filters "R_*")
-		(path "/1edd27b4-b5e9-4e69-84c6-bed6e832f254")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/1edd27b4-b5e9-4e69-84c6-bed6e832f254")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -11400,9 +11400,9 @@
 			)
 		)
 		(property ki_fp_filters "C_*")
-		(path "/19ce1385-c74f-48c0-958d-a0ec03cdf0af")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/f1c588c9-f9d4-43cc-8d96-1007bd9c3482/19ce1385-c74f-48c0-958d-a0ec03cdf0af")
+		(sheetname "Charger")
+		(sheetfile "../common/charger.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -11646,9 +11646,9 @@
 			)
 		)
 		(property ki_fp_filters "C_*")
-		(path "/5da11396-21b2-49c2-9a61-1de68f41acdb")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/5da11396-21b2-49c2-9a61-1de68f41acdb")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -12338,9 +12338,9 @@
 				(justify mirror)
 			)
 		)
-		(path "/60afbd7b-6e98-4880-91f4-438b50ba7ad2")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/60afbd7b-6e98-4880-91f4-438b50ba7ad2")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -12490,7 +12490,7 @@
 			(drill 0.9)
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
-			(net "/VSYS")
+			(net "/Power/VSYS")
 			(pinfunction "B_2")
 			(pintype "passive")
 			(uuid "b82e37a5-af90-4cf6-96fd-c9fa6a546305")
@@ -12611,9 +12611,9 @@
 			)
 		)
 		(property ki_fp_filters "C_*")
-		(path "/8c6c6538-6990-48ea-b670-c895b1bf8969")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/8c6c6538-6990-48ea-b670-c895b1bf8969")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -13733,9 +13733,9 @@
 			)
 		)
 		(property ki_fp_filters "R_*")
-		(path "/b434b872-c974-4977-895c-8586cdcab41a")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/b434b872-c974-4977-895c-8586cdcab41a")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -13861,7 +13861,7 @@
 			(size 1.3 1.75)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.192308)
-			(net "/BUCK_FB")
+			(net "/Power/BUCK_FB")
 			(pintype "passive")
 			(uuid "2d1c34d1-7cf8-498a-b0be-bbc35d4f9794")
 		)
@@ -13979,9 +13979,9 @@
 			)
 		)
 		(property ki_fp_filters "C_*")
-		(path "/d523f4c8-7c3a-4d37-8c02-89c7a9096aa2")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/6c3659df-9e3f-4c61-ac29-13fc717fc6a4/d523f4c8-7c3a-4d37-8c02-89c7a9096aa2")
+		(sheetname "RTC")
+		(sheetfile "../common/rtc.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -14594,9 +14594,9 @@
 			)
 		)
 		(property ki_fp_filters "R_*")
-		(path "/88a8e8a3-266a-44a4-8804-2412556a81cc")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/88a8e8a3-266a-44a4-8804-2412556a81cc")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -14731,7 +14731,7 @@
 			(size 1.3 1.75)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.192308)
-			(net "/BUCK_FB")
+			(net "/Power/BUCK_FB")
 			(pintype "passive")
 			(uuid "d11f19ce-ccc8-499f-860e-41b6403f3ccd")
 		)
@@ -14840,9 +14840,9 @@
 			)
 		)
 		(property ki_fp_filters "D*SMA*")
-		(path "/27b84039-9923-4f08-b15b-a3b6af49b975")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/298c9b44-8952-4d4a-80d8-97d5da915e2d/27b84039-9923-4f08-b15b-a3b6af49b975")
+		(sheetname "Power")
+		(sheetfile "../common/power.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -15048,7 +15048,7 @@
 			(size 0.9 1.2)
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
-			(net "/VSYS")
+			(net "/Power/VSYS")
 			(pinfunction "K_1")
 			(pintype "passive")
 			(uuid "cebe1022-faf5-4634-ba64-f254f3de2df9")
@@ -15658,9 +15658,9 @@
 			)
 		)
 		(property ki_fp_filters "USB*C*Receptacle*")
-		(path "/9caa752b-a97c-4fc0-80c0-b586b647367b")
-		(sheetname "/")
-		(sheetfile "picopico.kicad_sch")
+		(path "/76371e1f-6395-436c-9241-0aefec36b6cb/9caa752b-a97c-4fc0-80c0-b586b647367b")
+		(sheetname "USB")
+		(sheetfile "../common/usb.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -15812,7 +15812,7 @@
 			(drill 0.4)
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
-			(net "/CC1")
+			(net "/USB/CC1")
 			(pinfunction "CC1_A5")
 			(pintype "bidirectional")
 			(uuid "5f9b320f-6e6f-4ffd-a887-3716e9856b7f")
@@ -15900,7 +15900,7 @@
 			(drill 0.4)
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
-			(net "/CC2")
+			(net "/USB/CC2")
 			(pinfunction "CC2_B5")
 			(pintype "bidirectional")
 			(uuid "b8a6cc3c-7936-4338-ab16-3567ca8fc97e")
@@ -19379,7 +19379,7 @@
 		(end 187.988 115.062)
 		(width 0.2)
 		(layer "F.Cu")
-		(net "/SPK+")
+		(net "/Audio/SPK+")
 		(uuid "1a4cc1e0-06e6-4828-b43d-377dce29918b")
 	)
 	(segment
@@ -19387,7 +19387,7 @@
 		(end 177.424 115.062)
 		(width 0.2)
 		(layer "F.Cu")
-		(net "/SPK+")
+		(net "/Audio/SPK+")
 		(uuid "4a5766c0-8c9b-44ec-ac8c-f9fe3dbae079")
 	)
 	(segment
@@ -19395,7 +19395,7 @@
 		(end 188.8 114.25)
 		(width 0.2)
 		(layer "F.Cu")
-		(net "/SPK+")
+		(net "/Audio/SPK+")
 		(uuid "6d756d5c-c420-4c76-ba4b-780536c24771")
 	)
 	(via
@@ -19413,7 +19413,7 @@
 			(back no)
 		)
 		(filling no)
-		(net "/SPK+")
+		(net "/Audio/SPK+")
 		(uuid "3b7f5cfb-40cf-44c8-9cc3-34a742002a66")
 	)
 	(segment
@@ -19421,7 +19421,7 @@
 		(end 176.784 111.887)
 		(width 0.2)
 		(layer "B.Cu")
-		(net "/SPK+")
+		(net "/Audio/SPK+")
 		(uuid "9f346b41-ee47-4037-8642-ac7acddd8635")
 	)
 	(segment
@@ -19429,7 +19429,7 @@
 		(end 187.8 113.775)
 		(width 0.2)
 		(layer "F.Cu")
-		(net "/SPK-")
+		(net "/Audio/SPK-")
 		(uuid "06f5ea82-51d0-4e67-b076-0b51aaf02c3f")
 	)
 	(segment
@@ -19437,7 +19437,7 @@
 		(end 187.181 113.775)
 		(width 0.2)
 		(layer "F.Cu")
-		(net "/SPK-")
+		(net "/Audio/SPK-")
 		(uuid "aec2e03a-cf6e-480c-9b9f-d561088d15da")
 	)
 	(segment
@@ -19445,7 +19445,7 @@
 		(end 186.91 114.046)
 		(width 0.2)
 		(layer "F.Cu")
-		(net "/SPK-")
+		(net "/Audio/SPK-")
 		(uuid "e65686b5-bcdb-4c2f-ab38-3525ded1b7f8")
 	)
 	(via
@@ -19463,7 +19463,7 @@
 			(back no)
 		)
 		(filling no)
-		(net "/SPK-")
+		(net "/Audio/SPK-")
 		(uuid "3c78be84-d485-460a-914c-e8f8ed1a3bf6")
 	)
 	(segment
@@ -19471,7 +19471,7 @@
 		(end 180.594 111.887)
 		(width 0.2)
 		(layer "B.Cu")
-		(net "/SPK-")
+		(net "/Audio/SPK-")
 		(uuid "1e5d229b-9edc-4a13-ae22-94bf1f7b0b3e")
 	)
 	(segment
@@ -20247,7 +20247,7 @@
 		(end 147.869974 126.564)
 		(width 0.6)
 		(layer "F.Cu")
-		(net "/CC2")
+		(net "/USB/CC2")
 		(uuid "2abf485e-2d97-4e70-a73b-e331f3baee25")
 	)
 	(segment
@@ -20255,7 +20255,7 @@
 		(end 148.73 125.209)
 		(width 0.6)
 		(layer "F.Cu")
-		(net "/CC2")
+		(net "/USB/CC2")
 		(uuid "2fe0d2a0-0667-4225-bab4-64adcdb3388a")
 	)
 	(segment
@@ -20263,7 +20263,7 @@
 		(end 144.238 122.648)
 		(width 0.6)
 		(layer "F.Cu")
-		(net "/CC2")
+		(net "/USB/CC2")
 		(uuid "40e1be34-3a50-4764-9742-3cd2532a12c9")
 	)
 	(segment
@@ -20271,7 +20271,7 @@
 		(end 144.942 126.564)
 		(width 0.6)
 		(layer "F.Cu")
-		(net "/CC2")
+		(net "/USB/CC2")
 		(uuid "6253b749-2254-49c5-9e24-3d7f17f0fa2a")
 	)
 	(segment
@@ -20279,7 +20279,7 @@
 		(end 148.73 125.703974)
 		(width 0.6)
 		(layer "F.Cu")
-		(net "/CC2")
+		(net "/USB/CC2")
 		(uuid "78ac7147-cde0-4295-89c3-c121cbb93c71")
 	)
 	(segment
@@ -20287,7 +20287,7 @@
 		(end 144.238 125.86)
 		(width 0.6)
 		(layer "F.Cu")
-		(net "/CC2")
+		(net "/USB/CC2")
 		(uuid "b7f369ea-b2f5-4a81-8958-4f55f7ed32f9")
 	)
 	(via
@@ -20305,7 +20305,7 @@
 			(back no)
 		)
 		(filling no)
-		(net "/CC2")
+		(net "/USB/CC2")
 		(uuid "f86b9ddd-41bd-45bb-81ea-5fba0952e850")
 	)
 	(segment
@@ -20313,7 +20313,7 @@
 		(end 141.758 121.92)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/CC2")
+		(net "/USB/CC2")
 		(uuid "fbe34f63-98a3-425f-bb6f-4f6afc85ac3b")
 	)
 	(segment
@@ -20385,7 +20385,7 @@
 		(end 138.176 90.681)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/RTC_OSCI")
+		(net "/RTC/RTC_OSCI")
 		(uuid "030d05bb-dea9-4e16-9531-45fa88f94cb4")
 	)
 	(segment
@@ -20393,7 +20393,7 @@
 		(end 138.176 93.238)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/RTC_OSCI")
+		(net "/RTC/RTC_OSCI")
 		(uuid "242853a2-8984-484c-885d-0f0499142c14")
 	)
 	(segment
@@ -20401,7 +20401,7 @@
 		(end 138.2955 96.8025)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/RTC_OSCI")
+		(net "/RTC/RTC_OSCI")
 		(uuid "2d2951d3-0f18-4fc0-803b-fbb08b6ab2ad")
 	)
 	(segment
@@ -20409,7 +20409,7 @@
 		(end 139.172 94.234)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/RTC_OSCI")
+		(net "/RTC/RTC_OSCI")
 		(uuid "a022abda-08bf-4247-90aa-3fbd1ca99cd2")
 	)
 	(segment
@@ -20417,7 +20417,7 @@
 		(end 139.172 95.926)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/RTC_OSCI")
+		(net "/RTC/RTC_OSCI")
 		(uuid "c23f4e8d-6a14-44e2-ab9e-63ed7e28e633")
 	)
 	(segment
@@ -20425,7 +20425,7 @@
 		(end 138.241 90.616)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/RTC_OSCI")
+		(net "/RTC/RTC_OSCI")
 		(uuid "e42ad1c5-0866-423f-b70d-d0d014f878a7")
 	)
 	(segment
@@ -20433,7 +20433,7 @@
 		(end 137.266001 89.346)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/RTC_OSCO")
+		(net "/RTC/RTC_OSCO")
 		(uuid "4a60dcf6-14de-43e4-9ed5-ba1b5efb7313")
 	)
 	(segment
@@ -20441,7 +20441,7 @@
 		(end 136.672 89.940001)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/RTC_OSCO")
+		(net "/RTC/RTC_OSCO")
 		(uuid "a3d8c4b7-4c34-43da-989f-ec78f477f4f6")
 	)
 	(segment
@@ -20449,7 +20449,7 @@
 		(end 138.241 89.346)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/RTC_OSCO")
+		(net "/RTC/RTC_OSCO")
 		(uuid "b8cc73c2-6a7e-4017-bea9-66043213060c")
 	)
 	(segment
@@ -20699,7 +20699,7 @@
 		(end 151.27 123.516)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/CC1")
+		(net "/USB/CC1")
 		(uuid "261426bd-01d8-4b7c-8ddf-6c7a724013d6")
 	)
 	(segment
@@ -20707,7 +20707,7 @@
 		(end 151.27 118.276)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/CC1")
+		(net "/USB/CC1")
 		(uuid "a3baab18-1792-4505-9006-c2507f85520a")
 	)
 	(segment
@@ -20739,7 +20739,7 @@
 		(end 188.722 116.84)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "02768abc-703e-4af6-9153-effcabf85daa")
 	)
 	(segment
@@ -20747,7 +20747,7 @@
 		(end 153.118 126.98)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "084688dd-1dd2-480a-b40f-d4bd97b94297")
 	)
 	(segment
@@ -20755,7 +20755,7 @@
 		(end 144.488 121.766629)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "100b7649-9beb-4b9c-9657-5235abe9ae6f")
 	)
 	(segment
@@ -20763,7 +20763,7 @@
 		(end 141.238 114.542)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "19a76872-ab14-43ec-9683-53d59b7ce557")
 	)
 	(segment
@@ -20771,7 +20771,7 @@
 		(end 188.722 100.974)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "1edc41af-5ec3-44ea-9a0d-e46ca8db81ab")
 	)
 	(segment
@@ -20779,7 +20779,7 @@
 		(end 153.738 126.36)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "3ce67e35-0d7c-4730-a2a7-f28763f692db")
 	)
 	(segment
@@ -20787,7 +20787,7 @@
 		(end 142.75 112.86)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "41d5abca-8ccf-403a-8b43-30888100fea7")
 	)
 	(segment
@@ -20795,7 +20795,7 @@
 		(end 142.58 113.03)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "4b20fbf6-d8ad-44d0-ba99-76120dc00150")
 	)
 	(segment
@@ -20803,7 +20803,7 @@
 		(end 145.094212 126.564)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "913ffaf7-7497-4433-ad4a-370cab6053f3")
 	)
 	(segment
@@ -20811,7 +20811,7 @@
 		(end 141.238 118.516629)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "a0c1de1e-fb31-4074-bd3b-ff951bacc49d")
 	)
 	(segment
@@ -20819,7 +20819,7 @@
 		(end 142.75 112.86)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "a2028047-4cd8-4cca-bc24-340947b2a0dc")
 	)
 	(segment
@@ -20827,7 +20827,7 @@
 		(end 144.488 125.957788)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "b70c9e2a-3643-4017-a369-a1831e23165b")
 	)
 	(segment
@@ -20835,7 +20835,7 @@
 		(end 146.386082 126.98)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "bd3af93a-850e-4ee8-a51e-66b41a006dcf")
 	)
 	(segment
@@ -20843,7 +20843,7 @@
 		(end 145.970082 126.564)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "d3c5c2fe-7f2a-416c-8ade-8b8fa6bb37bd")
 	)
 	(segment
@@ -20851,7 +20851,7 @@
 		(end 179.202 126.36)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "e30a1629-8e66-4877-aa00-a71f5060bbe2")
 	)
 	(segment
@@ -20859,7 +20859,7 @@
 		(end 140.111 113.03)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "e5ab73d8-d1ea-4dc1-ab62-a5493639067d")
 	)
 	(segment
@@ -20867,7 +20867,7 @@
 		(end 142.75 113.03)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/VSYS")
+		(net "/Power/VSYS")
 		(uuid "f5624668-6dbd-4dbd-bb34-5bd15e54fb6b")
 	)
 	(segment
@@ -20963,7 +20963,7 @@
 		(end 163.313001 114.3)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/BUCK_SW")
+		(net "/Power/BUCK_SW")
 		(uuid "0479f9c3-bc3b-47d7-bd91-ac17d826bad0")
 	)
 	(segment
@@ -20971,7 +20971,7 @@
 		(end 164 116.999999)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/BUCK_SW")
+		(net "/Power/BUCK_SW")
 		(uuid "472001cb-4e75-4222-81a7-73b2c1b4d33b")
 	)
 	(segment
@@ -20979,7 +20979,7 @@
 		(end 164.338 115.324999)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/BUCK_SW")
+		(net "/Power/BUCK_SW")
 		(uuid "4d7b8950-9808-481b-b8cf-35c7ed86eee6")
 	)
 	(segment
@@ -20987,7 +20987,7 @@
 		(end 164.338 116.661999)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/BUCK_SW")
+		(net "/Power/BUCK_SW")
 		(uuid "72e325bb-9a77-4815-a698-3a271e649c12")
 	)
 	(segment
@@ -20995,7 +20995,7 @@
 		(end 160.399999 114.3)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/BUCK_SW")
+		(net "/Power/BUCK_SW")
 		(uuid "a73e179e-9842-4fe4-9880-aa112b005aac")
 	)
 	(segment
@@ -21123,7 +21123,7 @@
 		(end 161.35 117.949999)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/BUCK_FB")
+		(net "/Power/BUCK_FB")
 		(uuid "1c6ef49c-79b5-405a-9415-b5d3c380720a")
 	)
 	(segment
@@ -21131,7 +21131,7 @@
 		(end 175.234 121.92)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/BUCK_FB")
+		(net "/Power/BUCK_FB")
 		(uuid "1eb32552-d82f-4a57-9f70-1f110a480e02")
 	)
 	(segment
@@ -21139,7 +21139,7 @@
 		(end 162.472 123.61)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/BUCK_FB")
+		(net "/Power/BUCK_FB")
 		(uuid "af36fced-0229-4463-8bba-7cde07296096")
 	)
 	(segment
@@ -21147,7 +21147,7 @@
 		(end 171.538 123.61)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/BUCK_FB")
+		(net "/Power/BUCK_FB")
 		(uuid "c51da610-035e-4d21-b4bc-f15f93e70954")
 	)
 	(segment
@@ -21155,7 +21155,7 @@
 		(end 172.492 122.656)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/BUCK_FB")
+		(net "/Power/BUCK_FB")
 		(uuid "c748f8d9-5505-43a3-8466-d4cbf2692748")
 	)
 	(segment
@@ -21163,7 +21163,7 @@
 		(end 161.35 122.488)
 		(width 0.6)
 		(layer "B.Cu")
-		(net "/BUCK_FB")
+		(net "/Power/BUCK_FB")
 		(uuid "d24d062d-5bf5-4f42-a340-99a858a8ff28")
 	)
 	(segment

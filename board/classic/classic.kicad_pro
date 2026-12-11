@@ -601,7 +601,7 @@
       },
       {
         "netclass": "Power",
-        "pattern": "/VSYS"
+        "pattern": "/Power/VSYS"
       },
       {
         "netclass": "Power",
@@ -621,7 +621,7 @@
       },
       {
         "netclass": "Power",
-        "pattern": "/BUCK_SW"
+        "pattern": "/Power/BUCK_SW"
       }
     ]
   },
@@ -790,6 +790,26 @@
     [
       "12c024f5-66ed-470b-a691-fd370cf7cc64",
       ""
+    ],
+    [
+      "3916e416-f09a-45c3-9e61-b60015b70f1f",
+      "USB"
+    ],
+    [
+      "79e79a64-a038-4223-8178-e306e4274213",
+      "Charger"
+    ],
+    [
+      "56e33a91-b777-45cf-9ed5-e1cba709f1ed",
+      "Power"
+    ],
+    [
+      "fb4c266b-0b15-4159-8251-57669fc00c3b",
+      "Audio"
+    ],
+    [
+      "8a00fc43-f1a6-4fa4-9305-ebc9e62fc3ba",
+      "RTC"
     ],
     [
       "c95ab017-665e-4144-8ad6-041e26a0c2f5",

@@ -7,14 +7,23 @@ label is the visible picture.
 import argparse
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from PIL import Image
+if TYPE_CHECKING:
+    from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lua-but-worse"))
 from lbw.p8scii import CHARS  # noqa: E402
 
 # the old format's literal bytes 0x01-0x3b
 OLD_LUT = "\n 0123456789abcdefghijklmnopqrstuvwxyz!#%(){}[]<>+=/*:;.,~_"
+
+# PICO-8 0.1 appended one of these to a 60 fps cart's code when saving it, so that older players would run it, and
+# PICO-8 drops it again when it loads the cart
+FPS60_FOOTERS = (
+    b"if(_update60)_update=function()_update60()_update_buttons()_update60()end",
+    b"if(_update60)_update=function()_update60()_update60()end",
+)
 
 PALETTE = [
     (0, 0, 0), (29, 43, 83), (126, 37, 83), (0, 135, 81), (171, 82, 54), (95, 87, 79), (194, 195, 199),
@@ -28,7 +37,7 @@ SECRET_PALETTE = [
 ]
 
 
-def cart_bytes(img: Image.Image) -> bytes:
+def cart_bytes(img: "Image.Image") -> bytes:
     pixels = img.convert("RGBA").getdata()
     return bytes(((a & 3) << 6) | ((r & 3) << 4) | ((g & 3) << 2) | (b & 3) for r, g, b, a in pixels)
 
@@ -105,11 +114,16 @@ def decompress_pxa(data: bytes) -> bytes:
 
 def code_text(code: bytes) -> str:
     if code[:4] == b":c:\0":
-        raw = decompress_old(code)
+        decompressed = decompress_old(code)
     elif code[:4] == b"\0pxa":
-        raw = decompress_pxa(code)
+        decompressed = decompress_pxa(code)
     else:
-        raw = code.split(b"\0", 1)[0]
+        decompressed = code
+    # PICO-8 reads the code as a C string, so a NUL ends it even inside the length a compressed format states;
+    # PICO-8 0.1's old format counted the NUL that ended the code it saved
+    raw = decompressed.split(b"\0", 1)[0]
+    for footer in FPS60_FOOTERS:
+        raw = raw.removesuffix(footer)
     return "".join(CHARS[b] for b in raw)
 
 
@@ -119,7 +133,7 @@ def nearest_color(rgb) -> int:
     return best
 
 
-def label_lines(img: Image.Image) -> list[str]:
+def label_lines(img: "Image.Image") -> list[str]:
     # the label sits at (16, 24) in the 160x205 cartridge picture
     rgb = img.convert("RGB")
     digits = "0123456789abcdefghijklmnopqrstuv"
@@ -149,7 +163,7 @@ def music_lines(rom: bytes) -> list[str]:
     return lines
 
 
-def to_p8(img: Image.Image) -> str:
+def to_p8(img: "Image.Image") -> str:
     data = cart_bytes(img)
     rom, code = data[:0x4300], data[0x4300:0x8000]
     gfx = ["".join(f"{rom[y * 64 + x // 2] >> (4 * (x & 1)) & 0xf:x}" for x in range(128)) for y in range(128)]
@@ -175,6 +189,8 @@ def main():
     p.add_argument("png", type=Path, nargs="+")
     p.add_argument("--out-dir", type=Path, required=True)
     args = p.parse_args()
+    # imported here, so the code's decoding runs where PIL isn't installed, as in the tests' environment
+    from PIL import Image
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for png in args.png:
         out = args.out_dir / png.name.replace(".p8.png", ".p8")

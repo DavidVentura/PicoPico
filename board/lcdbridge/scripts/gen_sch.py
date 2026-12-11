@@ -13,10 +13,10 @@ from pathlib import Path
 from design import CONN, PARTS, Group
 
 HERE = Path(__file__).resolve().parent
-PROJECT = HERE.parent
+PROJECT = HERE.parent / "generated"
 SCH = PROJECT / "lcdbridge.kicad_sch"
 PRO = PROJECT / "lcdbridge.kicad_pro"
-TEMPLATE_PRO = PROJECT.parent / "picopico" / "picopico.kicad_pro"
+TEMPLATE_PRO = HERE.parent.parent / "picopico" / "picopico.kicad_pro"
 SYSLIB = Path("/usr/share/kicad/symbols")
 FP_ROOT = Path("/usr/share/kicad/footprints")
 
@@ -338,9 +338,10 @@ def main():
     out += items
     out += instances
     out.append(["sheet_instances", ["path", Q("/"), ["page", Q("1")]]])
+    PROJECT.mkdir(exist_ok=True)
     SCH.write_text(dump(out) + "\n")
     write_project(root_uuid)
-    print(f"wrote {SCH.name}: {len(PARTS)} parts")
+    print(f"wrote {SCH}: {len(PARTS)} parts")
 
 
 if __name__ == "__main__":

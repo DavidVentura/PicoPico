@@ -1,0 +1,4 @@
+(version 1)
+(rule "GT-USB-7107B adjacent signal pads"
+  (condition "A.Type == 'Pad' && B.Type == 'Pad' && A.memberOfFootprint('J3') && B.memberOfFootprint('J3')")
+  (constraint clearance (min 0.14mm)))

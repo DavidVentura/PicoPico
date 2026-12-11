@@ -581,7 +581,31 @@
     "netclass_patterns": [
       {
         "netclass": "Power",
-        "pattern": "^(GND|\\+3\\.3V|\\+1V1|/VBL|/BL_SW|/BL_A)$"
+        "pattern": "GND"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "+3.3V"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "+1V1"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "/VBL"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "/Display/BL_A"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "/Display/BL_K"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "/Display/BL_SW"
       }
     ]
   },
@@ -748,8 +772,12 @@
   },
   "sheets": [
     [
-      "23de96a7-49df-429e-bef9-5c5d02b8eb22",
+      "cdfa7e91-651f-493c-8658-b4f210933467",
       ""
+    ],
+    [
+      "c4ecf59f-d1c5-404a-bbcd-e27c159eb7f8",
+      "Display"
     ]
   ],
   "text_variables": {},

@@ -91,6 +91,17 @@ class Download(unittest.TestCase):
             with self.assertRaises(FetchError):
                 fetch_game.download(BbsName("lab", None), lambda url, body=body: body)
 
+    def test_a_version_answered_with_no_image_stops_it(self):
+        # carts.lexaloffle.com answered "hi from /hi" with a 200 for a version, rather than a 404
+        served = {latest_url("lab"): fake_png("a"), version_url("lab", 1): fake_png("a")}
+
+        def get(url: str) -> bytes | None:
+            return served.get(url, b"hi from /hi")
+        with self.assertRaises(FetchError):
+            fetch_game.download(BbsName("lab", None), get)
+        with self.assertRaises(FetchError):
+            fetch_game.download(BbsName("lab", 2), get)
+
 
 class FetchGame(unittest.TestCase):
     def setUp(self):

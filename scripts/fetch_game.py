@@ -82,12 +82,22 @@ def validate_cart_png(url: str, data: bytes) -> None:
         raise FetchError(f"{url}: the response is not a 160x205 PICO-8 cart image")
 
 
+def version_png(cart_id: str, version: int, get: Get) -> bytes | None:
+    """The image of that version of the cart; None if carts.lexaloffle.com has no such version."""
+    url = version_url(cart_id, version)
+    data = get(url)
+    if data is None:
+        return None
+    validate_cart_png(url, data)
+    return data
+
+
 def served_version(cart_id: str, latest: bytes, get: Get) -> int | None:
     """The version of the latest image, if carts.lexaloffle.com's highest version is that image."""
     highest: tuple[int, bytes] | None = None
     # versions count up from 0 or 1, one per edit of the BBS post
     for version in itertools.count():
-        data = get(version_url(cart_id, version))
+        data = version_png(cart_id, version, get)
         if data is None and (highest is not None or version > 0):
             break
         if data is not None:
@@ -106,12 +116,10 @@ class Download:
 def download(name: BbsName, get: Get) -> Download | None:
     """The cart's image and the name to save it by; None if the BBS has no such cart."""
     if name.version is not None:
-        url = version_url(name.cart_id, name.version)
-        data = get(url)
-        if data is None:
+        png = version_png(name.cart_id, name.version, get)
+        if png is None:
             return None
-        validate_cart_png(url, data)
-        return Download(f"{name.cart_id}-{name.version}", data)
+        return Download(f"{name.cart_id}-{name.version}", png)
     url = latest_url(name.cart_id)
     data = get(url)
     # get_cart.php answers an id it doesn't have with an empty page

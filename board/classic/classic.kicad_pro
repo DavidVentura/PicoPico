@@ -613,11 +613,11 @@
       },
       {
         "netclass": "Power",
-        "pattern": "/Display/BL_A"
+        "pattern": "/BL_A"
       },
       {
         "netclass": "Power",
-        "pattern": "/Display/BL_K"
+        "pattern": "/BL_K"
       },
       {
         "netclass": "Power",

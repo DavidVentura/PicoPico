@@ -86,7 +86,7 @@ GPIO_PINS = {n: str(p) for n, p in zip(range(8), range(2, 10))} | {n: str(p) for
 PANEL_BITS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17]
 # timing pins follow the data so one PIO program can side-set the clock and set the syncs; the link sits on SPI1's
 # slave pins (RX 24, CSn 25, SCK 26)
-GPIO_NETS = {gp: f"LCD_DB{bit}" for gp, bit in enumerate(PANEL_BITS)} | {
+GPIO_NETS = {gp: f"LCD_DB{bit}" for gp, bit in enumerate(reversed(PANEL_BITS))} | {
     16: "LCD_PCLK", 17: "LCD_DE", 18: "LCD_HSYNC", 19: "LCD_VSYNC",
     20: "LCD_RST", 21: "LCD_CS", 22: "LCD_SCK", 23: "LCD_SDA",
     24: "LINK_MOSI", 25: "LINK_CS", 26: "LINK_CLK", 27: "READY", 28: "BL_CTRL", 29: "SPARE",

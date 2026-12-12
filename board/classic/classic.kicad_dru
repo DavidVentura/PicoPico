@@ -2,3 +2,12 @@
 (rule "GT-USB-7107B adjacent signal pads"
   (condition "A.Type == 'Pad' && B.Type == 'Pad' && A.memberOfFootprint('J3') && B.memberOfFootprint('J3')")
   (constraint clearance (min 0.14mm)))
+(rule "Front display flex"
+  (condition "A.Type == 'Footprint' && A.Layer == 'F.Cu' && A.intersectsArea('Front LCD flex')")
+  (constraint disallow footprint))
+(rule "Rear display flex"
+  (condition "A.Type == 'Footprint' && A.Layer == 'B.Cu' && A.Reference != 'J101' && A.intersectsArea('Rear LCD flex')")
+  (constraint disallow footprint))
+(rule "Rear battery"
+  (condition "A.Type == 'Footprint' && A.Layer == 'B.Cu' && A.Reference != 'BAT1' && A.intersectsArea('Rear battery')")
+  (constraint disallow footprint))

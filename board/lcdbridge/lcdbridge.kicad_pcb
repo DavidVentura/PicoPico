@@ -5293,11 +5293,11 @@
 			)
 		)
 	)
-	(footprint "Connector_FFC-FPC:Hirose_FH12-40S-0.5SH_1x40-1MP_P0.50mm_Horizontal"
+	(footprint "Panel:FH12-40S-0.5SH"
 		(layer "F.Cu")
 		(uuid "98f93c72-5e4b-4547-bf6e-248795c5028f")
 		(at 121 105.375 180)
-		(descr "Hirose FH12, FFC/FPC connector, FH12-40S-0.5SH, 40 Pins per row (https://www.hirose.com/product/en/products/FH12/FH12-24S-0.5SH(55)/), generated with kicad-footprint-generator")
+		(descr "Hirose FH12, FFC/FPC connector, FH12-40S-0.5SH, 40 Pins per row (https://www.hirose.com/product/en/products/FH12/FH12-40S-0.5SH(55)/), generated with kicad-footprint-generator")
 		(tags "connector Hirose FH12 horizontal")
 		(property "Reference" "J1"
 			(at 0 -3.7 180)
@@ -5934,7 +5934,7 @@
 			(uuid "e6b79cfe-f9dd-4d23-b940-0e3d1289fd89")
 		)
 		(embedded_fonts no)
-		(model "${KICAD6_3DMODEL_DIR}/Connector_FFC-FPC.3dshapes/Hirose_FH12-40S-0.5SH_1x40-1MP_P0.50mm_Horizontal.wrl"
+		(model "${KIPRJMOD}/../lcdbridge/panel.3dshapes/FH12-40S-0.5SH.step"
 			(offset
 				(xyz 0 0 0)
 			)

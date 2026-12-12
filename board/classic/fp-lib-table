@@ -1,4 +1,5 @@
 (fp_lib_table
   (lib (name "classic")(type "KiCad")(uri "${KIPRJMOD}/classic.pretty")(options "")(descr ""))
   (lib (name "picopico")(type "KiCad")(uri "${KIPRJMOD}/../picopico/picopico.pretty")(options "")(descr ""))
+  (lib (name "Panel")(type "KiCad")(uri "${KIPRJMOD}/panel.pretty")(options "")(descr ""))
 )

@@ -9229,7 +9229,7 @@
         )
       )
     )
-    (property "Footprint" "Connector_FFC-FPC:Hirose_FH12-40S-0.5SH_1x40-1MP_P0.50mm_Horizontal"
+    (property "Footprint" "Panel:FH12-40S-0.5SH"
       (at 396.24 91.44 0)
       (effects
         (font

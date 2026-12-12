@@ -7,7 +7,8 @@ set(LBW_RUNTIME
 	${PICOPICO_DIR}/lua-but-worse/fix32.c)
 set(LBW_INCLUDE_DIRS ${PICOPICO_DIR}/lua-but-worse/rt ${PICOPICO_DIR}/lua-but-worse ${PICOPICO_DIR}/src)
 # every compiler module: a hand-kept list misses new ones, and carts built from a stale compiler go unnoticed
-file(GLOB LBW_COMPILER_MODULES CONFIGURE_DEPENDS ${PICOPICO_DIR}/lua-but-worse/lbw/*.py)
+file(GLOB LBW_COMPILER_MODULES CONFIGURE_DEPENDS ${PICOPICO_DIR}/lua-but-worse/lbw/*.py
+	${PICOPICO_DIR}/lua-but-worse/lbw/valueflow/*.py)
 # the compiler runs the runtime's builtins on constants, so what the runtime computes is in the carts' C too; every
 # header, as rt.h includes others (slot_kinds.h) that a list of the ones the compiler reads itself would miss
 file(GLOB LBW_RUNTIME_HEADERS CONFIGURE_DEPENDS ${PICOPICO_DIR}/lua-but-worse/rt/*.h)

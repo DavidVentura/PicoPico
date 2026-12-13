@@ -90,8 +90,8 @@ static void compare_buttons(void) {
                 p8_btn(&normal, 1, args, n);
                 p8_btnp(&pressed, 1, args, n);
                 rt_value ordinary = p8_btn_args(args, n), edge = p8_btnp_args(args, n);
-                assert(normal.tag == ordinary.tag && normal.idx == ordinary.idx);
-                assert(pressed.tag == edge.tag && pressed.idx == edge.idx);
+                assert(rt_same(normal, ordinary));
+                assert(rt_same(pressed, edge));
                 if (n != 0) {
                     assert(normal.tag == RT_BOOL && pressed.tag == RT_BOOL);
                     assert(normal.b == p8_btn_raw(args[0].num.bits, raw_arg("p8_btn_raw", args, n, 1)));

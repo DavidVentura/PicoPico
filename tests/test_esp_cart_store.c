@@ -19,7 +19,7 @@
 const uint32_t cart_vector[] = {0x5eed1234};
 
 static uint8_t flash[LARGE_PARTITION_SIZE];
-static esp_partition_t partition = {.address = 0x150000, .size = PARTITION_SIZE};
+static esp_partition_t partition = {.address = 0x160000, .size = PARTITION_SIZE};
 static uint32_t slot_sector_erases;
 
 const esp_partition_t* esp_partition_find_first(esp_partition_type_t type, int subtype, const char* label) {

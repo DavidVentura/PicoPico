@@ -297,6 +297,7 @@ void i2sTask(void* arg) {
 
 // Cart data lives in NVS, one blob per cart. NVS keys are at most 15 characters and cart ids up to 64, so the
 // key is a hash of the id, and the blob carries the whole id to tell two ids with the same hash apart.
+#define CARTDATA_PARTITION "saves"
 #define CARTDATA_NAMESPACE "cartdata"
 
 typedef struct {
@@ -347,20 +348,25 @@ void video_set_brightness(uint8_t level) {
     ESP_ERROR_CHECK(ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0));
 }
 
-bool init_storage() {
-    esp_err_t err = nvs_flash_init();
-    // a partition from another NVS version, or one without free pages, has to be erased before it can be used
+// a partition from another NVS version, or one without free pages, has to be erased before it can be used
+static void init_nvs_partition(const char* label) {
+    esp_err_t err = nvs_flash_init_partition(label);
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        err = nvs_flash_init();
+        ESP_ERROR_CHECK(nvs_flash_erase_partition(label));
+        err = nvs_flash_init_partition(label);
     }
     ESP_ERROR_CHECK(err);
+}
+
+bool init_storage() {
+    init_nvs_partition(NVS_DEFAULT_PART_NAME);
+    init_nvs_partition(CARTDATA_PARTITION);
     return true;
 }
 
 bool storage_load_cartdata(const CartdataId* id, uint8_t data[CARTDATA_SIZE]) {
     nvs_handle_t nvs;
-    esp_err_t err = nvs_open(CARTDATA_NAMESPACE, NVS_READONLY, &nvs);
+    esp_err_t err = nvs_open_from_partition(CARTDATA_PARTITION, CARTDATA_NAMESPACE, NVS_READONLY, &nvs);
     // the namespace only exists once something was saved
     if (err == ESP_ERR_NVS_NOT_FOUND) return false;
     ESP_ERROR_CHECK(err);
@@ -379,11 +385,16 @@ bool storage_load_cartdata(const CartdataId* id, uint8_t data[CARTDATA_SIZE]) {
 
 void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZE]) {
     nvs_handle_t nvs;
-    ESP_ERROR_CHECK(nvs_open(CARTDATA_NAMESPACE, NVS_READWRITE, &nvs));
+    ESP_ERROR_CHECK(nvs_open_from_partition(CARTDATA_PARTITION, CARTDATA_NAMESPACE, NVS_READWRITE, &nvs));
     static CartdataBlob blob;
     blob.id = *id;
     memcpy(blob.data, data, CARTDATA_SIZE);
-    ESP_ERROR_CHECK(nvs_set_blob(nvs, cartdata_key(id).text, &blob, sizeof(blob)));
+    esp_err_t err = nvs_set_blob(nvs, cartdata_key(id).text, &blob, sizeof(blob));
+    if (err == ESP_ERR_NVS_NOT_ENOUGH_SPACE) {
+        nvs_close(nvs);
+        rt_error("cartdata: no room left to save '%s', every cart's saves together fill the saves partition", id->text);
+    }
+    ESP_ERROR_CHECK(err);
     ESP_ERROR_CHECK(nvs_commit(nvs));
     nvs_close(nvs);
 }

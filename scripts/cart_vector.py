@@ -16,7 +16,7 @@ from pathlib import Path
 
 PICOPICO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
-from lbw.codegen import RT_DIR, api_functions, builtin_names, direct_calls  # noqa: E402
+from lbw.builtin_headers import RT_DIR, api_functions, builtin_names, direct_calls  # noqa: E402
 
 # what -Os may emit calls to on its own, for struct copies and zeroing
 LIBC = ["memset", "memcpy"]

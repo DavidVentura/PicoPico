@@ -704,12 +704,12 @@ void p8_pal(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     if (rt_is_table(args[0])) {
         // pal(table, mode): each key -> value pair remaps a color
         uint8_t mode = rt_arg_opt_int(args, nargs, 1, 0);
-        rt_value k = RT_NIL_V, v = RT_NIL_V;
-        while (rt_next(args[0], k, &k, &v)) {
-            if (k.tag == RT_NUM && v.tag == RT_NUM) remap_color(k.num.i, v.num.i, mode);
+        rt_value k = RT_NIL_V, v;
+        for (rt_value next; rt_next(args[0], k, &next, &v); rt_move(&k, next)) {
+            if (next.tag == RT_NUM && v.tag == RT_NUM) remap_color(next.num.i, v.num.i, mode);
+            rt_release(&v);
         }
         rt_release(&k);
-        rt_release(&v);
         ret_none(out, nout);
         return;
     }

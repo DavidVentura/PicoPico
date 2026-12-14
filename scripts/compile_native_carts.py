@@ -18,12 +18,13 @@ from to_c import LUA_HEADER, cart_identifier, cart_sections, process_cart
 PICOPICO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
 from lbw.kindchecks import KindChecks  # noqa: E402
+from lbw.builtin_headers import ApiSpec  # noqa: E402
 from lbw.cartfold import Folding  # noqa: E402
 from lbw.compile_cache import CompileInputs, cache_from_environment, cached_compile  # noqa: E402
 from lbw.evaluate import load_evaluator  # noqa: E402
 from lbw import p8scii  # noqa: E402
 
-CONSOLE_API = (PICOPICO / "src" / "console_api.h", "CONSOLE_API", "p8_", "CONSOLE_DIRECT_API")
+CONSOLE_API = ApiSpec(PICOPICO / "src" / "console_api.h", "CONSOLE_API", "p8_", "CONSOLE_DIRECT_API")
 # carts compile in well under this; an analysis that blows up fails the build here instead of exhausting the
 # machine's memory, as a parallel build compiles several carts at once
 COMPILE_MEMORY_LIMIT = 1 << 30

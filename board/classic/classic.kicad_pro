@@ -167,10 +167,10 @@
         "min_silk_clearance": 0.0,
         "min_text_height": 0.8,
         "min_text_thickness": 0.08,
-        "min_through_hole_diameter": 0.3,
+        "min_through_hole_diameter": 0.2,
         "min_track_width": 0.15,
         "min_via_annular_width": 0.05,
-        "min_via_diameter": 0.4,
+        "min_via_diameter": 0.3,
         "solder_mask_clearance": 0.0,
         "solder_mask_min_width": 0.0,
         "solder_mask_to_copper_clearance": 0.0,
@@ -264,8 +264,12 @@
           "drill": 0.0
         },
         {
-          "diameter": 1.0,
-          "drill": 0.5
+          "diameter": 0.45,
+          "drill": 0.2
+        },
+        {
+          "diameter": 0.8,
+          "drill": 0.4
         }
       ],
       "zones_allow_external_fillets": false,
@@ -549,22 +553,21 @@
         "schematic_color": "rgba(0, 0, 0, 0.000)",
         "track_width": 0.2,
         "tuning_profile": "",
-        "via_diameter": 0.6,
-        "via_drill": 0.3,
+        "via_diameter": 0.3,
+        "via_drill": 0.2,
         "wire_width": 6
       },
       {
         "bus_width": 12,
         "clearance": 0.15,
         "diff_pair_gap": 0.25,
-        "diff_pair_via_gap": 0.25,
         "diff_pair_width": 0.2,
         "line_style": 0,
         "microvia_diameter": 0.3,
         "microvia_drill": 0.1,
         "name": "Power",
         "pcb_color": "rgba(0, 0, 0, 0.000)",
-        "priority": 2147483647,
+        "priority": 0,
         "schematic_color": "rgba(0, 0, 0, 0.000)",
         "track_width": 0.5,
         "tuning_profile": "",
@@ -780,16 +783,16 @@
       {
         "filename": "classic.kicad_sch",
         "name": "classic",
-        "uuid": "00000000-0000-0000-0000-000000000000"
+        "uuid": "12c024f5-66ed-470b-a691-fd370cf7cc64"
       }
     ],
-    "used_designators": "",
+    "used_designators": "GND1,RPRUN1,SPARE1,SPKR1,SWCLK1,SWDIO1,UART_RX1,UART_TX1",
     "variants": []
   },
   "sheets": [
     [
       "12c024f5-66ed-470b-a691-fd370cf7cc64",
-      ""
+      "classic"
     ],
     [
       "3916e416-f09a-45c3-9e61-b60015b70f1f",
@@ -816,7 +819,10 @@
       "Display"
     ]
   ],
-  "text_variables": {},
+  "text_variables": {
+    "LCD_POWER_PAD": "5",
+    "TOUCH_POWER_PAD": "39"
+  },
   "tuning_profiles": {
     "meta": {
       "version": 0

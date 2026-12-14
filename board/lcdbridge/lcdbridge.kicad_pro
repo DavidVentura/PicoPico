@@ -167,7 +167,7 @@
         "min_silk_clearance": 0.0,
         "min_text_height": 0.8,
         "min_text_thickness": 0.08,
-        "min_through_hole_diameter": 0.3,
+        "min_through_hole_diameter": 0.2,
         "min_track_width": 0.15,
         "min_via_annular_width": 0.05,
         "min_via_diameter": 0.4,
@@ -787,7 +787,10 @@
       "Display"
     ]
   ],
-  "text_variables": {},
+  "text_variables": {
+    "LCD_POWER_PAD": "36",
+    "TOUCH_POWER_PAD": "2"
+  },
   "tuning_profiles": {
     "meta": {
       "version": 0

@@ -109,10 +109,10 @@
   "y1": 132.151
  },
  "power_knob": {
-  "x0": 192.858,
-  "y0": 100.378,
-  "x1": 196.978,
-  "y1": 102.498
+  "x0": 192.46,
+  "y0": 97.51,
+  "x1": 193.99,
+  "y1": 100.49
  },
  "battery": {
   "x0": 109.29,
@@ -352,30 +352,21 @@
   },
   {
    "ref": "LS1",
-   "footprint": "picopico:Speaker_Round_14mm",
+   "footprint": "picopico:SM02B-SRSS-TB",
    "side": "front",
-   "x0": 170.655,
-   "y0": 109.555,
-   "x1": 185.145,
-   "y1": 124.045
-  },
-  {
-   "ref": "LS1",
-   "footprint": "picopico:Speaker_Round_14mm",
-   "side": "front",
-   "x0": 186.405,
+   "x0": 186.205,
    "y0": 106.505,
-   "x1": 190.195,
-   "y1": 108.755
+   "x1": 190.395,
+   "y1": 108.5
   },
   {
    "ref": "LS1",
-   "footprint": "picopico:Speaker_Round_14mm",
+   "footprint": "picopico:SM02B-SRSS-TB",
    "side": "front",
-   "x0": 185.655,
-   "y0": 108.755,
-   "x1": 190.945,
-   "y1": 114.845
+   "x0": 185.405,
+   "y0": 108.5,
+   "x1": 191.195,
+   "y1": 115.05
   },
   {
    "ref": "Q3",
@@ -394,6 +385,15 @@
    "y0": 108.75,
    "x1": 141.33,
    "y1": 112.58
+  },
+  {
+   "ref": "Q5",
+   "footprint": "Package_TO_SOT_SMD:SOT-23",
+   "side": "back",
+   "x0": 155.605,
+   "y0": 123.635,
+   "x1": 158.995,
+   "y1": 127.465
   },
   {
    "ref": "R10",
@@ -522,6 +522,15 @@
    "y1": 88.855
   },
   {
+   "ref": "R35",
+   "footprint": "Resistor_SMD:R_0603_1608Metric",
+   "side": "back",
+   "x0": 155.82500000000002,
+   "y0": 127.72500000000001,
+   "x1": 158.775,
+   "y1": 129.175
+  },
+  {
    "ref": "R9",
    "footprint": "Resistor_SMD:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder",
    "side": "back",
@@ -531,31 +540,22 @@
    "y1": 86.965
   },
   {
-   "ref": "SW1",
-   "footprint": "picopico:switch_slide_OS102011MA1QN1",
-   "side": "back",
-   "x0": 188.225,
-   "y0": 94.58500000000001,
-   "x1": 193.115,
-   "y1": 96.455
+   "ref": "SPK1",
+   "footprint": "picopico:Speaker_Round_14mm",
+   "side": "front",
+   "x0": 170.655,
+   "y0": 109.555,
+   "x1": 185.145,
+   "y1": 124.045
   },
   {
    "ref": "SW1",
-   "footprint": "picopico:switch_slide_OS102011MA1QN1",
+   "footprint": "picopico:switch_slide_MSK12C02",
    "side": "back",
-   "x0": 188.225,
-   "y0": 96.455,
-   "x1": 196.895,
-   "y1": 102.44500000000001
-  },
-  {
-   "ref": "SW1",
-   "footprint": "picopico:switch_slide_OS102011MA1QN1",
-   "side": "back",
-   "x0": 188.225,
-   "y0": 102.44500000000001,
-   "x1": 193.115,
-   "y1": 103.675
+   "x0": 188.255,
+   "y0": 94.555,
+   "x1": 194.195,
+   "y1": 103.44500000000001
   },
   {
    "ref": "SW3",

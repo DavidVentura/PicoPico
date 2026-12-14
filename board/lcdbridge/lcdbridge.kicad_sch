@@ -2597,7 +2597,7 @@
     )
     (uuid 8ce91248-cfaf-4959-ad94-3bbdf49569ce)
   )
-  (label "LINK_CLK"
+  (label "LINK_CS"
     (at 38.1 48.26 180)
     (effects
       (font
@@ -2618,7 +2618,7 @@
     )
     (uuid d1e5101d-0afe-447c-83e1-948336ad4ee0)
   )
-  (label "LINK_CS"
+  (label "LINK_MOSI"
     (at 55.88 48.26 0)
     (effects
       (font
@@ -2639,7 +2639,7 @@
     )
     (uuid 9f0c7bc7-1eda-477a-8c38-57af0d916123)
   )
-  (label "LINK_MOSI"
+  (label "READY"
     (at 38.1 50.8 180)
     (effects
       (font
@@ -2660,7 +2660,7 @@
     )
     (uuid 07908a7a-45e3-4a32-b9d1-04c749420744)
   )
-  (label "READY"
+  (label "LINK_CLK"
     (at 55.88 50.8 0)
     (effects
       (font
@@ -3618,7 +3618,7 @@
       )
       (uuid "446f5c57-5712-457d-b151-a8b7e334e05c")
     )
-    (pin "LCD_RST" output
+    (pin "GP20" bidirectional
       (at 243.84 38.1 0)
       (effects
         (font
@@ -3628,7 +3628,7 @@
       )
       (uuid "d6ef6f5c-9d78-4381-9855-1c8a03920201")
     )
-    (pin "LCD_SDA" bidirectional
+    (pin "GP23" bidirectional
       (at 243.84 41.91 0)
       (effects
         (font
@@ -3638,7 +3638,7 @@
       )
       (uuid "a2ae3c23-70fa-4ff8-aa29-b362e62cf853")
     )
-    (pin "LCD_SCK" output
+    (pin "GP22" bidirectional
       (at 243.84 45.72 0)
       (effects
         (font
@@ -3648,7 +3648,7 @@
       )
       (uuid "f36dd51e-1f58-4876-a3fa-8c8832dab52a")
     )
-    (pin "LCD_CS" output
+    (pin "GP21" bidirectional
       (at 243.84 49.53 0)
       (effects
         (font
@@ -3658,7 +3658,7 @@
       )
       (uuid "b8f457d1-fc8c-4ff4-b626-363514d5be6d")
     )
-    (pin "LCD_PCLK" output
+    (pin "GP16" bidirectional
       (at 243.84 53.34 0)
       (effects
         (font
@@ -3668,7 +3668,7 @@
       )
       (uuid "d291b336-fc12-46b3-8456-2295fdda8961")
     )
-    (pin "LCD_DE" output
+    (pin "GP17" bidirectional
       (at 243.84 57.15 0)
       (effects
         (font
@@ -3678,7 +3678,7 @@
       )
       (uuid "b85a64cd-cae1-41e8-af7c-94663ff617c1")
     )
-    (pin "LCD_VSYNC" output
+    (pin "GP19" bidirectional
       (at 243.84 60.96 0)
       (effects
         (font
@@ -3688,7 +3688,7 @@
       )
       (uuid "6504e126-5adc-4d2d-8cc7-c52719685d19")
     )
-    (pin "LCD_HSYNC" output
+    (pin "GP18" bidirectional
       (at 243.84 64.77 0)
       (effects
         (font
@@ -3698,7 +3698,7 @@
       )
       (uuid "89f23d7f-dfce-40c2-ada6-79bff940a84a")
     )
-    (pin "GP0" output
+    (pin "GP0" bidirectional
       (at 243.84 68.58 0)
       (effects
         (font
@@ -3708,7 +3708,7 @@
       )
       (uuid "38d733bb-ccaf-4dec-8b28-351ef25e9ae5")
     )
-    (pin "GP1" output
+    (pin "GP1" bidirectional
       (at 243.84 72.39 0)
       (effects
         (font
@@ -3718,7 +3718,7 @@
       )
       (uuid "1b2bac48-00bd-4d7c-9ddf-43fb8d50041e")
     )
-    (pin "GP2" output
+    (pin "GP2" bidirectional
       (at 243.84 76.2 0)
       (effects
         (font
@@ -3728,7 +3728,7 @@
       )
       (uuid "ed65b51c-9bc4-4425-bd92-9285c8ba4226")
     )
-    (pin "GP3" output
+    (pin "GP3" bidirectional
       (at 243.84 80.01 0)
       (effects
         (font
@@ -3738,7 +3738,7 @@
       )
       (uuid "0599dc40-4a41-403f-8fbd-c3b2483e1969")
     )
-    (pin "GP4" output
+    (pin "GP4" bidirectional
       (at 243.84 83.82 0)
       (effects
         (font
@@ -3748,7 +3748,7 @@
       )
       (uuid "d5201f17-074e-4fa3-8d53-125a2bc881e4")
     )
-    (pin "GP5" output
+    (pin "GP5" bidirectional
       (at 243.84 87.63 0)
       (effects
         (font
@@ -3758,7 +3758,7 @@
       )
       (uuid "fe76ce33-e933-453b-abad-a0ea3229eb4d")
     )
-    (pin "GP6" output
+    (pin "GP6" bidirectional
       (at 243.84 91.44 0)
       (effects
         (font
@@ -3768,7 +3768,7 @@
       )
       (uuid "c298f590-076d-4602-bb30-d44ba64fcd0e")
     )
-    (pin "GP7" output
+    (pin "GP7" bidirectional
       (at 243.84 95.25 0)
       (effects
         (font
@@ -3778,7 +3778,7 @@
       )
       (uuid "ed74ab93-69dd-4f3d-88a2-f67027aa3b72")
     )
-    (pin "GP8" output
+    (pin "GP8" bidirectional
       (at 243.84 99.06 0)
       (effects
         (font
@@ -3788,7 +3788,7 @@
       )
       (uuid "8591f3d2-fcfa-42a6-833b-4135100de939")
     )
-    (pin "GP9" output
+    (pin "GP9" bidirectional
       (at 243.84 102.87 0)
       (effects
         (font
@@ -3798,7 +3798,7 @@
       )
       (uuid "4548d6c0-0d87-4c83-a3b8-f390ad6f116d")
     )
-    (pin "GP10" output
+    (pin "GP10" bidirectional
       (at 243.84 106.68 0)
       (effects
         (font
@@ -3808,7 +3808,7 @@
       )
       (uuid "b323f154-4f6f-4db5-95d0-8fa54e3754ac")
     )
-    (pin "GP11" output
+    (pin "GP11" bidirectional
       (at 243.84 110.49 0)
       (effects
         (font
@@ -3818,7 +3818,7 @@
       )
       (uuid "68d87722-bf20-4418-8225-182a2e6caf8e")
     )
-    (pin "GP12" output
+    (pin "GP12" bidirectional
       (at 243.84 114.3 0)
       (effects
         (font
@@ -3828,7 +3828,7 @@
       )
       (uuid "b66635e3-e5d7-477b-bd99-56a32ddcfcfa")
     )
-    (pin "GP13" output
+    (pin "GP13" bidirectional
       (at 243.84 118.11 0)
       (effects
         (font
@@ -3838,7 +3838,7 @@
       )
       (uuid "137b95ad-253b-4b40-aaaf-dc1d6527cb9e")
     )
-    (pin "GP14" output
+    (pin "GP14" bidirectional
       (at 243.84 121.92 0)
       (effects
         (font
@@ -3848,7 +3848,7 @@
       )
       (uuid "214fcd48-b3e0-4ecb-ae7b-03a3debaab2a")
     )
-    (pin "GP15" output
+    (pin "GP15" bidirectional
       (at 243.84 125.73 0)
       (effects
         (font

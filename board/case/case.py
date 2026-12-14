@@ -35,7 +35,7 @@ MIN_WALL = 1.2
 FRONT_EDGE_FILLET = 1.3
 OUTER_CORNER_R = 6.5
 
-# the back runs straight down far enough to clear the parts at the board edge (slide switch 4.7, USB),
+# the back runs straight down far enough to clear the parts at the board edge (slide switch 1.4, USB),
 # then curves inward to a smaller flat bottom.
 # the curve is a plain fillet: OCCT meshes a lofted curve badly where the corner screw pockets cut through it
 BACK_STRAIGHT = 5.0
@@ -91,7 +91,8 @@ TOUCH_MAX_RECESS = 0.3
 # the battery is taped flat to the back of the board in the PCB's "battery" rule area, with nothing under it, so the
 # back is as deep as tape + battery; every other back part sits beside it and only has to clear the floor
 BACK_PARTS_HEIGHT = 5.0
-BACK_PART_HEIGHT_OVERRIDES = {"SW1": 4.7}
+POWER_SWITCH_BODY_H = 1.4
+BACK_PART_HEIGHT_OVERRIDES = {"SW1": POWER_SWITCH_BODY_H}
 BATTERY_L = 45.0
 BATTERY_W = 26.0
 BATTERY_T = 7.0
@@ -150,10 +151,9 @@ USB_CENTER_BELOW_PCB = 1.88
 # the receptacle's courtyard edge may sit this far inside the board edge with its mouth still flush with the wall
 EDGE_PART_TOLERANCE = 0.3
 
-POWER_SWITCH_BODY_H = 4.7
-POWER_SWITCH_TRAVEL = 2.0
 POWER_SLOT_CLEARANCE = 0.3
-POWER_KNOB_H = 2.0
+POWER_ACCESS_W = 8.0
+POWER_ACCESS_H = 4.0
 
 # switch heights including the plunger/push plate
 SWITCH_HEIGHT = {"evqq2": 2.0, "b3u": 1.6}
@@ -625,7 +625,7 @@ def buttons(board: Board, style: DpadStyle) -> list[Button]:
 
 
 def power_slot_length(knob: EdgePart) -> float:
-    return knob.length_along_wall + POWER_SWITCH_TRAVEL + 2 * POWER_SLOT_CLEARANCE
+    return max(POWER_ACCESS_W, knob.length_along_wall + 2 * POWER_SLOT_CLEARANCE)
 
 
 def wall_opening(board: Board, part: EdgePart, length: float, height: float, z: float):
@@ -644,7 +644,7 @@ def wall_opening(board: Board, part: EdgePart, length: float, height: float, z: 
 def side_openings(board: Board, half: Half):
     """Solids cut from both shells: USB, power slide switch."""
     usb = wall_opening(board, board.usb, USB_OPENING_W, USB_OPENING_H, -PCB_T - USB_CENTER_BELOW_PCB)
-    power = wall_opening(board, board.power_knob, power_slot_length(board.power_knob), POWER_KNOB_H + 2 * POWER_SLOT_CLEARANCE,
+    power = wall_opening(board, board.power_knob, power_slot_length(board.power_knob), POWER_ACCESS_H,
                          -PCB_T - POWER_SWITCH_BODY_H / 2)
 
     if half == Half.FRONT:

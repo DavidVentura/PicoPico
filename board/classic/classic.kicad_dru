@@ -11,3 +11,6 @@
 (rule "Rear battery"
   (condition "A.Type == 'Footprint' && A.Layer == 'B.Cu' && A.Reference != 'BAT1' && A.intersectsArea('Rear battery')")
   (constraint disallow footprint))
+(rule "Speaker glue area"
+  (condition "A.Type == 'Footprint' && A.Layer == 'F.Cu' && A.Reference != 'SPK1' && A.intersectsArea('Speaker glue area')")
+  (constraint disallow footprint))

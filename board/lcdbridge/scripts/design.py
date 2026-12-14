@@ -103,7 +103,7 @@ PANEL_PIN_NETS = {
 PANEL_TO_PAD = {pin: str(41 - pin) for pin in PANEL_PIN_NETS}
 
 HEADER = {
-    "1": "+3.3V", "2": "VBL", "3": "GND", "4": "GND", "5": "LINK_CLK", "6": "LINK_CS", "7": "LINK_MOSI", "8": "READY",
+    "1": "+3.3V", "2": "VBL", "3": "GND", "4": "GND", "5": "LINK_CS", "6": "LINK_MOSI", "7": "READY", "8": "LINK_CLK",
     "9": "TP_SDA", "10": "TP_SCL", "11": "TP_INT", "12": "TP_RST", "13": "SWCLK", "14": "SWDIO", "15": "RUN", "16": "SPARE",
 }
 HEADER_SILK = {"+3.3V": "3V3", "VBL": "VBL", "GND": "GND", "LINK_CLK": "CLK", "LINK_CS": "CS", "LINK_MOSI": "MOSI",

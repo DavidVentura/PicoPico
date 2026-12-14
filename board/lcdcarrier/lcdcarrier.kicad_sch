@@ -6255,6 +6255,10 @@
         hide
       )
     )
+    (property "Placement" "BL SW.3"
+      (at 251.46 43.18 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
     (pin "1"
       (uuid 9f96a927-24c4-4091-82fb-40b0d4bf42ec)
     )
@@ -6311,6 +6315,10 @@
         )
         hide
       )
+    )
+    (property "Placement" "BL diode K"
+      (at 279.4 43.18 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
     )
     (pin "1"
       (uuid 1a866117-3ea9-4a16-bc1b-7d795e71131c)
@@ -6369,6 +6377,10 @@
         hide
       )
     )
+    (property "Placement" "BL SW.3"
+      (at 307.34 43.18 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
     (pin "1"
       (uuid 67f1569f-a346-4d95-a808-56affc456df2)
     )
@@ -6425,6 +6437,10 @@
         )
         hide
       )
+    )
+    (property "Placement" "BL VIN.1"
+      (at 337.82 43.18 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
     )
     (pin "1"
       (uuid b671c55d-baa6-4653-a4e7-b4477a6f118d)
@@ -6552,6 +6568,10 @@
         hide
       )
     )
+    (property "Placement" "BL FB.6"
+      (at 292.1 55.88 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
     (pin "1"
       (uuid c9ecf9fd-2762-4f1a-9f5b-73a9f29b0c8d)
     )
@@ -6608,6 +6628,10 @@
         )
         hide
       )
+    )
+    (property "Placement" "BL COMP.5"
+      (at 322.58 55.88 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
     )
     (pin "1"
       (uuid 9dbe56d3-d04f-484a-a857-aa40d7356bc2)
@@ -6666,6 +6690,10 @@
         hide
       )
     )
+    (property "Placement" "BL CTRL.2"
+      (at 254 88.9 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
     (pin "1"
       (uuid f5d3b977-84d4-4b95-b734-9d5478c454a3)
     )
@@ -6722,6 +6750,10 @@
         )
         hide
       )
+    )
+    (property "Placement" "LCD.35 RST"
+      (at 144.78 43.18 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
     )
     (pin "1"
       (uuid 7b14e185-3a77-4632-8ba5-471c88000927)
@@ -6780,6 +6812,10 @@
         hide
       )
     )
+    (property "Placement" "LCD.35 RST"
+      (at 180.34 43.18 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
     (pin "1"
       (uuid ca687b6b-4426-48b8-8a74-3d0c1ee1ca8e)
     )
@@ -6836,6 +6872,10 @@
         )
         hide
       )
+    )
+    (property "Placement" "LCD.36"
+      (at 205.74 43.18 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
     )
     (pin "1"
       (uuid f8ec0709-b829-48de-9bdd-d314ca51a2ab)
@@ -6894,6 +6934,10 @@
         hide
       )
     )
+    (property "Placement" "LCD.36 bulk"
+      (at 114.3 165.1 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
     (pin "1"
       (uuid 2e673014-d911-49c8-a983-1b49a2b41b94)
     )
@@ -6950,6 +6994,10 @@
         )
         hide
       )
+    )
+    (property "Placement" "Touch.2"
+      (at 139.7 165.1 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
     )
     (pin "1"
       (uuid 630bfb21-ff86-48e5-9dbd-ae6833e38ec4)
@@ -7008,6 +7056,10 @@
         hide
       )
     )
+    (property "Placement" "Touch SDA"
+      (at 167.64 165.1 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
     (pin "1"
       (uuid 981e9ad0-f2db-4904-b6bd-4c75f9525d22)
     )
@@ -7064,6 +7116,10 @@
         )
         hide
       )
+    )
+    (property "Placement" "Touch SCL"
+      (at 195.58 165.1 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
     )
     (pin "1"
       (uuid cea1ab6e-9cf7-43b6-ac8a-9c0ccbda04c1)

@@ -152,6 +152,7 @@ def main(pcb_path, out_path):
     if len(touch_glass) != 1 or len(touch_tail) != 1:
         raise SystemExit(f"J5: expected one glass and one tail outline on Fab, found {len(touch_glass)} and {len(touch_tail)}")
 
+    sweep, = [g for g in footprints["SW1"].GraphicalItems() if g.GetLayer() == pcbnew.Dwgs_User]
     features = {
         "outline": outline,
         "holes": holes,
@@ -160,9 +161,9 @@ def main(pcb_path, out_path):
         "display_rotation": footprints["J2"].GetOrientationDegrees(),
         "touch": bbox_mm(touch_glass[0].GetBoundingBox()),
         "touch_tail": bbox_mm(touch_tail[0].GetBoundingBox()),
-        "speaker": circle_on(footprints["LS1"], "Fab"),
+        "speaker": circle_on(footprints["SPK1"], "Fab"),
         "usb": layer_bbox(footprints["J3"], "CrtYd"),
-        "power_knob": layer_bbox(footprints["SW1"], "Fab"),
+        "power_knob": bbox_mm(sweep.GetBoundingBox()),
         "battery": bbox_mm(battery_zones[0].GetBoundingBox()),
         "battery_connector": {"x": pcbnew.ToMM(battery_connector.x), "y": pcbnew.ToMM(battery_connector.y)},
         "keepouts": keepouts,

@@ -17,7 +17,7 @@ from to_c import LUA_HEADER, cart_identifier, cart_sections, process_cart
 
 PICOPICO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
-from lbw.c import KindChecks  # noqa: E402
+from lbw.kindchecks import KindChecks  # noqa: E402
 from lbw.cartfold import Folding  # noqa: E402
 from lbw.compile_cache import CompileInputs, cache_from_environment, cached_compile  # noqa: E402
 from lbw.evaluate import load_evaluator  # noqa: E402

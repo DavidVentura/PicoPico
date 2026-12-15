@@ -9,6 +9,6 @@
     (connect_pads(clearance 0)) (min_thickness 0.25)
     (keepout(tracks allowed)(vias allowed)(pads allowed)(copperpour allowed)(footprints not_allowed))
     (fill(thermal_gap 0.5)(thermal_bridge_width 0.5))
-    (polygon(pts(xy -30.5 -45.5)(xy 30.5 -45.5)(xy 30.5 45.5)(xy -30.5 45.5))))
+    (polygon(pts(xy -31 -46)(xy 31 -46)(xy 31 46)(xy -31 46))))
   (model "${KIPRJMOD}/classic.3dshapes/LiPo_606090.step" (offset(xyz 0 0 0))(scale(xyz 1 1 1))(rotate(xyz 0 0 0)))
 )

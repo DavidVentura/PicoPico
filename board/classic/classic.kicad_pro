@@ -786,7 +786,7 @@
         "uuid": "12c024f5-66ed-470b-a691-fd370cf7cc64"
       }
     ],
-    "used_designators": "GND1,RPRUN1,SPARE1,SPKR1,SWCLK1,SWDIO1,UART_RX1,UART_TX1",
+    "used_designators": "GND1,RPRUN1,SPARE1,SPKR1,SWCLK1,SWDIO1,UART_RX1,UART_TX1,VIN1",
     "variants": []
   },
   "sheets": [

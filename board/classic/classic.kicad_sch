@@ -9032,7 +9032,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "4b0ec914-9114-4cef-a56a-8daa5c41590f")
-		(property "Reference" "TP1"
+		(property "Reference" "VIN1"
 			(at 436.88 38.1 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9090,7 +9090,7 @@
 		(instances
 			(project "classic"
 				(path "/12c024f5-66ed-470b-a691-fd370cf7cc64"
-					(reference "TP1")
+					(reference "VIN1")
 					(unit 1)
 				)
 			)

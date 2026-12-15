@@ -5,7 +5,6 @@
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_partition.h"
-#include "esp_mmu_map.h"
 #include "esp_private/cache_utils.h"
 #if CONFIG_IDF_TARGET_ESP32
 #include "esp_private/esp_cache_esp32_private.h"
@@ -46,10 +45,36 @@ extern const uint32_t cart_vector[];
 
 static const rt_cart* cart;
 
+// The MMU tables are only read with the caches off and the other CPU stalled, as they are written: the game core
+// reading the table the other CPU's cache is looking pages up in now and then reads a wrong value.
+// mmu_hal reads the PRO CPU's table whichever MMU it is asked about.
+
+// the flash address the firmware's own mapping shows at vaddr; never inlined, like map_flash
+static uint32_t IRAM_ATTR NOINLINE_ATTR firmware_paddr(uint32_t vaddr) {
+    spi_flash_disable_interrupts_caches_and_other_cpu();
+    uint32_t paddr;
+    mmu_target_t target;
+    bool mapped = mmu_hal_vaddr_to_paddr(0, vaddr, &paddr, &target);
+    spi_flash_enable_interrupts_caches_and_other_cpu();
+    assert(mapped && target == MMU_TARGET_FLASH0);
+    return paddr;
+}
+
+// whether map_flash mapped the window, or found a page of it already mapped and left it alone
+typedef enum { WINDOW_MAPPED, WINDOW_TAKEN } WindowMapping;
+
 // never inlined: inlined into a caller in flash, this code would run from flash while the cache is off
-static void IRAM_ATTR NOINLINE_ATTR map_flash(uint32_t vaddr, uint32_t paddr, uint32_t len) {
+static WindowMapping IRAM_ATTR NOINLINE_ATTR map_flash(uint32_t vaddr, uint32_t paddr, uint32_t len) {
     // as esp_mm does it: nothing may run from flash while the MMU tables change, and both CPUs have their own
     spi_flash_disable_interrupts_caches_and_other_cpu();
+    for (uint32_t page = vaddr; page < vaddr + len; page += CART_PAGE_SIZE) {
+        uint32_t existing;
+        mmu_target_t target;
+        if (mmu_hal_vaddr_to_paddr(0, page, &existing, &target)) {
+            spi_flash_enable_interrupts_caches_and_other_cpu();
+            return WINDOW_TAKEN;
+        }
+    }
     uint32_t mapped;
     mmu_hal_map_region(0, MMU_TARGET_FLASH0, vaddr, paddr, len, &mapped);
 #if SOC_MMU_PERIPH_NUM == 2
@@ -60,6 +85,7 @@ static void IRAM_ATTR NOINLINE_ATTR map_flash(uint32_t vaddr, uint32_t paddr, ui
     cache_sync();
 #endif
     spi_flash_enable_interrupts_caches_and_other_cpu();
+    return WINDOW_MAPPED;
 }
 
 // never inlined, like map_flash
@@ -95,13 +121,10 @@ static void map_window(uint32_t vaddr, uint32_t paddr, uint32_t len) {
     len = (len + CART_PAGE_SIZE - 1) & ~(CART_PAGE_SIZE - 1);
     // the windows are outside what esp_mm hands out; finding them mapped means something else claimed them.
     // Asked of the MMU itself: esp_mmu_vaddr_to_paddr logs an error for every address that isn't mapped.
-    uint32_t existing;
-    mmu_target_t target;
-    if (mmu_hal_vaddr_to_paddr(0, vaddr, &existing, &target)) {
+    if (map_flash(vaddr, paddr, len) == WINDOW_TAKEN) {
         ESP_LOGE(TAG, "cart window 0x%08lx is already mapped", vaddr);
         abort();
     }
-    map_flash(vaddr, paddr, len);
 #if !CONFIG_IDF_TARGET_ESP32
     forget_window(vaddr, len);
 #endif
@@ -237,9 +260,7 @@ bool native_cart_load(const GameCart* c) {
     uint32_t image_paddr = carts_partition->address + offset;
     uint32_t in_page = header.link_offset;
 
-    esp_paddr_t vector_paddr;
-    mmu_target_t target;
-    ESP_ERROR_CHECK(esp_mmu_vaddr_to_paddr((void*)cart_vector, &vector_paddr, &target));
+    uint32_t vector_paddr = firmware_paddr((uint32_t)cart_vector);
     assert(vector_paddr % CART_PAGE_SIZE == 0);
     map_window(CART_VECTOR_VADDR, vector_paddr, CART_PAGE_SIZE);
     // whole pages, so the image's neighbours in them are mapped too; its addresses were adjusted for its place

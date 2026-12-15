@@ -21,6 +21,7 @@
 #include "esp_wifi.h"
 #include <time.h>
 #include "miniz.h"
+#include "cpu_clock.c"
 
 // TX channel to the MAX98357 amp; MCLK stays unused, the amp derives its clock from BCLK
 static i2s_chan_handle_t audio_tx;
@@ -402,6 +403,7 @@ void storage_save_cartdata(const CartdataId* id, const uint8_t data[CARTDATA_SIZ
 bool init_platform() {
     const esp_timer_create_args_t delay_args = {.callback = delay_wake, .name = "delay"};
     ESP_ERROR_CHECK(esp_timer_create(&delay_args, &delay_timer));
+    cpu_clock_init();
     /*
     esp_bluedroid_disable();
     esp_bluedroid_deinit();

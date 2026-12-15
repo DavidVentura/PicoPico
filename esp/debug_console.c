@@ -9,6 +9,7 @@
 #include "esp_heap_caps.h"
 #include "esp_intr_alloc.h"
 #include "esp_ipc.h"
+#include "esp_private/esp_clk.h"
 #include "esp_memory_utils.h"
 #include "soc/soc.h"
 #include "esp_rom_sys.h"
@@ -77,6 +78,8 @@
 //                           look like one
 //   shot                    print the screen: "shot:" and the palette's 16 rgb565 colors, then one line of hex
 //                           per row (two pixels per byte, low nibble first), then "shot end"
+//   clock                   print what the CPU clock is set for (esp/cpu_clock.c), the menu's 80 MHz or a game's
+//                           240: "clock: menu|game, CPU at N MHz, last switch took T us"
 //   speaker tone HZ         a pure sine instead of the cart's sound; 0 returns to the cart
 //   speaker stats           how many times the sound ran dry since boot
 //   speaker SHIFT DRIVE     drive the speaker differently while it plays: samples scaled down by 2^SHIFT (0-4),
@@ -811,6 +814,13 @@ static void console_command(char* line) {
         printf("speaker: tone %u Hz\n", speaker_tone_hz);
         return;
     }
+    if (strcmp(line, "clock") == 0) {
+        CpuClockState state = cpu_clock_state();
+        // the console's task is running as this reads it, so the CPU is at the configured maximum
+        printf("clock: %s, CPU at %lu MHz, last switch took %lu us\n", state.use == CPU_CLOCK_GAME ? "game" : "menu",
+               (unsigned long)(esp_clk_cpu_freq() / 1000000), (unsigned long)state.switch_us);
+        return;
+    }
     if (strcmp(line, "speaker stats") == 0) {
         printf("speaker: %lu underruns\n", (unsigned long)speaker_underruns);
         return;
@@ -890,6 +900,12 @@ void debug_console_start() {
     // operations, which turn the flash cache off, don't hold it off: at 921600 baud the UART's 128-byte FIFO
     // overflows within 1.4 ms, and a cart sent while the menu reads a label from flash would lose bytes.
     ESP_ERROR_CHECK(uart_driver_install(CONSOLE_UART, 8192, 0, 0, NULL, ESP_INTR_FLAG_IRAM));
+    // With esp_pm on, the console UART is left clocked from the 1 MHz REF_TICK, which can't make the transfer
+    // rates; the APB clock can, and it stays at 80 MHz as the CPU clock changes (esp/cpu_clock.c)
+    const uart_config_t console_uart = {.baud_rate = 115200, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
+                                        .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+                                        .source_clk = UART_SCLK_APB};
+    ESP_ERROR_CHECK(uart_param_config(CONSOLE_UART, &console_uart));
 #endif
     // before the console, which wakes it
     if (xTaskCreatePinnedToCore(prof_task, "prof", 2048, NULL, 1, &prof_sampler, SYSTEM_CORE) != pdPASS) abort();

@@ -15,7 +15,9 @@ CONFIG_COMPILER_ORPHAN_SECTIONS_WARNING=y
 CONFIG_UART_ISR_IN_IRAM=y
 CONFIG_ESP_SLEEP_FLASH_LEAKAGE_WORKAROUND=n
 CONFIG_ESP_PHY_REDUCE_TX_POWER=y
-# Nothing sleeps (no light sleep, no power management), so the sleep code's IRAM goes to the runtime and drawing
+# esp_pm sets the CPU clock (esp/cpu_clock.c) but never light-sleeps, which the speaker's I2S channel rules out, so
+# the sleep code's IRAM goes to the runtime and drawing
+CONFIG_PM_ENABLE=y
 CONFIG_PM_SLEEP_FUNC_IN_IRAM=n
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_SPEED_80M=y

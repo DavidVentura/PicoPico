@@ -227,12 +227,18 @@ int pico8_main() {
         if (end != CART_RUNNING) cart_stop();
         // the game running at the end, which a host's request may have changed from the one picked
         if (end == CART_EXIT) {
+#if defined(ESP_BACKEND)
+            cpu_clock_use(CPU_CLOCK_MENU);
+#endif
             played = game_id_of(handoff.cart);
             shown = &played;
             continue;
         }
         uint32_t stop_ms = now() - stop_started;
         bootup_time = now();
+#if defined(ESP_BACKEND)
+        cpu_clock_use(CPU_CLOCK_GAME);
+#endif
         CartStart start = cart_start();
         if (!start.started) {
             printf("Failed to load the cart!\n");

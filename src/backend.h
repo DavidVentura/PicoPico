@@ -58,6 +58,9 @@ TaskTime task_time(void);
 // "prof init", records only that
 void profile_cart_starting(void);
 void profile_cart_started(void);
+// what the CPU clock is for: the menu (and the console's work while it shows) or a game
+typedef enum { CPU_CLOCK_MENU, CPU_CLOCK_GAME } CpuClockUse;
+void cpu_clock_use(CpuClockUse use);
 #endif
 // whether the main loop times its frames for the report (the ESP's console "perf on", PICOPICO_PERF=1 on the PC)
 typedef enum { FRAME_TIMING_OFF, FRAME_TIMING_ON } FrameTiming;

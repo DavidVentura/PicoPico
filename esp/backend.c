@@ -321,21 +321,67 @@ static CartdataKey cartdata_key(const CartdataId* id) {
     return key;
 }
 
+// The backlight's share of full brightness at a level. Perceived brightness goes about with the logarithm of
+// luminance, so each level is the same factor brighter than the one below it, from BACKLIGHT_DIMMEST at the lowest
+// level up to full; a linear share made the low levels big jumps and the top ones hard to tell apart.
+#define BACKLIGHT_DIMMEST 0.02f
+#define BACKLIGHT_RESOLUTION LEDC_TIMER_13_BIT
+
+static float backlight_share(uint8_t level) {
+    return powf(BACKLIGHT_DIMMEST, (float)(SETTING_LEVEL_MAX - level) / (SETTING_LEVEL_MAX - BRIGHTNESS_MIN));
+}
+
+void video_set_brightness(uint8_t level) {
+    const uint32_t full = 1 << BACKLIGHT_RESOLUTION;
+    ESP_ERROR_CHECK(ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, lroundf(full * backlight_share(level))));
+    ESP_ERROR_CHECK(ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0));
+}
+
 // the console's settings, in their own namespace
 #define SETTINGS_NAMESPACE "picopico"
-#define SETTINGS_KEY "settings"
+#define SETTINGS_KEY "settings2"
+// settings saved while a brightness level was a linear share of full, level / SETTING_LEVEL_MAX; they move to
+// SETTINGS_KEY once, at the perceptual level nearest that share, so the screen comes back as bright as it was
+#define SETTINGS_KEY_LINEAR_BACKLIGHT "settings"
 
-bool storage_load_settings(Settings* out) {
-    nvs_handle_t nvs;
-    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READONLY, &nvs);
-    if (err == ESP_ERR_NVS_NOT_FOUND) return false;
-    ESP_ERROR_CHECK(err);
+static bool settings_blob_read(nvs_handle_t nvs, const char* key, Settings* out) {
     size_t len = sizeof(*out);
-    err = nvs_get_blob(nvs, SETTINGS_KEY, out, &len);
-    nvs_close(nvs);
+    esp_err_t err = nvs_get_blob(nvs, key, out, &len);
     if (err == ESP_ERR_NVS_NOT_FOUND) return false;
     ESP_ERROR_CHECK(err);
     return len == sizeof(*out);
+}
+
+static uint8_t backlight_level_from_linear(uint8_t linear) {
+    // out of range, settings_load rejects it either way
+    if (linear < BRIGHTNESS_MIN || linear > SETTING_LEVEL_MAX) return linear;
+    float share = (float)linear / SETTING_LEVEL_MAX;
+    uint8_t nearest = BRIGHTNESS_MIN;
+    for (uint8_t level = BRIGHTNESS_MIN; level <= SETTING_LEVEL_MAX; level++) {
+        if (fabsf(logf(backlight_share(level) / share)) < fabsf(logf(backlight_share(nearest) / share))) nearest = level;
+    }
+    return nearest;
+}
+
+bool storage_load_settings(Settings* out) {
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(SETTINGS_NAMESPACE, NVS_READWRITE, &nvs);
+    ESP_ERROR_CHECK(err);
+    if (settings_blob_read(nvs, SETTINGS_KEY, out)) {
+        nvs_close(nvs);
+        return true;
+    }
+    bool linear = settings_blob_read(nvs, SETTINGS_KEY_LINEAR_BACKLIGHT, out);
+    if (!linear) {
+        nvs_close(nvs);
+        return false;
+    }
+    out->brightness = backlight_level_from_linear(out->brightness);
+    ESP_ERROR_CHECK(nvs_set_blob(nvs, SETTINGS_KEY, out, sizeof(*out)));
+    ESP_ERROR_CHECK(nvs_erase_key(nvs, SETTINGS_KEY_LINEAR_BACKLIGHT));
+    ESP_ERROR_CHECK(nvs_commit(nvs));
+    nvs_close(nvs);
+    return true;
 }
 
 void storage_save_settings(const Settings* settings) {
@@ -344,12 +390,6 @@ void storage_save_settings(const Settings* settings) {
     ESP_ERROR_CHECK(nvs_set_blob(nvs, SETTINGS_KEY, settings, sizeof(*settings)));
     ESP_ERROR_CHECK(nvs_commit(nvs));
     nvs_close(nvs);
-}
-
-void video_set_brightness(uint8_t level) {
-    const uint32_t full = (1 << 10) - 1;
-    ESP_ERROR_CHECK(ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, full * level / SETTING_LEVEL_MAX));
-    ESP_ERROR_CHECK(ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0));
 }
 
 // a partition from another NVS version, or one without free pages, has to be erased before it can be used
@@ -497,7 +537,7 @@ bool init_video() {
     // the backlight at full current is far too bright; PWM dims it, fast enough not to flicker
     ledc_timer_config_t backlight_timer = {
         .speed_mode = LEDC_LOW_SPEED_MODE,
-        .duty_resolution = LEDC_TIMER_10_BIT,
+        .duty_resolution = BACKLIGHT_RESOLUTION,
         .timer_num = LEDC_TIMER_0,
         .freq_hz = 5000,
         .clk_cfg = LEDC_AUTO_CLK,

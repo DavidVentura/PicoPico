@@ -2,7 +2,7 @@
 
 typedef enum { SETTING_VOLUME, SETTING_BRIGHTNESS } SettingKind;
 
-// 30% backlight is comfortable on the board's screen; full is blinding
+// a dim backlight is comfortable on the board's screen; full is blinding
 static const Settings SETTINGS_DEFAULT = {.volume = SETTING_LEVEL_MAX, .brightness = 3};
 // a screen too dark to read couldn't be brightened again
 #define BRIGHTNESS_MIN 1

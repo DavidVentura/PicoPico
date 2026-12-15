@@ -44,7 +44,7 @@ static void compare_print(rt_value value, uint16_t nargs) {
     rt_value args[] = {value, RT_INT(7), RT_INT(9), RT_INT(8), RT_INT(100)};
     const uint16_t strings = rt_debug_strings_used();
     const uint16_t tables = rt_debug_tables_used();
-    rt_value results[2] = {rt_table_new(0, 0), RT_NIL_V};
+    rt_value results[2];
     p8_print(results, 2, args, nargs);
     assert(rt_debug_tables_used() == tables);
     assert(rt_debug_strings_used() == strings);

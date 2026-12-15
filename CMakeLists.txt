@@ -314,17 +314,17 @@ elseif(BACKEND STREQUAL "TEST")
 	games_manifest(loaded_games_txt ${CMAKE_CURRENT_BINARY_DIR}/carts ${loaded_games_plan} ${loaded_test_all})
 	cart_store_seed(${CMAKE_CURRENT_BINARY_DIR}/loaded_test_store "${loaded_test_carts}" ${loaded_games_txt})
 	add_custom_target(loaded_test_store ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/loaded_test_store/carts.bin)
-	# A cart that recurses without end, in a store of its own: in the one above, the console's menu would list it,
-	# and the tests that pick games there could start it. Its games.txt is kept apart from carts/games.txt, which
-	# the catalogue lists.
-	set(overflow_cart tests/carts/stack_overflow.p8)
-	set(overflow_dir ${CMAKE_CURRENT_BINARY_DIR}/overflow)
-	file(MAKE_DIRECTORY ${overflow_dir})
-	cart_games(overflow_all ${overflow_dir}/games.json all ${overflow_cart})
-	loaded_carts(overflow_carts overflow_imports "${overflow_all}")
-	games_manifest(overflow_games_txt ${overflow_dir} ${overflow_dir}/games.json ${overflow_all})
-	cart_store_seed(${CMAKE_CURRENT_BINARY_DIR}/overflow_test_store "${overflow_carts}" ${overflow_games_txt})
-	add_custom_target(overflow_test_store ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/overflow_test_store/carts.bin)
+	# Carts that each check one thing the console does, in a store of their own: in the one above, the console's
+	# menu would list them, and the tests that pick games there could start one, like stack_overflow.p8, which
+	# recurses without end. Its games.txt is kept apart from carts/games.txt, which the catalogue lists.
+	set(check_carts tests/carts/stack_overflow.p8 tests/carts/main_loop.p8)
+	set(check_dir ${CMAKE_CURRENT_BINARY_DIR}/checks)
+	file(MAKE_DIRECTORY ${check_dir})
+	cart_games(check_all ${check_dir}/games.json all ${check_carts})
+	loaded_carts(check_loaded_carts check_imports "${check_all}")
+	games_manifest(check_games_txt ${check_dir} ${check_dir}/games.json ${check_all})
+	cart_store_seed(${CMAKE_CURRENT_BINARY_DIR}/check_test_store "${check_loaded_carts}" ${check_games_txt})
+	add_custom_target(check_test_store ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/check_test_store/carts.bin)
 
 	# an executable of the console made of these sources, whose cart store is the build's directory `store`, which
 	# the target of that name fills
@@ -413,13 +413,17 @@ elseif(BACKEND STREQUAL "TEST")
 		add_test(NAME ${test_name} COMMAND ${test_name})
 		set_tests_properties(${test_name} PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
 	endforeach()
-	native_cart_sources(overflow_c ${overflow_cart})
-	get_filename_component(overflow_id ${overflow_c} NAME_WE)
-	test_console(play_stack_overflow overflow_test_store tests/play.c)
-	target_compile_definitions(play_stack_overflow PRIVATE CART_ID="${overflow_id}")
-	add_test(NAME test_stack_overflow COMMAND ${CMAKE_COMMAND} -DPLAYER=$<TARGET_FILE:play_stack_overflow>
-		-P ${CMAKE_SOURCE_DIR}/tests/expect_stack_overflow.cmake)
-	set_tests_properties(test_stack_overflow PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
+	# each check cart's player, run by tests/expect_<cart>.cmake
+	foreach(cart ${check_carts})
+		get_filename_component(cart_name ${cart} NAME_WE)
+		native_cart_sources(cart_c ${cart})
+		get_filename_component(cart_id ${cart_c} NAME_WE)
+		test_console(play_${cart_name} check_test_store tests/play.c)
+		target_compile_definitions(play_${cart_name} PRIVATE CART_ID="${cart_id}")
+		add_test(NAME test_${cart_name} COMMAND ${CMAKE_COMMAND} -DPLAYER=$<TARGET_FILE:play_${cart_name}>
+			-P ${CMAKE_SOURCE_DIR}/tests/expect_${cart_name}.cmake)
+		set_tests_properties(test_${cart_name} PROPERTIES ENVIRONMENT ASAN_OPTIONS=verify_asan_link_order=0)
+	endforeach()
 	# the console's menu, from the top of the list into a game and back again
 	add_test(NAME test_launcher_returns COMMAND ${CMAKE_COMMAND} -DPLAYER=$<TARGET_FILE:play_celeste>
 		-DOUT=${CMAKE_CURRENT_BINARY_DIR}/launcher_returns -P ${CMAKE_SOURCE_DIR}/tests/expect_launcher_returns.cmake)

@@ -851,7 +851,8 @@ void cart_clock_start(void) {
 
 void cart_clock_main_loop_frame(uint8_t fps) {
     cart_clock.driver = CART_CLOCK_MAIN_LOOP;
-    // a cart with no _update60 counts frames at 30 a second, also one with only _draw
+    // each _update60 call counts a 60th of a second, also the two a pass at 30 makes, and a pass of _update or
+    // only _draw a 30th
     cart_clock.ticks += CLOCK_TICKS_PER_SECOND / (fps == 60 ? 60 : 30);
 }
 

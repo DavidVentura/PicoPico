@@ -107,16 +107,58 @@ static void cart_stop(void) {
     engine_reset_cart(MEMORY_KEPT);
 }
 
+// pico-8's main loop picks its rate once, after _init: 60 a second for a cart with _update60 then, whatever else it
+// has, and 30 for one with only _update or _draw. Which callbacks a pass calls it looks up every pass, as a cart may
+// define them as it goes, like a title whose first _update sets _draw.
+typedef enum { MAIN_LOOP_ABSENT, MAIN_LOOP_30, MAIN_LOOP_60 } MainLoopRate;
+
+static MainLoopRate main_loop_rate(void) {
+    if (native_cart_has(CART_UPDATE60)) return MAIN_LOOP_60;
+    if (native_cart_has(CART_UPDATE) || native_cart_has(CART_DRAW)) return MAIN_LOOP_30;
+    return MAIN_LOOP_ABSENT;
+}
+
+static uint8_t main_loop_fps(MainLoopRate rate) {
+    assert(rate != MAIN_LOOP_ABSENT);
+    return rate == MAIN_LOOP_60 ? 60 : 30;
+}
+
+// a pass's updates, each moving time() on by its share of a second
+static void main_loop_update(MainLoopRate rate) {
+    if (rate == MAIN_LOOP_60) {
+        cart_clock_main_loop_frame(60);
+        // called whether or not the cart has since cleared it, which is pico-8's runtime error too
+        native_cart_call(CART_UPDATE60);
+        return;
+    }
+    if (native_cart_has(CART_UPDATE60)) {
+        // an _update60 that appears in a loop running at 30 replaces _update, run twice to keep its 60 a second;
+        // pico-8 calls the second even when the first cleared it
+        cart_clock_main_loop_frame(60);
+        native_cart_call(CART_UPDATE60);
+        cart_clock_main_loop_frame(60);
+        native_cart_call(CART_UPDATE60);
+        return;
+    }
+    cart_clock_main_loop_frame(30);
+    if (native_cart_has(CART_UPDATE)) native_cart_call(CART_UPDATE);
+}
+
+static DrawOutcome main_loop_draw(DrawOutcome wanted) {
+    assert(wanted != DRAW_ABSENT);
+    if (!native_cart_has(CART_DRAW)) return DRAW_ABSENT;
+    if (wanted == DRAW_RAN) native_cart_call(CART_DRAW);
+    return wanted;
+}
+
 static void play_frames(void) {
-    bool call_update = native_cart_has(CART_UPDATE);
-    bool call_update60 = native_cart_has(CART_UPDATE60);
-    bool call_draw = native_cart_has(CART_DRAW);
+    MainLoopRate rate = main_loop_rate();
     // a program with no main loop has ended once its top-level code and _init have run
-    if (!call_update && !call_update60 && !call_draw) stop_screen_run();
+    if (rate == MAIN_LOOP_ABSENT) stop_screen_run();
 
 
     // the main loop sets its own rate over any _set_fps before it, as pico-8's does
-    frame_rate_set(call_update ? 30 : call_update60 ? 60 : 0);
+    frame_rate_set(main_loop_fps(rate));
     // never two skipped in a row, so a cart far over its budget still draws every other frame
     DrawOutcome last_draw = DRAW_RAN;
     frame_deadline = now();
@@ -137,14 +179,11 @@ static void play_frames(void) {
         FrameTiming timing = frame_timing();
         FrameStamps stamps = {0};
         if (timing == FRAME_TIMING_ON) stamps.start = task_time();
-        cart_clock_main_loop_frame(fps);
-        if (call_update) native_cart_call(CART_UPDATE);
-        if (call_update60) native_cart_call(CART_UPDATE60);
+        main_loop_update(rate);
         if (timing == FRAME_TIMING_ON) stamps.updated = task_time();
 
         bool skip = frame_pace == FRAME_BEHIND && last_draw == DRAW_RAN;
-        stamps.draw = !call_draw ? DRAW_ABSENT : skip ? DRAW_SKIPPED : DRAW_RAN;
-        if (stamps.draw == DRAW_RAN) native_cart_call(CART_DRAW);
+        stamps.draw = main_loop_draw(skip ? DRAW_SKIPPED : DRAW_RAN);
         last_draw = stamps.draw;
         if (timing == FRAME_TIMING_ON) stamps.drawn = task_time();
 

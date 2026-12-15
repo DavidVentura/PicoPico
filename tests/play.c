@@ -247,14 +247,13 @@ static int play(void) {
         rt_debug_heap_use();
     }
 
-    bool update = native_cart_has(CART_UPDATE), update60 = native_cart_has(CART_UPDATE60);
-    fps = update60 ? 60 : 30;
+    MainLoopRate rate = main_loop_rate();
+    if (rate == MAIN_LOOP_ABSENT) stop_screen_run();
+    fps = main_loop_fps(rate);
     ms_delay = 1000 / fps;
     while (true) {
-        cart_clock_main_loop_frame(fps);
-        if (update) native_cart_call(CART_UPDATE);
-        if (update60) native_cart_call(CART_UPDATE60);
-        if (native_cart_has(CART_DRAW)) native_cart_call(CART_DRAW);
+        main_loop_update(rate);
+        main_loop_draw(DRAW_RAN);
         flip();
     }
 }

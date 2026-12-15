@@ -1,4 +1,7 @@
 #include "esp_pm.h"
+#if !CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+#include "driver/uart.h"
+#endif
 
 // The menu, and the console's commands and installs while it shows, run at 80 MHz, and a game at 240: on battery the
 // board can't afford 240 while it waits on a person or a host. esp_pm makes the switch, with light sleep off, as the
@@ -12,10 +15,19 @@ static CpuClockUse cpu_clock_applied;
 // what the last switch took, for the console's "clock"
 static uint32_t cpu_clock_switch_us;
 
+// Every switch here goes between PLL settings, which runs the APB clock from the crystal for a moment and garbles
+// what the console UART is sending then (the answer to the console's "run" came out mangled on every launch). The
+// switch waits for the UART to finish, holding stdout, which all the console's output goes through, so nothing starts
+// sending meanwhile.
 static void cpu_clock_configure(CpuClockUse use) {
+    flockfile(stdout);
+#if !CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+    ESP_ERROR_CHECK(uart_wait_tx_done(CONFIG_ESP_CONSOLE_UART_NUM, portMAX_DELAY));
+#endif
     int64_t start = esp_timer_get_time();
     ESP_ERROR_CHECK(esp_pm_configure(use == CPU_CLOCK_GAME ? &CPU_CLOCK_GAME_CONFIG : &CPU_CLOCK_MENU_CONFIG));
     uint32_t took = esp_timer_get_time() - start;
+    funlockfile(stdout);
     portENTER_CRITICAL(&cpu_clock_mux);
     cpu_clock_applied = use;
     cpu_clock_switch_us = took;

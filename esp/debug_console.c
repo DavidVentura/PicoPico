@@ -905,6 +905,8 @@ void debug_console_start() {
     const uart_config_t console_uart = {.baud_rate = 115200, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
                                         .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
                                         .source_clk = UART_SCLK_APB};
+    // what boot printed is still going out, and would at a changed clock
+    ESP_ERROR_CHECK(uart_wait_tx_done(CONSOLE_UART, portMAX_DELAY));
     ESP_ERROR_CHECK(uart_param_config(CONSOLE_UART, &console_uart));
 #endif
     // before the console, which wakes it

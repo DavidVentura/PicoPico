@@ -391,7 +391,7 @@ elseif(BACKEND STREQUAL "TEST")
 	endforeach()
 	add_test(NAME test_games COMMAND ${PYTHON3} -m unittest -q test_games WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
 	add_test(NAME test_fetch_game COMMAND ${PYTHON3} -m unittest -q test_fetch_game WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
-	add_test(NAME test_cart_title COMMAND ${PYTHON3} -m unittest -q test_cart_title WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
+	add_test(NAME test_cart_info COMMAND ${PYTHON3} -m unittest -q test_cart_info WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
 	add_test(NAME test_profile_symbols COMMAND ${PYTHON3} -m unittest -q test_profile_symbols
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
 	add_test(NAME test_profile_stacks COMMAND ${PYTHON3} -m unittest -q test_profile_stacks

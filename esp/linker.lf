@@ -28,3 +28,38 @@ archive: libesp.a
 entries:
     cart_vector (default);
         rodata -> flash_rodata ALIGN(65536)
+
+# Carts allocate and free every frame, and an allocator in flash competes with PSRAM data for the cache. Only the
+# malloc/free path goes in IRAM; the whole heap component (HEAP_PLACE_FUNCTION_INTO_FLASH=n) would also place
+# realloc, calloc and heap walking there, taking IRAM the runtime needs.
+[scheme:heap_hot_path]
+entries:
+    text -> iram0_text
+
+[mapping:heap_hot_path]
+archive: libheap.a
+entries:
+    heap_caps:heap_caps_malloc_default (heap_hot_path)
+    heap_caps_base:heap_caps_malloc_base (heap_hot_path)
+    heap_caps_base:heap_caps_aligned_alloc_base (heap_hot_path)
+    heap_caps_base:heap_caps_free (heap_hot_path)
+    multi_heap:multi_heap_malloc_impl (heap_hot_path)
+    multi_heap:multi_heap_free_impl (heap_hot_path)
+    multi_heap:assert_valid_block (heap_hot_path)
+    tlsf:tlsf_malloc (heap_hot_path)
+    tlsf:tlsf_free (heap_hot_path)
+    tlsf:tlsf_alloc_overhead (heap_hot_path)
+    tlsf:tlsf_get_pool (heap_hot_path)
+    tlsf:tlsf_block_size (heap_hot_path)
+
+[mapping:heap_hot_path_libc]
+archive: libesp_libc.a
+entries:
+    heap:malloc (heap_hot_path)
+    heap:free (heap_hot_path)
+
+# heap_caps_aligned_alloc_base calls it on every allocation
+[mapping:heap_hot_path_hw_support]
+archive: libesp_hw_support.a
+entries:
+    heap_align_hw:esp_heap_adjust_alignment_to_hw (heap_hot_path)

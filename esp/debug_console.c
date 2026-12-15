@@ -78,8 +78,12 @@
 //                           look like one
 //   shot                    print the screen: "shot:" and the palette's 16 rgb565 colors, then one line of hex
 //                           per row (two pixels per byte, low nibble first), then "shot end"
-//   clock                   print what the CPU clock is set for (esp/cpu_clock.c), the menu's 80 MHz or a game's
-//                           240: "clock: menu|game, CPU at N MHz, last switch took T us"
+//   clock                   print the CPU clock (esp/cpu_clock.c): "clock: menu|game, governed|pinned, running N MHz;
+//                           frames at 80 A, 160 B, 240 C" since boot, then "clock switch F->T MHz: ..." for each change
+//                           of the clock the game's task made, and "clock oversleep: ..." for how much later than asked
+//                           its delay() woke
+//   clock 80|160|240|auto   run at that clock all the time, busy or idle, from the next frame; auto goes back to the
+//                           menu's 80 MHz and a game's governed clock
 //   speaker tone HZ         a pure sine instead of the cart's sound; 0 returns to the cart
 //   speaker stats           how many times the sound ran dry since boot
 //   speaker SHIFT DRIVE     drive the speaker differently while it plays: samples scaled down by 2^SHIFT (0-4),
@@ -815,10 +819,41 @@ static void console_command(char* line) {
         return;
     }
     if (strcmp(line, "clock") == 0) {
-        CpuClockState state = cpu_clock_state();
-        // the console's task is running as this reads it, so the CPU is at the configured maximum
-        printf("clock: %s, CPU at %lu MHz, last switch took %lu us\n", state.use == CPU_CLOCK_GAME ? "game" : "menu",
-               (unsigned long)(esp_clk_cpu_freq() / 1000000), (unsigned long)state.switch_us);
+        ClockStats stats = cpu_clock_stats();
+        printf("clock: %s, %s, running %u MHz; frames at 80 %lu, 160 %lu, 240 %lu\n",
+               stats.use == CPU_CLOCK_GAME ? "game" : "menu", stats.mode == CLOCK_PINNED ? "pinned" : "governed",
+               CLOCK_MHZ[stats.running], (unsigned long)stats.frames[CLOCK_80], (unsigned long)stats.frames[CLOCK_160],
+               (unsigned long)stats.frames[CLOCK_240]);
+        for (ClockLevel from = CLOCK_80; from < CLOCK_LEVELS; from++) {
+            for (ClockLevel to = CLOCK_80; to < CLOCK_LEVELS; to++) {
+                ClockTimings t = stats.switches[from][to];
+                if (t.count == 0) continue;
+                printf("clock switch %u->%u MHz: %lu times, min %lu us, mean %lu us, max %lu us\n", CLOCK_MHZ[from],
+                       CLOCK_MHZ[to], (unsigned long)t.count, (unsigned long)t.min_us,
+                       (unsigned long)(t.total_us / t.count), (unsigned long)t.max_us);
+            }
+        }
+        ClockTimings o = stats.oversleep;
+        printf("clock oversleep: %lu sleeps, mean %lu us, max %lu us\n", (unsigned long)o.count,
+               (unsigned long)(o.count == 0 ? 0 : o.total_us / o.count), (unsigned long)o.max_us);
+        return;
+    }
+    if (strncmp(line, "clock ", 6) == 0) {
+        const char* arg = line + 6;
+        if (strcmp(arg, "auto") == 0) {
+            cpu_clock_request((ClockRequest){.mode = CLOCK_GOVERNED});
+            printf("clock: governed\n");
+            return;
+        }
+        for (ClockLevel level = CLOCK_80; level < CLOCK_LEVELS; level++) {
+            char mhz[6];
+            snprintf(mhz, sizeof(mhz), "%u", CLOCK_MHZ[level]);
+            if (strcmp(arg, mhz) != 0) continue;
+            cpu_clock_request((ClockRequest){.mode = CLOCK_PINNED, .pinned = level});
+            printf("clock: pinned at %u MHz\n", CLOCK_MHZ[level]);
+            return;
+        }
+        printf("console: bad clock '%s'\n", arg);
         return;
     }
     if (strcmp(line, "speaker stats") == 0) {

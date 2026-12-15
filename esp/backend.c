@@ -66,6 +66,7 @@ void gfx_flip() {
     // Flip endianness
     // put_buffer();
 
+    cpu_clock_frame();
     int64_t wait_start = esp_timer_get_time();
     xSemaphoreTake(snapshot_free, portMAX_DELAY);
     game_display_wait_us += esp_timer_get_time() - wait_start;
@@ -126,7 +127,9 @@ void delay(uint16_t ms) {
     delay_waiter = xTaskGetCurrentTaskHandle();
     ESP_ERROR_CHECK(esp_timer_start_once(delay_timer, (uint64_t)ms * 1000));
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    game_sleep_us += esp_timer_get_time() - start;
+    uint64_t slept_us = esp_timer_get_time() - start;
+    game_sleep_us += slept_us;
+    cpu_clock_slept((uint64_t)ms * 1000, slept_us);
 }
 // The game task changes what plays from the other core; the mutex keeps it between two rendered chunks.
 // Rendering a couple of ticks at a time holds it briefly and keeps sfx() latency down to about the DMA ring.

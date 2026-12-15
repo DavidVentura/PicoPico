@@ -61,6 +61,10 @@ void p8_poke(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     ret_none(out, nout);
 }
 
+void p8_poke_raw(int32_t addr, int32_t value) {
+    mem_write((uint16_t)(addr >> 16), (uint8_t)(value >> 16));
+}
+
 void p8_poke2(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0);
     if (nargs < 2) {

@@ -193,6 +193,12 @@ static void hardware_write(uint16_t addr, uint8_t value) {
 }
 
 static CACHE_PROOF uint8_t mem_read(uint16_t addr) {
+    // the screen and the cart's own RAM below the registers first: carts read them byte by byte in loops
+    if (addr >= 0x6000 && addr < UPPER_RAM_START) {
+        // the frontbuffer already uses pico-8's screen layout
+        return draw_target[addr - 0x6000];
+    }
+    if (addr >= 0x4300 && addr < DRAW_PALETTE) return ram[addr - 0x4300];
     if (addr < 0x2000) {
         const uint8_t* window = gfx_window;
         if (window != NULL) return window[addr];
@@ -224,15 +230,20 @@ static CACHE_PROOF uint8_t mem_read(uint16_t addr) {
     if (addr >= UPPER_RAM_START) {
         return upper_ram[addr - UPPER_RAM_START];
     }
-    if (addr >= 0x6000) {
-        // the frontbuffer already uses pico-8's screen layout
-        return draw_target[addr - 0x6000];
-    }
     // the draw-state registers aren't emulated
     return 0;
 }
 
 static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
+    // as mem_read, but cart data and the registers above it act on what's written
+    if (addr >= 0x6000 && addr < UPPER_RAM_START) {
+        draw_target[addr - 0x6000] = value;
+        return;
+    }
+    if (addr >= 0x4300 && addr < CARTDATA_ADDR) {
+        ram[addr - 0x4300] = value;
+        return;
+    }
     if (addr < 0x2000) {
         uint8_t* window = gfx_window;
         if (window != NULL) {
@@ -291,10 +302,6 @@ static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
     }
     if (addr >= UPPER_RAM_START) {
         upper_ram[addr - UPPER_RAM_START] = value;
-        return;
-    }
-    if (addr >= 0x6000) {
-        draw_target[addr - 0x6000] = value;
         return;
     }
     // writes to unemulated memory (the draw-state registers) have no effect
@@ -383,13 +390,21 @@ static void mem_write_block(uint16_t dst, const uint8_t* bytes, uint16_t len) {
     }
 }
 
-// memcpy(): the whole source is read before anything is written, which gives overlapping ranges memmove's result
-static void mem_move(uint16_t dst, uint16_t src, uint16_t len) {
-    uint8_t* bounce = malloc(len);
-    assert(len == 0 || bounce != NULL);
-    mem_read_block(src, bounce, len);
-    mem_write_block(dst, bounce, len);
-    free(bounce);
+// memcpy(): overlapping ranges get memmove's result, as each chunk is read before any write reaches its bytes.
+// The copy runs from the end back when the destination starts inside the source, wrapping past 0xffff as the
+// addresses do, and from the start otherwise; a length int16_t holds is too short to overlap both ways.
+#define MOVE_CHUNK 256
+static void mem_move(uint16_t dst, uint16_t src, int16_t len) {
+    assert(len >= 0);
+    uint8_t chunk[MOVE_CHUNK];
+    bool backwards = (uint16_t)(dst - src) < (uint16_t)len;
+    for (uint16_t done = 0; done < (uint16_t)len;) {
+        uint16_t n = MIN((uint16_t)len - done, MOVE_CHUNK);
+        uint16_t at = backwards ? (uint16_t)len - done - n : done;
+        mem_read_block((uint16_t)(src + at), chunk, n);
+        mem_write_block((uint16_t)(dst + at), chunk, n);
+        done += n;
+    }
 }
 
 static void mem_fill(uint16_t dst, uint8_t value, uint16_t len) {

@@ -630,6 +630,29 @@ static void check_memory_across_load(void) {
     for (size_t i = 0; i < sizeof(kept) / sizeof(kept[0]); i++) assert(mem_read(kept[i]) == 0);
 }
 
+// memcpy over overlapping ranges, either way round and across the wrap past 0xffff, gives memmove's result, longer
+// than a chunk of the copy or not. The ranges stay in memory that reads back what was written: the screen, upper
+// memory and, past the wrap, the sprite sheet and the map.
+#define PLAIN_START 0x6000
+#define PLAIN_LEN 0xd000
+static void check_overlapping_copies(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    static uint8_t expected[PLAIN_LEN];
+    for (uint32_t i = 0; i < PLAIN_LEN; i++) mem_write((uint16_t)(PLAIN_START + i), (uint8_t)rand());
+    for (uint16_t round = 0; round < 400; round++) {
+        uint16_t len = round % 4 == 0 ? rand() % 64 + 1 : rand() % 0x1800 + 1;
+        uint32_t from = rand() % (PLAIN_LEN - len);
+        int32_t shift = rand() % 2 ? rand() % (2 * len + 1) - len : rand() % 0x4000 - 0x2000;
+        uint32_t to = (uint32_t)MIN(MAX((int32_t)from + shift, 0), (int32_t)(PLAIN_LEN - len));
+        for (uint32_t i = 0; i < PLAIN_LEN; i++) expected[i] = mem_read((uint16_t)(PLAIN_START + i));
+        memmove(&expected[to], &expected[from], len);
+        rt_value args[] = {RT_INT((uint16_t)(PLAIN_START + to)), RT_INT((uint16_t)(PLAIN_START + from)), RT_INT(len)};
+        p8_memcpy(NULL, 0, args, 3);
+        for (uint32_t i = 0; i < PLAIN_LEN; i++) assert(mem_read((uint16_t)(PLAIN_START + i)) == expected[i]);
+    }
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
 // what 3d carts lean on: print poking memory, the secondary palette and fill patterns on sprites, sprites read from
 // upper memory, and tline wrapping within part of the map
 static void check_sprite_tricks(void) {
@@ -1511,6 +1534,7 @@ int main(void) {
     check_tline_lines();
     check_sprite_tricks();
     check_memory_across_load();
+    check_overlapping_copies();
     check_console_nav();
     check_size_text();
     compare_clip_registers();

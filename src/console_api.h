@@ -113,9 +113,11 @@
     X(btnp, p8_btnp_raw, BOOLEAN, 1, MANY, NUM(0), NUM(0)) \
     X(btnp, p8_btnp_value, BOOLEAN, 1, MANY, VALUE, VALUE) \
     X(btnp, p8_btnp_args, SCALAR, 0, MANY, ARGS) \
+    X(poke, p8_poke_raw, NONE, 2, 2, NUM(0), NUM(0)) \
     X(poke4, p8_poke4_words, NONE, 2, MANY, NUM(0), NUMS(0))
 
 int32_t p8_time_value(void);
+void p8_poke_raw(int32_t addr, int32_t value);
 void p8_poke4_words(int32_t addr, const int32_t* words, uint16_t count);
 int32_t p8_print_at(const rt_value* args, uint16_t nargs);
 int32_t p8_print_cursor(const rt_value* args, uint16_t nargs);

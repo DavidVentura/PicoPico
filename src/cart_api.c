@@ -157,22 +157,24 @@ void p8_memset_raw(int32_t dst, int32_t value, int32_t len) {
     memset_at(whole(dst), whole(value), whole(len));
 }
 
-// reload(dest, source, length, [file]): copies a cart's data into memory, the running cart's unless a file
-// names another; a call that doesn't pass the length reloads all of it, whatever else it passes, as pico-8 does. It
-// gives the length.
+// reload(dest, source, length, [file]): copies a cart's data into memory, the running cart's unless a string
+// names another, as pico-8 reads its own for any other file; a call that doesn't pass the length reloads all of it,
+// whatever else it passes, as pico-8 does. It gives the length, or 0 for a file that isn't there.
 void p8_reload(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     bool partial = nargs >= 3;
     uint16_t dst = partial ? (uint16_t)rt_arg_int(args, nargs, 0) : 0;
     uint16_t src = partial ? (uint16_t)rt_arg_int(args, nargs, 1) : 0;
     int16_t len = partial ? rt_arg_int(args, nargs, 2) : 0x4300;
-    ret_int(out, nout, len);
     const GameCart* cart = loaded_cart;
-    if (nargs > 3 && args[3].tag != RT_NIL) {
-        if (!rt_is_str(args[3])) rt_error("reload: the file must be a string");
+    if (nargs > 3 && rt_is_str(args[3])) {
         cart = cart_by_name(rt_str_data(args[3]), rt_str_len(args[3]));
-        // like a file that isn't there: carts probe for the files they might have
-        if (cart == NULL) return;
+        // carts probe for the files they might have, telling them by the 0
+        if (cart == NULL) {
+            ret_int(out, nout, 0);
+            return;
+        }
     }
+    ret_int(out, nout, len);
     if (len <= 0) return;
     if (src + len > 0x4300) rt_error("reload: 0x%x+0x%x reaches past the cart's data into its code", src, len);
     rom_copy(cart, dst, src, len);
@@ -184,10 +186,11 @@ void p8_cstore(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
     ret_none(out, nout);
 }
 
-// load(file, [breadcrumb], [param]): ends this cart and starts the named one; false when there's no such cart
+// load(file, [breadcrumb], [param]): ends this cart and starts the named one; false when there's no such cart, as
+// for a file that is no string
 void p8_load(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    if (nargs < 1 || !rt_is_str(args[0])) rt_error("load: the file must be a string");
-    const GameCart* cart = cart_by_name(rt_str_data(args[0]), rt_str_len(args[0]));
+    const GameCart* cart = nargs > 0 && rt_is_str(args[0]) ? cart_by_name(rt_str_data(args[0]), rt_str_len(args[0]))
+                                                           : NULL;
     if (cart == NULL) {
         ret_value(out, nout, RT_FALSE_V);
         return;
@@ -1405,7 +1408,12 @@ void p8_cartdata(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nar
     if (!cartdata_id_parse(rt_str_data(args[0]), rt_str_len(args[0]), &id)) {
         rt_error("cartdata: '%.*s' isn't 1 to 64 of a-z, 0-9, _ and -", rt_str_len(args[0]), rt_str_data(args[0]));
     }
-    if (cartdata_is_open()) rt_error("cartdata() can only be called once");
+    // pico-8 saves the slot a cart opened before, if it changed, and opens the one named, the same or another, as
+    // carts like poolrooms do that open their slot in more than one place
+    if (cartdata_is_open()) {
+        cartdata_flush();
+        cartdata_close();
+    }
     ret_value(out, nout, RT_BOOL_V(cartdata_open(id)));
 }
 

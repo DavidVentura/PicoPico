@@ -400,6 +400,8 @@ elseif(BACKEND STREQUAL "TEST")
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
 	add_test(NAME test_bench_board COMMAND ${PYTHON3} -m unittest -q test_bench_board
 		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
+	add_test(NAME test_esp_build COMMAND ${PYTHON3} -m unittest -q test_esp_build
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
 	# each game's entry, under tests/test_native_cart.c and under tests/play.c (scripted input and screenshots)
 	foreach(cart ${TEST_CARTS})
 		get_filename_component(cart_name ${cart} NAME_WE)

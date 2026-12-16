@@ -60,38 +60,47 @@ def lbw_cache_options() -> list[str]:
     return ["-e", "LBW_CACHE=/lbw-cache", "-v", f"{directory}:/lbw-cache"]
 
 
-def export(project: Path, ref: str):
-    """The repository at ref, and lua-but-worse at the commit ref records, over an emptied snapshot; the build
-    directory stays, so a variant rebuilds incrementally."""
-    for child in project.iterdir() if project.exists() else []:
-        if child.name != "build":
-            subprocess.run(["rm", "-rf", str(child)], check=True)
-    project.mkdir(parents=True, exist_ok=True)
+def export(stage: Path, ref: str):
+    """The repository at ref, and lua-but-worse at the commit ref records, into the empty directory stage."""
     archive = subprocess.run(["git", "-C", str(REPO), "archive", ref], capture_output=True, check=True).stdout
-    subprocess.run(["tar", "-x", "-C", str(project)], input=archive, check=True)
+    subprocess.run(["tar", "-x", "-C", str(stage)], input=archive, check=True)
     submodule = subprocess.run(["git", "-C", str(REPO), "rev-parse", f"{ref}:lua-but-worse"], capture_output=True,
                                text=True, check=True).stdout.strip()
-    lbw = project / "lua-but-worse"
+    lbw = stage / "lua-but-worse"
     lbw.mkdir(exist_ok=True)
     archive = subprocess.run(["git", "-C", str(REPO / "lua-but-worse"), "archive", submodule], capture_output=True,
                              check=True).stdout
     subprocess.run(["tar", "-x", "-C", str(lbw)], input=archive, check=True)
 
 
-def snapshot(project: Path, ref: str | None, carts: Path, patch: Path | None):
+def settle(stage: Path, project: Path):
+    """Makes project's files stage's, leaving its build directory. A file whose content changes is written anew, so
+    its time is now and the build recompiles what depends on it; a file whose content stays keeps its time, so the
+    build stays incremental. The times stage's files came with can't be trusted: git archive gives them their
+    commit's, older than objects built from another commit, and a working tree's file can be older than the patched
+    copy built before it."""
     project.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["rsync", "-rlpc", "--delete", "--exclude=/build", f"{stage}/", f"{project}/"], check=True)
+
+
+def snapshot(project: Path, ref: str | None, carts: Path, patch: Path | None):
+    stage = project.parent / "stage"
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir(parents=True)
     if ref:
-        export(project, ref)
+        export(stage, ref)
     else:
-        subprocess.run(["rsync", "-a", "--delete", *(f"--exclude={e}" for e in EXCLUDES), f"{REPO}/", f"{project}/"],
-                       check=True)
-    extra = project / "extra"
+        subprocess.run(["rsync", "-a", *(f"--exclude={e}" for e in EXCLUDES), f"{REPO}/", f"{stage}/"], check=True)
+    extra = stage / "extra"
     extra.mkdir(exist_ok=True)
     # with what the BBS lists them by, which names their games (scripts/bbs_listing.py)
     for cart in [*carts.glob("*.p8"), *carts.glob(f"*{LISTING_SUFFIX}")]:
         (extra / cart.name).write_bytes(cart.read_bytes())
     if patch:
-        subprocess.run(["patch", "-p1", "--forward", "-d", str(project), "-i", str(patch.resolve())], check=True)
+        subprocess.run(["patch", "-p1", "--forward", "-d", str(stage), "-i", str(patch.resolve())], check=True)
+    settle(stage, project)
+    shutil.rmtree(stage)
 
 
 def configure(project: Path, target: str):

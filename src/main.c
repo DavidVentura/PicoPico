@@ -41,11 +41,14 @@
 #include "frame_report.c"
 
 static void frame_report(const FrameWindow* window) {
+#ifdef ESP_BACKEND
+    // printed from another task: writing to the UART would hold this one for as long as the lines take to send,
+    // which the frames after it would count
+    debug_console_frame(window);
+#else
     char lines[640];
     frame_window_format(window, lines, sizeof(lines));
     fputs(lines, stdout);
-#ifdef ESP_BACKEND
-    debug_console_frame(window);
 #endif
 }
 

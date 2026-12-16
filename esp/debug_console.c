@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include <string.h>
 #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
 #include "driver/usb_serial_jtag.h"
@@ -46,7 +47,11 @@
 //                           pixel by pixel for a screen mode or the mouse pointer.
 //                           Then the older wall-clock line, averaged over every frame:
 //                             perf: update U us, draw D us, idle I us per frame; free internal B, psram B
-//                           and the runtime's memory placement
+//                           and the runtime's memory placement. A low-priority task on the system core prints
+//                           them, as the UART would hold the game task for as long as they take to send; a window
+//                           that ends while the one before is still printing is dropped, and the next report says
+//                           so after its lines:
+//                             perf dropped N windows before this one
 //   counters SEL:MASK SEL:MASK
 //                           what the game core's two performance counters count (the Xtensa perfmon's select and
 //                           mask, as xt_perf_consts.h numbers them; 4:0x1ff is every instruction stall), set while
@@ -974,6 +979,91 @@ static void console_task(void* arg) {
     }
 }
 
+// A finished perf window on its way from the game task to the one printing it, with what its lines read of the
+// runtime, which only the game task may look at. While one waits, the game task drops the windows after it rather
+// than wait for the UART.
+typedef struct {
+    FrameWindow window;
+    size_t free_internal;
+    size_t free_psram;
+    size_t largest_internal;
+    uint8_t hot_external;
+    uint16_t tables_internal;
+    uint16_t tables_used;
+    // what the counters counted over the window, which the console may change once perf is off
+    bool counters_set;
+    CounterEvent counter_events[2];
+    // windows the game task dropped since the report before
+    uint32_t dropped;
+} PerfReport;
+
+static PerfReport perf_report;
+// set by the game task once perf_report is whole, cleared by perf_report_task once it's printed it
+static atomic_bool perf_report_waiting;
+static uint32_t perf_reports_dropped;
+static TaskHandle_t perf_printer;
+
+// on the game task: hands the window over, without waiting
+void debug_console_frame(const FrameWindow* window) {
+    if (atomic_load_explicit(&perf_report_waiting, memory_order_acquire)) {
+        perf_reports_dropped++;
+        return;
+    }
+    perf_report = (PerfReport){
+        .window = *window,
+        .free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+        .free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+        // the walk holds the heap's lock with interrupts off: here it holds up only this task, where on the system
+        // core it would hold up the display's and the sound's interrupts and the game's allocations besides
+        .largest_internal = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+        .hot_external = rt_debug_hot_external(),
+        .tables_internal = rt_debug_tables_internal(),
+        .tables_used = rt_debug_tables_used(),
+        .counters_set = counters_set,
+        .counter_events = {counter_events[0], counter_events[1]},
+        .dropped = perf_reports_dropped,
+    };
+    perf_reports_dropped = 0;
+    atomic_store_explicit(&perf_report_waiting, true, memory_order_release);
+    xTaskNotifyGive(perf_printer);
+}
+
+// After src/frame_report.c's lines, the lines that came before them, still printed for the scripts that read them:
+// wall time averaged over every frame, skipped draws included
+static void perf_report_print(const PerfReport* report) {
+    // static: the task's stack is small
+    static char lines[640];
+    const FrameWindow* window = &report->window;
+    frame_window_format(window, lines, sizeof(lines));
+    fputs(lines, stdout);
+    uint16_t frames = window->frames;
+    // flip() is mostly waiting for the next frame, which is the time left over
+    printf("perf: update %lu us, draw %lu us, idle %lu us per frame; free internal %u, psram %u\n",
+           (unsigned long)(window->update.wall_us / frames), (unsigned long)(window->draw.wall_us / frames),
+           (unsigned long)(window->flip.wall_us / frames), report->free_internal, report->free_psram);
+    printf("placement: largest internal block %u, hot arrays in psram %u, tables internal %u of %u\n",
+           report->largest_internal, report->hot_external, report->tables_internal, report->tables_used);
+    if (report->counters_set) {
+        const CounterEvent* events = report->counter_events;
+        uint64_t counts[2] = {window->update.events[0] + window->draw.events[0], window->update.events[1] + window->draw.events[1]};
+        printf("counters: %u:0x%x %llu, %u:0x%x %llu, cycles %llu per frame of update and draw\n",
+               events[0].select, events[0].mask, (unsigned long long)(counts[0] / frames),
+               events[1].select, events[1].mask, (unsigned long long)(counts[1] / frames),
+               (unsigned long long)((window->update.cycles + window->draw.cycles) / frames));
+    }
+    if (report->dropped > 0) printf("perf dropped %lu windows before this one\n", (unsigned long)report->dropped);
+}
+
+static void perf_report_task(void* arg) {
+    while (true) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        // the game task notifies only once it has filled the report, and fills it only while none waits
+        assert(atomic_load_explicit(&perf_report_waiting, memory_order_acquire));
+        perf_report_print(&perf_report);
+        atomic_store_explicit(&perf_report_waiting, false, memory_order_release);
+    }
+}
+
 void debug_console_start() {
 #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
     // room for a cart file's bytes to wait while the console is busy; USB holds back what doesn't fit until the
@@ -999,6 +1089,8 @@ void debug_console_start() {
 #endif
     prof_ring = heap_caps_malloc(PROF_RING_WORDS * sizeof(uint32_t), PROF_RING_CAPS);
     if (prof_ring == NULL) abort();
+    // the lowest priority, so the busy wait of printing to the UART only ever takes time nothing else wants
+    if (xTaskCreatePinnedToCore(perf_report_task, "perf", 3072, NULL, tskIDLE_PRIORITY, &perf_printer, SYSTEM_CORE) != pdPASS) abort();
     // before the console, which wakes it
     if (xTaskCreatePinnedToCore(prof_task, "prof", 2048, NULL, 1, &prof_sampler, SYSTEM_CORE) != pdPASS) abort();
     // downloads run here, and the HTTP client and the catalogue's parser need the room
@@ -1019,24 +1111,4 @@ uint8_t debug_console_buttons() {
 
 FrameTiming frame_timing(void) {
     return console_timing;
-}
-
-// the lines that came before the frame report, still printed for the scripts that read them: wall time averaged
-// over every frame, skipped draws included
-void debug_console_frame(const FrameWindow* window) {
-    uint16_t frames = window->frames;
-    // flip() is mostly waiting for the next frame, which is the time left over
-    printf("perf: update %lu us, draw %lu us, idle %lu us per frame; free internal %u, psram %u\n",
-           (unsigned long)(window->update.wall_us / frames), (unsigned long)(window->draw.wall_us / frames),
-           (unsigned long)(window->flip.wall_us / frames),
-           heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    printf("placement: largest internal block %u, hot arrays in psram %u, tables internal %u of %u\n",
-           heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), rt_debug_hot_external(), rt_debug_tables_internal(),
-           rt_debug_tables_used());
-    if (!counters_set) return;
-    uint64_t events[2] = {window->update.events[0] + window->draw.events[0], window->update.events[1] + window->draw.events[1]};
-    printf("counters: %u:0x%x %llu, %u:0x%x %llu, cycles %llu per frame of update and draw\n",
-           counter_events[0].select, counter_events[0].mask, (unsigned long long)(events[0] / frames),
-           counter_events[1].select, counter_events[1].mask, (unsigned long long)(events[1] / frames),
-           (unsigned long long)((window->update.cycles + window->draw.cycles) / frames));
 }

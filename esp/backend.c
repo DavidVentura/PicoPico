@@ -618,7 +618,8 @@ TaskTime task_time(void) {
     DisplayTotals display = display_totals;
     portEXIT_CRITICAL(&display_totals_mux);
     return (TaskTime){.wall_us = esp_timer_get_time(), .cpu_us = status.ulRunTimeCounter,
-                      .display_wait_us = game_display_wait_us, .sleep_us = game_sleep_us, .display = display};
+                      .display_wait_us = game_display_wait_us, .sleep_us = game_sleep_us, .display = display,
+                      .cycles = esp_cpu_get_cycle_count(), .events = {xtensa_perfmon_value(0), xtensa_perfmon_value(1)}};
 }
 
 uint32_t now(){

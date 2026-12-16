@@ -50,6 +50,10 @@ typedef struct {
     // time it slept in delay() pacing frames
     uint64_t sleep_us;
     DisplayTotals display;
+    // the task's core's cycle count and its two performance counters (the debug console's "counters"); a stamp
+    // holds the 32-bit registers, which wrap, and a sum of the differences can outgrow them
+    uint64_t cycles;
+    uint64_t events[2];
 #endif
 } TaskTime;
 TaskTime task_time(void);

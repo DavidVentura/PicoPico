@@ -49,6 +49,9 @@ static TaskTime task_time_add(TaskTime total, TaskTime from, TaskTime to) {
         .cpu_us = total.cpu_us + (to.cpu_us - from.cpu_us),
         .display_wait_us = total.display_wait_us + (to.display_wait_us - from.display_wait_us),
         .sleep_us = total.sleep_us + (to.sleep_us - from.sleep_us),
+        .cycles = total.cycles + (uint32_t)(to.cycles - from.cycles),
+        .events = {total.events[0] + (uint32_t)(to.events[0] - from.events[0]),
+                   total.events[1] + (uint32_t)(to.events[1] - from.events[1])},
 #endif
     };
 }

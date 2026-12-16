@@ -15,6 +15,7 @@
 #include "esp_rom_sys.h"
 #include "xtensa_context.h"
 #include "xtensa/xt_specreg.h"
+#include "xtensa_perfmon_access.h"
 #if CONFIG_IDF_TARGET_ESP32
 #include "soc/dport_reg.h"
 #endif
@@ -46,6 +47,11 @@
 //                           Then the older wall-clock line, averaged over every frame:
 //                             perf: update U us, draw D us, idle I us per frame; free internal B, psram B
 //                           and the runtime's memory placement
+//   counters SEL:MASK SEL:MASK
+//                           what the game core's two performance counters count (the Xtensa perfmon's select and
+//                           mask, as xt_perf_consts.h numbers them; 4:0x1ff is every instruction stall), set while
+//                           perf is off; from then on each perf window adds
+//                             counters: SEL:MASK N, SEL:MASK N, cycles C per frame of update and draw
 //   heap                    print the used heap blocks by size class, internal and PSRAM, with the largest of each,
 //                           then the runtime's pool and table placement (rt_debug_pool) and what its pools and the
 //                           heap handed out since the cart started (rt_debug_heap_use), then "heap end"
@@ -122,6 +128,35 @@ static uint8_t console_pulse;
 static uint16_t console_pulse_polls;
 // set by the console task, read by the game's each frame
 static volatile FrameTiming console_timing;
+
+// What the game core's performance counters count, which task_time() reads with the frame's other clocks. The
+// counters are the core's own, so they're programmed from a call on that core.
+typedef struct {
+    uint8_t select;
+    uint16_t mask;
+} CounterEvent;
+static CounterEvent counter_events[2];
+static volatile bool counters_set;
+
+static void counters_program(void* arg) {
+    const CounterEvent* events = arg;
+    xtensa_perfmon_stop();
+    // trace level 15 with kernel counting off counts at every interrupt level, as the frame's cycles do
+    for (int i = 0; i < 2; i++) ESP_ERROR_CHECK(xtensa_perfmon_init(i, events[i].select, events[i].mask, 0, 15));
+    xtensa_perfmon_start();
+}
+
+static bool parse_counter_event(char** p, CounterEvent* event) {
+    char* end;
+    unsigned long select = strtoul(*p, &end, 0);
+    if (end == *p || *end != ':') return false;
+    char* mask_start = end + 1;
+    unsigned long mask = strtoul(mask_start, &end, 0);
+    if (end == mask_start || select > 31 || mask == 0 || mask > 0xffff) return false;
+    *event = (CounterEvent){.select = select, .mask = mask};
+    *p = end;
+    return true;
+}
 
 // size classes 16, 32 .. 64KB, the last also taking anything larger
 #define HEAP_CLASSES 13
@@ -797,6 +832,25 @@ static void console_command(char* line) {
         printf("heap end\n");
         return;
     }
+    if (strncmp(line, "counters ", 9) == 0) {
+        char* p = line + 9;
+        CounterEvent events[2];
+        bool parsed = parse_counter_event(&p, &events[0]) && *p++ == ' ' && parse_counter_event(&p, &events[1]) && *p == '\0';
+        if (!parsed) {
+            printf("console: bad counters in '%s', want SEL:MASK SEL:MASK\n", line);
+            return;
+        }
+        // a window spanning the change would difference counts from before and after it
+        if (console_timing == FRAME_TIMING_ON) {
+            printf("console: counters change while perf is off\n");
+            return;
+        }
+        ESP_ERROR_CHECK(esp_ipc_call_blocking(GAME_CORE, counters_program, events));
+        memcpy(counter_events, events, sizeof(events));
+        counters_set = true;
+        printf("counters: %u:0x%x %u:0x%x\n", events[0].select, events[0].mask, events[1].select, events[1].mask);
+        return;
+    }
     if (strcmp(line, "perf on") == 0 || strcmp(line, "perf off") == 0) {
         console_timing = line[6] == 'n' ? FRAME_TIMING_ON : FRAME_TIMING_OFF;
         return;
@@ -979,4 +1033,10 @@ void debug_console_frame(const FrameWindow* window) {
     printf("placement: largest internal block %u, hot arrays in psram %u, tables internal %u of %u\n",
            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), rt_debug_hot_external(), rt_debug_tables_internal(),
            rt_debug_tables_used());
+    if (!counters_set) return;
+    uint64_t events[2] = {window->update.events[0] + window->draw.events[0], window->update.events[1] + window->draw.events[1]};
+    printf("counters: %u:0x%x %llu, %u:0x%x %llu, cycles %llu per frame of update and draw\n",
+           counter_events[0].select, counter_events[0].mask, (unsigned long long)(events[0] / frames),
+           counter_events[1].select, counter_events[1].mask, (unsigned long long)(events[1] / frames),
+           (unsigned long long)((window->update.cycles + window->draw.cycles) / frames));
 }

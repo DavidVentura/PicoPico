@@ -1,6 +1,6 @@
 # esp_driver_usb_serial_jtag for the debug console when the chip's own USB port is ESP-IDF's console
 # (esp/debug_console.c); on a chip without one it builds nothing
-set(requires esp_timer esp_psram driver esp_driver_i2s esp_driver_spi esp_driver_gpio esp_driver_uart esp_driver_ledc esp_driver_usb_serial_jtag esp_wifi esp_netif esp_event lwip esp_http_server spi_flash log esp_mm esp_partition hal heap nvs_flash esp_app_format)
+set(requires esp_timer esp_psram driver esp_driver_i2s esp_driver_spi esp_driver_gpio esp_driver_uart esp_driver_ledc esp_driver_usb_serial_jtag esp_wifi esp_netif esp_event lwip esp_http_server spi_flash log esp_mm esp_partition hal heap nvs_flash esp_app_format perfmon)
 if(CMAKE_BUILD_EARLY_EXPANSION)
     # IDF first evaluates this file in script mode only to collect requirements; custom commands aren't allowed there
     idf_component_register(REQUIRES ${requires})

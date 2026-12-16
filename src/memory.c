@@ -228,7 +228,7 @@ static uint8_t register_read(uint16_t addr) {
         // the palettes and screen mode are part of the drawing state, which the pause menu sets aside
         case REGISTER_DRAW_PALETTE: {
             uint8_t c = addr - DRAW_PALETTE;
-            return pal_map[c] | (drawstate.transparent[c] ? 0x10 : 0);
+            return pal_map[c] | drawstate.transparency[c];
         }
         case REGISTER_SCREEN_PALETTE: return screen_palette[addr - SCREEN_PALETTE];
         case REGISTER_SCREEN_MODE: return drawstate.screen_mode;
@@ -242,12 +242,12 @@ static uint8_t register_read(uint16_t addr) {
 static void register_run_write(RegisterKind kind, uint16_t addr, const uint8_t* bytes, uint16_t len) {
     switch (kind) {
         case REGISTER_PLAIN: memcpy(&ram[addr - 0x4300], bytes, len); return;
-        // a draw palette entry is the color drawn instead, with 0x10 set for a color palt makes transparent
+        // a draw palette entry is the color drawn instead, and in its high nibble whether the color is transparent
         case REGISTER_DRAW_PALETTE:
             for (uint16_t i = 0; i < len; i++) {
                 uint8_t c = addr - DRAW_PALETTE + i;
                 pal_map[c] = bytes[i] & 0x0f;
-                drawstate.transparent[c] = (bytes[i] & 0x10) != 0;
+                drawstate.transparency[c] = bytes[i] & PALETTE_TRANSPARENCY;
             }
             draw_colors_changes++;
             return;

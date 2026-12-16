@@ -69,8 +69,8 @@ static CartRequest cart_request;
 
 
 void reset_transparency() {
-    memset(drawstate.transparent, 0, sizeof(drawstate.transparent));
-    drawstate.transparent[0] = 1;
+    memset(drawstate.transparency, 0, sizeof(drawstate.transparency));
+    drawstate.transparency[0] = PALT_BIT;
     draw_colors_changes++;
 }
 

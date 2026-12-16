@@ -90,6 +90,9 @@ typedef struct {
 
 // tline's map coordinates have this many fraction bits unless a cart sets others, which makes 1 a map cell
 #define TLINE_CELL_PRECISION 13
+// a draw palette entry's bits that make its color transparent, and the one of them palt sets
+#define PALETTE_TRANSPARENCY 0xf0
+#define PALT_BIT 0x10
 
 typedef struct DrawState_s {
 	uint8_t     pen_color   ;
@@ -104,7 +107,9 @@ typedef struct DrawState_s {
 	uint16_t    line_y      ;
 	uint8_t     cursor_x    ;
 	uint8_t     cursor_y    ;
-	uint8_t     transparent[16];
+	// each draw palette entry's high nibble, as 0x5f00..0x5f0f hold it: palt sets and clears 0x10, but pico-8 keeps
+	// whatever else a poke put there and draws a sprite color with any of these bits set as transparent
+	uint8_t     transparency[16];
 	// fillp: a 4x4 pattern over the screen; its set bits draw shapes in their secondary color (the high nibble
 	// of the color argument), or nothing when the pattern is transparent
 	int32_t     fill_value  ;
@@ -132,7 +137,7 @@ DrawState_t drawstate = {
 	.line_y      = 0,
 	.cursor_x    = 0,
 	.cursor_y    = 0,
-	.transparent = {0},
+	.transparency = {0},
 };
 
 #define to_rgb565(r, g, b) (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3))

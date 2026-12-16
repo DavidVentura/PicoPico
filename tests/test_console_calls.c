@@ -181,7 +181,7 @@ static void compare_palettes(void) {
     for (uint16_t n = 0; n <= 4; n++) {
         engine_boot_look();
         pal_map[1] = 7;
-        drawstate.transparent[3] = 1;
+        drawstate.transparency[3] = PALT_BIT;
         p8_pal(NULL, 0, args, n);
         uint8_t expected_map[sizeof(pal_map)];
         color_t expected_palette[sizeof(palette) / sizeof(palette[0])];
@@ -190,7 +190,7 @@ static void compare_palettes(void) {
         const DrawState_t expected = drawstate;
         engine_boot_look();
         pal_map[1] = 7;
-        drawstate.transparent[3] = 1;
+        drawstate.transparency[3] = PALT_BIT;
         // one number resets that palette, here the secondary one, which the raw entry (two or more) never sees
         if (n == 0) p8_pal_reset();
         else if (n == 1) secondary_palette_reset();
@@ -1495,6 +1495,52 @@ static void check_previous_state_results(void) {
     engine_boot_look();
 }
 
+// A draw palette entry's color 3 as pico-8 0.2.7 has it after each step, read back with peek, and whether spr draws
+// the color then: any bit of the high nibble makes it transparent, and pal and palt keep only palt's.
+static void compare_draw_palette_bits(void) {
+    typedef enum { POKE, PAL, PALT_ON, PALT_OFF, PALT_MASK_ALL, PAL_RESET_DRAW } Step;
+    static const struct {
+        uint8_t poked;
+        Step step;
+        uint8_t entry;
+        uint8_t pal_previous;
+    } cases[] = {
+        {0x83, POKE, 0x83, 0}, {0x23, POKE, 0x23, 0}, {0x13, POKE, 0x13, 0}, {0x03, POKE, 0x03, 0},
+        {0x83, PAL, 0x05, 0x83}, {0x13, PAL, 0x15, 0x13}, {0x83, PALT_ON, 0x13, 0}, {0x83, PALT_OFF, 0x03, 0},
+        {0x23, PALT_MASK_ALL, 0x13, 0}, {0x83, PAL_RESET_DRAW, 0x03, 0},
+    };
+    for (uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        engine_boot_look();
+        mem_write(0x5f03, cases[i].poked);
+        rt_value out[1] = {RT_NIL_V};
+        rt_value pal_args[] = {RT_INT(3), RT_INT(5)};
+        rt_value palt_args[] = {RT_INT(3), cases[i].step == PALT_ON ? RT_TRUE_V : RT_FALSE_V};
+        rt_value mask = RT_INT(-1);
+        rt_value draw_palette = RT_INT(0);
+        if (cases[i].step == PAL) p8_pal(out, 1, pal_args, 2);
+        if (cases[i].step == PALT_ON || cases[i].step == PALT_OFF) p8_palt(NULL, 0, palt_args, 2);
+        if (cases[i].step == PALT_MASK_ALL) p8_palt(NULL, 0, &mask, 1);
+        if (cases[i].step == PAL_RESET_DRAW) p8_pal(NULL, 0, &draw_palette, 1);
+        if (cases[i].step == PAL) assert(out[0].num.i == cases[i].pal_previous);
+        assert(mem_read(0x5f03) == cases[i].entry);
+        uint8_t lut[16];
+        sprite_colors(lut, -1);
+        assert((lut[3] == SPRITE_TRANSPARENT) == (cases[i].entry >= 0x10));
+        assert(lut[0] == SPRITE_TRANSPARENT);
+    }
+    // palt's previous value and mask count palt's bit alone
+    engine_boot_look();
+    mem_write(0x5f03, 0x83);
+    rt_value out[1];
+    rt_value palt_args[] = {RT_INT(3), RT_FALSE_V};
+    p8_palt(out, 1, palt_args, 2);
+    assert(out[0].tag == RT_BOOL && !out[0].b);
+    mem_write(0x5f03, 0x83);
+    p8_palt(out, 1, NULL, 0);
+    assert(out[0].num.i == -32768);
+    engine_boot_look();
+}
+
 // what pico-8's sspr draws when it stretches or flips, read back from pico-8 with this sheet: the top row's colors
 // are 0 to 15 and the left column's 0 to 9; '-' is a pixel left as it was
 static void check_stretched_sprites(void) {
@@ -1974,6 +2020,7 @@ int main(void) {
     compare_sprites();
     compare_raw_entries();
     compare_palettes();
+    compare_draw_palette_bits();
     compare_sounds();
     check_pcm_stream();
     rt_value text = rt_str_new((const uint8_t*)"hello", 5);

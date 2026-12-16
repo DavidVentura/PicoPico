@@ -829,8 +829,10 @@ CACHE_PROOF void p8_color(rt_value* out, uint8_t nout, const rt_value* args, uin
 static uint8_t remap_color(int16_t color, int16_t to, uint8_t mode) {
     uint8_t previous;
     if (mode == 0) {
-        previous = pal_map[color & 0xF];
+        // pico-8 gives the whole entry back, and keeps only palt's bit of what made it transparent
+        previous = pal_map[color & 0xF] | drawstate.transparency[color & 0xF];
         pal_map[color & 0xF] = to & 0xF;
+        drawstate.transparency[color & 0xF] &= PALT_BIT;
         draw_colors_changes++;
         return previous;
     }
@@ -846,9 +848,10 @@ static uint8_t remap_color(int16_t color, int16_t to, uint8_t mode) {
 
 // pal(p): resets one of the palettes, as pico-8 does for 0, 1 and 2
 static void reset_one_palette(int16_t which) {
+    // the draw palette's transparency too, as pal() does
     if (which == 0) {
         memcpy(pal_map, orig_pal_map, sizeof(pal_map));
-        draw_colors_changes++;
+        reset_transparency();
     }
     if (which == 1) for (uint8_t i = 0; i < 16; i++) screen_color_set(i, i);
     if (which == 2) secondary_palette_reset();
@@ -902,22 +905,22 @@ void p8_palt(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     if (nargs >= 2) {
         uint8_t color = rt_arg_int(args, nargs, 0) & 0xF;
         // what the color was, as pico-8 gives it
-        bool previous = drawstate.transparent[color];
-        drawstate.transparent[color] = rt_arg_opt_bool(args, nargs, 1, false);
+        bool previous = drawstate.transparency[color] & PALT_BIT;
+        drawstate.transparency[color] = rt_arg_opt_bool(args, nargs, 1, false) ? PALT_BIT : 0;
         draw_colors_changes++;
         ret_value(out, nout, RT_BOOL_V(previous));
         return;
     }
     // the mask form gives the mask it replaces, bit 15 being color 0, as the 16-bit integer pico-8 makes of it
     uint16_t previous = 0;
-    for (uint8_t idx = 0; idx < 16; idx++) previous |= (drawstate.transparent[15 - idx] & 1) << idx;
+    for (uint8_t idx = 0; idx < 16; idx++) previous |= ((drawstate.transparency[15 - idx] & PALT_BIT) != 0) << idx;
     if (nargs == 0) {
         reset_transparency();
     } else {
         // palt(nil) is an empty mask, as pico-8 takes nil for 0
         uint16_t bits = rt_arg_opt_int(args, nargs, 0, 0);
         for (uint8_t idx = 0; idx < 16; idx++) {
-            drawstate.transparent[15 - idx] = (bits >> idx) & 1;
+            drawstate.transparency[15 - idx] = (bits >> idx) & 1 ? PALT_BIT : 0;
         }
         draw_colors_changes++;
     }

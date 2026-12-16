@@ -91,7 +91,7 @@ static inline void sprite_plot(int16_t x, int16_t y, uint8_t c) {
 // sprite instead of for every pixel. A paletteIdx other than -1 draws every opaque pixel in that color.
 static void sprite_colors(uint8_t lut[16], int paletteIdx) {
     for (uint8_t i = 0; i < 16; i++) {
-        lut[i] = drawstate.transparent[i] ? SPRITE_TRANSPARENT : pal_map[paletteIdx != -1 ? paletteIdx : i];
+        lut[i] = drawstate.transparency[i] ? SPRITE_TRANSPARENT : pal_map[paletteIdx != -1 ? paletteIdx : i];
     }
 }
 

@@ -78,12 +78,12 @@ class Scan(unittest.TestCase):
         self.assertEqual(game.entry, entry)
         self.assertEqual(set(game.parts), {second, third})
 
-    def test_only_names_that_look_like_carts(self):
-        # "lab_2" names a cart file, but carts write their names as "#lab_2" or "lab_2.p8"; comments aren't code
-        entry = write_cart(self.dir, "lab.p8", 'print("lab_2") -- load("#lab_3")')
-        write_cart(self.dir, "lab_2.p8", "")
+    def test_bare_names_put_together_at_run_time(self):
+        # pico_backrooms' shape: a launcher loads "#"..level for the levels its table names; comments aren't code
+        entry = write_cart(self.dir, "rooms.p8", 'levels={"pool"} load("#"..levels[1]) -- load("#lab_3")')
+        pool = write_cart(self.dir, "pool-1.p8", "")
         write_cart(self.dir, "lab_3.p8", "")
-        self.assertEqual(games.scan([entry]), [Game(entry, ())])
+        self.assertEqual(games.scan([entry]), [Game(entry, (pool,))])
 
     def test_names_finding_nothing_or_several_add_nothing(self):
         entry = write_cart(self.dir, "lab.p8", 'load("#missing") load("#twice")')
@@ -138,10 +138,13 @@ class Manifest(unittest.TestCase):
         guessed = write_cart(self.dir, "lab_2.p8", "")
         self.assertEqual(self.manifest([entry], {entry: loads(), guessed: loads()}), [Game(entry, ())])
 
-    def test_missing_part(self):
-        entry = write_cart(self.dir, "lab.p8", "")
-        with self.assertRaisesRegex(GamesError, "loads '#lab_2', but .* has no cart by that name"):
-            self.manifest([entry], {entry: loads("#lab_2")})
+    def test_names_finding_no_cart_add_nothing(self):
+        # poolrooms' shape: of the names it tries one after another only one finds the cart, as load() of a file
+        # that isn't there gives false and the cart goes on to the next
+        entry = write_cart(self.dir, "pool.p8", "")
+        journal = write_cart(self.dir, "journal-1.p8", "")
+        found = {entry: loads("journal.p8", "journal.png", "#journal", "level.p8"), journal: loads()}
+        self.assertEqual(self.manifest([entry], found), [Game(entry, (journal,))])
 
     def test_part_not_built(self):
         entry = write_cart(self.dir, "lab.p8", "")
@@ -156,11 +159,12 @@ class Manifest(unittest.TestCase):
         with self.assertRaisesRegex(GamesError, "names several carts .*: lab_2-1.p8, lab_2-2.p8"):
             self.manifest([entry], {entry: loads("#lab_2")})
 
-    def test_unknown_names(self):
+    def test_names_the_compiler_can_t_tell_add_nothing(self):
+        # crowded_dungeon_crawler's shape: a command interpreter calls reload with what its strings give
         entry = write_cart(self.dir, "lab.p8", "")
         part = write_cart(self.dir, "lab_2.p8", "")
-        with self.assertRaisesRegex(GamesError, "lab_2.p8: load\\(\\) or reload\\(\\) is given a cart name that isn't"):
-            self.manifest([entry], {entry: loads("#lab_2"), part: loads(unknown=True)})
+        found = {entry: loads("#lab_2"), part: loads("f", "|", unknown=True)}
+        self.assertEqual(self.manifest([entry], found), [Game(entry, (part,))])
 
     def test_part_of_two_games(self):
         first = write_cart(self.dir, "one.p8", "")
@@ -178,8 +182,12 @@ class Manifest(unittest.TestCase):
 
     def test_every_problem_at_once(self):
         entry = write_cart(self.dir, "lab.p8", "")
+        write_cart(self.dir, "a-1.p8", "")
+        write_cart(self.dir, "a-2.p8", "")
+        write_cart(self.dir, "b.p8", "")
+        write_cart(self.dir, "c.p8", "")
         with self.assertRaises(GamesError) as raised:
-            self.manifest([entry], {entry: loads("#a", "#b", unknown=True)})
+            self.manifest([entry], {entry: loads("#a", "#b", "#c")}, built=[entry])
         self.assertEqual(len(str(raised.exception).splitlines()), 3)
 
     def test_loads_files_round_trip(self):

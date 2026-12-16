@@ -7,14 +7,18 @@ all name libryinth-10.p8, a BBS version being no part of the name.
 
   games.py scan [--plan PLAN] CART...
       At configure time, before anything is compiled: every cart to build, the listed ones first, as a CMake list.
-      The parts are the carts named by the string constants that look like cart names ("#name", "name.p8"), which
-      the compiler's own names (below) are a few of. PLAN keeps the listed carts and those to build for manifest.
+      The parts are the carts named by the cart's string constants ("#name", "name.p8", or a bare "name" that code
+      like load("#"..level) puts together), which the compiler's own names (below) are a few of. PLAN keeps the
+      listed carts and those to build for manifest.
 
   games.py manifest --plan PLAN --loads DIR --out games.txt
       At build time: the games, from the names the compiler found each cart's calls can be given (<id>.loads in
       DIR, by scripts/compile_native_carts.py). Each line of games.txt is a game: its id, its entry's id (the same),
-      then its parts' ids. A name that finds no cart, or finds one that wasn't built, a call given a name the
-      compiler can't tell, and a cart that is part of two games are errors.
+      then its parts' ids. A name that finds several carts, or finds one that wasn't built, and a cart that is part
+      of two games are errors. A name that finds no cart is a file that isn't there, which pico-8's load() gives
+      false for and its reload() 0, as carts that probe for their parts expect; scripts/fetch_game.py is what tells
+      of parts the BBS has that weren't fetched. A name the compiler can't tell, such as one a cart's own command
+      interpreter puts together, adds no part.
 """
 import argparse
 import json
@@ -29,14 +33,9 @@ from lbw.lexer import Kind, tokenize  # noqa: E402
 from to_c import LUA_HEADER, cart_identifier, cart_name_stem, cart_sections  # noqa: E402
 
 
-def looks_like_cart_name(text: bytes) -> bool:
-    return text.startswith(b"#") or text.endswith((b".p8", b".p8.png"))
-
-
-def cart_name_constants(cart: Path) -> set[bytes]:
-    """The cart's string constants that look like the name of a cart."""
+def string_constants(cart: Path) -> set[bytes]:
     lua = b"\n".join(cart_sections(cart.read_bytes())[LUA_HEADER]).decode("utf-8")
-    return {token.value for token in tokenize(lua) if token.kind == Kind.STRING and looks_like_cart_name(token.value)}
+    return {token.value for token in tokenize(lua) if token.kind == Kind.STRING}
 
 
 def carts_by_stem(directory: Path) -> dict[bytes, list[Path]]:
@@ -52,36 +51,25 @@ class Game:
     parts: tuple[Path, ...]
 
 
-@dataclass(frozen=True)
-class Reached:
-    parts: tuple[Path, ...]
-    # the names that find no cart next to the entry, which scripts/fetch_game.py fetches from the BBS
-    unfound: frozenset[bytes]
-
-
-def reach(entry: Path) -> Reached:
-    """The carts the entry's string constants name, and those they name in turn. A name that finds several carts
-    adds none."""
+def reach(entry: Path) -> tuple[Path, ...]:
+    """The carts the entry's string constants name, and those they name in turn. A name that finds no cart, or
+    several, adds none."""
     stems = carts_by_stem(entry.parent)
     reached = [entry]
     seen = {entry.resolve()}
-    unfound = set()
     for cart in reached:
-        for name in sorted(cart_name_constants(cart)):
+        for name in sorted(string_constants(cart)):
             matches = stems.get(cart_name_stem(name), [])
-            if not matches:
-                unfound.add(name)
             if len(matches) == 1 and matches[0].resolve() not in seen:
                 seen.add(matches[0].resolve())
                 reached.append(matches[0])
-    return Reached(tuple(reached[1:]), frozenset(unfound))
+    return tuple(reached[1:])
 
 
 def scan(entries: list[Path]) -> list[Game]:
     """Each listed cart's game as far as its string constants tell: a superset of its parts, as not every such
-    constant is given to load(). A name that finds no cart, or several, adds none; the manifest tells which of them
-    the compiler found."""
-    return [Game(entry, reach(entry).parts) for entry in entries]
+    constant is given to load(); the manifest tells which of them the compiler found."""
+    return [Game(entry, reach(entry)) for entry in entries]
 
 
 class GamesError(Exception):
@@ -148,14 +136,10 @@ def manifest(entries: list[Path], built: list[Path], loads_of) -> list[Game]:
         seen = {entry.resolve()}
         for cart in reached:
             loads: Loads = loads_of(cart)
-            if loads.unknown:
-                problems.append(f"{cart}: load() or reload() is given a cart name that isn't one of the cart's "
-                                "constant strings, so which carts its game needs can't be told")
             for name in sorted(loads.names):
                 shown = name.decode("latin-1")
                 matches = stems.get(cart_name_stem(name), [])
                 if not matches:
-                    problems.append(f"{cart}: loads {shown!r}, but {entry.parent} has no cart by that name")
                     continue
                 if len(matches) > 1:
                     problems.append(f"{cart}: loads {shown!r}, which names several carts in {entry.parent}: "

@@ -20,6 +20,7 @@ sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
 from lbw.kindchecks import KindChecks  # noqa: E402
 from lbw.builtin_headers import ApiSpec  # noqa: E402
 from lbw.cartfold import Folding  # noqa: E402
+from lbw.compile import CompiledCart  # noqa: E402
 from lbw.compile_cache import CompileInputs, cache_from_environment, cached_compile  # noqa: E402
 from lbw.evaluate import load_evaluator  # noqa: E402
 from lbw import p8scii  # noqa: E402
@@ -242,6 +243,32 @@ def cart_assets(cart: Path) -> str:
     return "\n".join(out)
 
 
+class Compiler:
+    """Compiles carts as the console runs them, each within the time and memory a compile gets, through the
+    compiler's cache (LBW_CACHE) when the environment names one. Once made, it keeps the process's address space
+    to that memory."""
+
+    def __init__(self, evaluator_cache: Path, checks: KindChecks):
+        # built the first time a compile isn't in the cache, which with every cart in it is never
+        self.evaluator = functools.cache(lambda: load_evaluator(evaluator_cache))
+        self.cache = cache_from_environment()
+        self.checks = checks
+        # only Linux enforces an address space limit
+        if sys.platform == 'linux':
+            _, hard = resource.getrlimit(resource.RLIMIT_AS)
+            limit = COMPILE_MEMORY_LIMIT if hard == resource.RLIM_INFINITY else min(COMPILE_MEMORY_LIMIT, hard)
+            resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+
+    def compile(self, cart: Path) -> CompiledCart:
+        try:
+            with time_limited(cart):
+                return cached_compile(self.cache, self.evaluator, CompileInputs(
+                    cart_lua(cart), (CONSOLE_API,), "cart_exports", f"{cart.stem}.lua", False, self.checks,
+                    Folding.BUILTINS_AND_FUNCTIONS))
+        except MemoryError:
+            sys.exit(f'{cart}: compiling it needed more than {COMPILE_MEMORY_LIMIT >> 30}GB')
+
+
 def main():
     p = argparse.ArgumentParser(description='Compile pico-8 carts to C with lbw, for native execution')
     p.add_argument('--out-dir', type=Path, required=True)
@@ -250,26 +277,11 @@ def main():
                    help='where the runtime the compiler runs builtins in is built and kept')
     p.add_argument('carts', nargs='+', type=Path)
     args = p.parse_args()
-    # built the first time a compile isn't in the cache, which with every cart in it is never
-    evaluator = functools.cache(lambda: load_evaluator(args.cache))
-    cache = cache_from_environment()
-
-    # only Linux enforces an address space limit
-    if sys.platform == 'linux':
-        _, hard = resource.getrlimit(resource.RLIMIT_AS)
-        limit = COMPILE_MEMORY_LIMIT if hard == resource.RLIM_INFINITY else min(COMPILE_MEMORY_LIMIT, hard)
-        resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+    compiler = Compiler(args.cache, KindChecks.CHECKED if args.checked_kinds else KindChecks.TRUSTED)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for cart in args.carts:
         out = args.out_dir / f'{cart_identifier(cart)}.c'
-        lua = cart_lua(cart)
-        try:
-            with time_limited(cart):
-                compiled = cached_compile(cache, evaluator, CompileInputs(
-                    lua, (CONSOLE_API,), "cart_exports", f"{cart.stem}.lua", False,
-                    KindChecks.CHECKED if args.checked_kinds else KindChecks.TRUSTED, Folding.BUILTINS_AND_FUNCTIONS))
-        except MemoryError:
-            sys.exit(f'{cart}: compiling it needed more than {COMPILE_MEMORY_LIMIT >> 30}GB')
+        compiled = compiler.compile(cart)
         write_if_changed(out, (compiled.c + cart_assets(cart)).encode())
         # the carts its load() and reload() calls can name, which scripts/games.py makes its game of
         names = compiled.cart_names

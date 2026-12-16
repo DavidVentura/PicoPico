@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import fetch_game  # noqa: E402
+import games  # noqa: E402
 from bbs_listing import BbsListing, Lid, read_listing  # noqa: E402
 from fetch_game import BbsName, FetchError, Missing, Reason, info_url, latest_url, thread_url, version_url  # noqa: E402
 
@@ -27,6 +28,11 @@ def write_cart(directory: Path, name: str, lua: str) -> Path:
     path = directory / name
     path.write_text(CART_TEXT.format(lua=lua))
     return path
+
+
+def constant_names(cart: Path) -> games.Loads:
+    """The compiler's names as far as these carts need: every string constant."""
+    return games.Loads(frozenset(games.string_constants(cart)), False)
 
 
 class FakeBbs:
@@ -111,8 +117,8 @@ class FetchGame(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def fetch(self, entry: Path, bbs: FakeBbs) -> fetch_game.Fetched:
-        return fetch_game.fetch_game(entry, bbs.get, fake_convert)
+    def fetch(self, entry: Path, bbs: FakeBbs, names_of=constant_names) -> fetch_game.Fetched:
+        return fetch_game.fetch_game(entry, bbs.get, fake_convert, names_of)
 
     def test_parts_fetched_transitively(self):
         # libryinth's shape: the entry loads two parts, each loads it back, and the third loads the second
@@ -153,6 +159,27 @@ class FetchGame(unittest.TestCase):
         self.assertEqual(fetched.missing, (Missing(b"#gone", Reason.NOT_ON_BBS),
                                            Missing(b"other.p8.png", Reason.NOT_BBS_ID)))
 
+    def test_names_put_together_at_run_time(self):
+        # pico_backrooms' shape: load("#"..level) for each level its table names, which the compiler tells
+        entry = write_cart(self.dir, "rooms.p8", 'levels={"pool"} load("#"..levels[1])')
+        bbs = FakeBbs({"pool": {1: fake_png('load("#journal")')}, "journal": {1: fake_png("")}})
+
+        def names_of(cart: Path) -> games.Loads:
+            return games.Loads(frozenset({b"#pool"}), False) if cart == entry else constant_names(cart)
+
+        fetched = self.fetch(entry, bbs, names_of)
+        self.assertEqual(fetched, fetch_game.Fetched((self.dir / "pool-1.p8", self.dir / "journal-1.p8"), ()))
+
+    def test_strings_naming_no_cart_in_any_form_aren_t_reported(self):
+        # crowded_dungeon_crawler's shape: its command interpreter can hand reload any of its strings
+        entry = write_cart(self.dir, "lab.p8", 'cmds="reload,f,|"')
+        self.assertEqual(self.fetch(entry, FakeBbs({})), fetch_game.Fetched((), ()))
+
+    def test_names_the_compiler_can_t_tell_are_reported(self):
+        entry = write_cart(self.dir, "lab.p8", "")
+        fetched = self.fetch(entry, FakeBbs({}), lambda cart: games.Loads(frozenset(), True))
+        self.assertEqual(fetched, fetch_game.Fetched((), (), (entry,)))
+
     def test_network_errors_stop_it(self):
         entry = write_cart(self.dir, "lab.p8", 'load("#lab_2")')
 
@@ -160,7 +187,7 @@ class FetchGame(unittest.TestCase):
             raise FetchError(f"{url}: HTTP 503")
 
         with self.assertRaises(FetchError):
-            fetch_game.fetch_game(entry, failing, fake_convert)
+            fetch_game.fetch_game(entry, failing, fake_convert, constant_names)
         self.assertEqual(list(self.dir.iterdir()), [entry])
 
     def test_png_entry_made_a_p8(self):

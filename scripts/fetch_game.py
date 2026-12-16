@@ -7,9 +7,12 @@ what the BBS lists the game by.
   uv run scripts/fetch_game.py CART
 
 CART is the game's entry, a .p8 or a .p8.png (made a .p8 next to it). Its parts are found as scripts/games.py
-scan finds them; each "#id" or "#id-version" that finds no cart is downloaded and saved as id-version.p8, and the
-carts it names are looked for in turn. A name of a file, such as "level.p8", can't be fetched and is reported, as
-is an id the BBS doesn't have; either makes the exit status 1. Configure and build never fetch.
+manifest finds them, from the names the compiler finds its load() and reload() calls can be given, so a launcher's
+load("#"..level) is followed too; the carts are compiled for that, as a build would (through LBW_CACHE when it's
+set). Each "#id" or "#id-version" that finds no cart is downloaded and saved as id-version.p8, and the carts it
+names are looked for in turn. A name of a file, such as "level.p8", can't be fetched and is reported, as is an id
+the BBS doesn't have; either makes the exit status 1. A cart whose calls can be given names the compiler can't tell
+is reported too, as the parts named so aren't fetched. Configure and build never fetch.
 
 An entry named as the BBS names a cart, id-version.p8, gets its listing (its post's title, its own title and its
 author) saved next to it as id-version.bbs.json (scripts/bbs_listing.py), unless it's there already; the console
@@ -20,6 +23,7 @@ carts.lexaloffle.com has, if its image is the same as the one served; otherwise 
 """
 import argparse
 import enum
+import functools
 import html.parser
 import io
 import itertools
@@ -34,13 +38,15 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bbs_listing import BbsListing, Lid, listing_path  # noqa: E402
-from games import reach  # noqa: E402
+from games import Loads, carts_by_stem  # noqa: E402
 from to_c import cart_name_stem  # noqa: E402
 
 # an URL's body, or None if the server has nothing there (404)
 Get = Callable[[str], bytes | None]
 # a .p8.png's bytes to the .p8's text
 Convert = Callable[[bytes], str]
+# the names a cart's load() and reload() calls can be given, as the compiler finds them
+NamesOf = Callable[[Path], Loads]
 
 
 class FetchError(Exception):
@@ -189,7 +195,8 @@ def thread_title(url: str, body: bytes, lid: Lid) -> str:
     page.close()
     played = {found.cart_id for found in map(Lid.parse, page.players) if found is not None}
     if lid.cart_id not in played:
-        raise FetchError(f"{url}: no post with {lid.cart_id} in it")
+        # as the parts of a game the BBS has, like libryinth_3, are only played by its entry's post
+        raise FetchError(f"{url}: no post with {lid.cart_id} in it; if it's a part of a game, fetch the game's entry")
     if page.title is None:
         raise FetchError(f"{url}: the post has no title")
     return page.title
@@ -228,6 +235,8 @@ class Missing:
 class Fetched:
     saved: tuple[Path, ...]
     missing: tuple[Missing, ...]
+    # the carts whose calls can be given names the compiler can't tell
+    untold: tuple[Path, ...] = ()
 
 
 def fetch_listing(entry: Path, get: Get) -> Fetched:
@@ -243,12 +252,41 @@ def fetch_listing(entry: Path, get: Get) -> Fetched:
     return Fetched((path,), ())
 
 
-def fetch_game(entry: Path, get: Get, convert: Convert) -> Fetched:
+@dataclass(frozen=True)
+class Reached:
+    # the names that find no cart next to the entry
+    unfound: frozenset[bytes]
+    untold: tuple[Path, ...]
+
+
+def reach(entry: Path, names_of: NamesOf) -> Reached:
+    """What the names of the entry's game's carts don't find, following those that find one cart next to it."""
+    stems = carts_by_stem(entry.parent)
+    reached = [entry]
+    seen = {entry.resolve()}
+    unfound = set()
+    for cart in reached:
+        for name in sorted(names_of(cart).names):
+            matches = stems.get(cart_name_stem(name), [])
+            if not matches:
+                unfound.add(name)
+            if len(matches) == 1 and matches[0].resolve() not in seen:
+                seen.add(matches[0].resolve())
+                reached.append(matches[0])
+    return Reached(frozenset(unfound), tuple(cart for cart in reached if names_of(cart).unknown))
+
+
+def looks_like_cart_name(name: bytes) -> bool:
+    return name.startswith(b"#") or name.endswith((b".p8", b".p8.png"))
+
+
+def fetch_game(entry: Path, get: Get, convert: Convert, names_of: NamesOf) -> Fetched:
     saved = []
     tried: set[bytes] = set()
     while True:
         # by stem, so "#lab_2" and "#lab_2-3" fetch one cart, as either name finds it
-        names = [n for n in sorted(reach(entry).unfound) if BbsName.parse(n) and cart_name_stem(n) not in tried]
+        unfound = reach(entry, names_of).unfound
+        names = [n for n in sorted(unfound) if BbsName.parse(n) and cart_name_stem(n) not in tried]
         if not names:
             break
         for name in names:
@@ -261,9 +299,11 @@ def fetch_game(entry: Path, get: Get, convert: Convert) -> Fetched:
             path = entry.parent / f"{got.file_stem}.p8"
             path.write_text(convert(got.png), encoding="utf-8")
             saved.append(path)
+    reached = reach(entry, names_of)
+    # the other strings a cart's own command interpreter can hand load() name no cart in any form pico-8 reads
     missing = tuple(Missing(name, Reason.NOT_ON_BBS if BbsName.parse(name) else Reason.NOT_BBS_ID)
-                    for name in sorted(reach(entry).unfound))
-    return Fetched(tuple(saved), missing)
+                    for name in sorted(reached.unfound) if looks_like_cart_name(name))
+    return Fetched(tuple(saved), missing, reached.untold)
 
 
 def entry_p8(cart: Path, convert: Convert) -> Path:
@@ -298,21 +338,35 @@ def main():
     # needs PIL, which only this script's own run has
     from PIL import Image
     from p8png_to_p8 import to_p8
+    from compile_native_carts import Compiler
+    from lbw.evaluate import evaluator_cache
+    from lbw.kindchecks import KindChecks
 
     def convert(png: bytes) -> str:
         return to_p8(Image.open(io.BytesIO(png)))
 
+    # as a build compiles them, so it finds the compiles in the cache
+    compiler = Compiler(evaluator_cache(), KindChecks.TRUSTED)
+
+    @functools.cache
+    def names_of(cart: Path) -> Loads:
+        names = compiler.compile(cart).cart_names
+        return Loads(names.names, names.unknown)
+
     try:
         entry = entry_p8(args.cart, convert)
         listed = fetch_listing(entry, http_get)
-        parts = fetch_game(entry, http_get, convert)
+        parts = fetch_game(entry, http_get, convert, names_of)
     except FetchError as error:
         sys.exit(f"fetch_game.py: {error}")
-    fetched = Fetched(listed.saved + parts.saved, listed.missing + parts.missing)
+    fetched = Fetched(listed.saved + parts.saved, listed.missing + parts.missing, parts.untold)
     for path in fetched.saved:
         print(f"fetched {path}")
     for missing in fetched.missing:
         print(f"fetch_game.py: {missing.name.decode('latin-1')!r} {missing.reason.value}", file=sys.stderr)
+    for cart in fetched.untold:
+        print(f"fetch_game.py: {cart}'s load() or reload() can be given names the compiler can't tell, whose carts "
+              "aren't fetched", file=sys.stderr)
     if fetched.missing:
         sys.exit(1)
 

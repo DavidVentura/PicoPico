@@ -1,6 +1,7 @@
 """Fills a PC or 3DS console's cart store (src/cart_store_host.c) with cart files, replacing what it held, for
-tests that need carts installed: each goes in as <id>.cart, named after its file, and carts.bin lists them with the
-game games.txt (scripts/games.py) says each is part of.
+tests that need carts installed: each cart of a game games.txt (scripts/games.py) lists goes in as <id>.cart,
+named after its file, and carts.bin lists them with their game. A cart the scan built that no game loads, its guess at
+a part, isn't installed.
 
     host_store.py --store DIR --games GAMES_TXT CART...
 """
@@ -79,13 +80,15 @@ def main():
     p.add_argument("carts", type=Path, nargs="+")
     args = p.parse_args()
     owner = game_of(args.games)
+    given = {cart.stem: cart for cart in args.carts}
+    missing = sorted(set(owner) - set(given))
+    if missing:
+        raise SystemExit(f"{args.games} lists carts that weren't given: {', '.join(missing)}")
     if args.store.exists():
         shutil.rmtree(args.store)
     args.store.mkdir(parents=True)
     stored = []
-    for cart in sorted(args.carts):
-        if cart.stem not in owner:
-            raise SystemExit(f"{cart}: not a cart of any game in {args.games}")
+    for cart in sorted(given[cart_id] for cart_id in owner):
         data = cart.read_bytes()
         (args.store / f"{cart.stem}.cart").write_bytes(data)
         stored.append(StoredCart.of_file(cart.stem, owner[cart.stem], data))

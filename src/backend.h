@@ -15,6 +15,9 @@ void delay(uint16_t ms);
 typedef struct {
     bool quit;
     bool held[BUTTON_COUNT];
+    // the console's own menu button, select on the device: it opens the pause menu even when the cart has taken the
+    // pause button for itself, and no cart sees it
+    bool system_menu;
 } InputRead;
 InputRead handle_input(void);
 uint32_t now(); // in millis

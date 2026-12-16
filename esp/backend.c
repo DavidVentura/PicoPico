@@ -591,6 +591,7 @@ InputRead handle_input(void) {
     int b = gpio_get_level((gpio_num_t)CONFIG_GPIO_B);
     // printf("left %d, right %d, a %d\n", left, right, a);
     int start = gpio_get_level((gpio_num_t)CONFIG_GPIO_START);
+    int select = gpio_get_level((gpio_num_t)CONFIG_GPIO_SELECT);
 
     // buttons short the line to GND against the pull-ups, so pressed reads 0
     uint8_t remote = debug_console_buttons();
@@ -603,6 +604,7 @@ InputRead handle_input(void) {
     read.held[BTN_IDX_B] = b == 0;
     read.held[BTN_IDX_PAUSE] = start == 0;
     for (uint8_t i = 0; i < BUTTON_COUNT; i++) read.held[i] |= remote >> i & 1;
+    read.system_menu = select == 0 || (remote >> CONSOLE_SYSTEM_MENU_BIT & 1);
     return read;
 }
 

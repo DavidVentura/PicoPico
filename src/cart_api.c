@@ -1078,7 +1078,7 @@ void p8_stop(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
 
 static uint8_t buttons_mask(const uint8_t* pressed) {
     uint8_t bitfield = 0;
-    for (uint8_t i = 0; i < 6; i++) bitfield |= pressed[i] << i;
+    for (uint8_t i = 0; i < BUTTON_COUNT; i++) bitfield |= pressed[i] << i;
     return bitfield;
 }
 

@@ -134,7 +134,8 @@ uint32_t now() {
 }
 
 // The d-pad and the circle pad are the arrows; B and Y, on the left, are O, A and X, on the right, are X, as z and
-// x sit on a keyboard. START opens the pause menu, and SELECT with START held quits to the HOME Menu.
+// x sit on a keyboard. START opens the pause menu, SELECT opens it
+// even when the cart takes START for itself, and SELECT with START held quits to the HOME Menu.
 #define KEYS_LEFT (KEY_DLEFT | KEY_CPAD_LEFT)
 #define KEYS_RIGHT (KEY_DRIGHT | KEY_CPAD_RIGHT)
 #define KEYS_UP (KEY_DUP | KEY_CPAD_UP)
@@ -154,6 +155,7 @@ InputRead handle_input(void) {
     };
     InputRead read = {.quit = false};
     for (uint8_t i = 0; i < BUTTON_COUNT; i++) read.held[i] = (held & keys[i]) != 0;
+    read.system_menu = (held & KEY_SELECT) != 0;
     return read;
 }
 

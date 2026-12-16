@@ -435,7 +435,7 @@ static void input_on_host(void* read) {
     }
 #endif
     InputRead* r = read;
-    r->quit = !open || quit_asked;
+    *r = (InputRead){.quit = !open || quit_asked};
     uint8_t held = controls_held();
     for (uint8_t i = 0; i < BUTTON_COUNT; i++) r->held[i] = (held >> i) & 1;
 }

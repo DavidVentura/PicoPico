@@ -27,7 +27,7 @@
 
 // Lets a host drive the console over the USB serial port (the board's USB serial chip on UART0, or the chip's own
 // USB Serial/JTAG port when that's ESP-IDF's console), one command per line:
-//   press BUTTONS [POLLS]   press for that many input polls (default 2); BUTTONS is any of l r u d o x p (pause)
+//   press BUTTONS [POLLS]   press for that many input polls (default 2); BUTTONS is any of l r u d o x p (pause) s (select)
 //   hold BUTTONS            keep pressed until release
 //   release
 //   perf on|off             every 60 frames, print src/frame_report.c's lines:
@@ -125,7 +125,9 @@ static int console_read(void* buf, uint32_t len, TickType_t wait) {
 #endif
 }
 
-static const char CONSOLE_BUTTONS[BUTTON_COUNT] = {'l', 'r', 'u', 'd', 'o', 'x', 'p'};
+// buttons[]'s, then select, the system menu button, in the bit after them
+#define CONSOLE_SYSTEM_MENU_BIT BUTTON_COUNT
+static const char CONSOLE_BUTTONS[BUTTON_COUNT + 1] = {'l', 'r', 'u', 'd', 'o', 'x', 'p', 's'};
 
 static portMUX_TYPE console_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint8_t console_held;
@@ -1090,7 +1092,7 @@ void debug_console_start() {
     xTaskCreatePinnedToCore(console_task, "console", 6144, NULL, 1, NULL, SYSTEM_CORE);
 }
 
-// the remote buttons for this input poll, each bit one of buttons[]
+// the remote buttons for this input poll, each bit one of buttons[] or CONSOLE_SYSTEM_MENU_BIT
 uint8_t debug_console_buttons() {
     portENTER_CRITICAL(&console_mux);
     uint8_t mask = console_held;

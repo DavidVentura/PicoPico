@@ -62,6 +62,11 @@ static CartRequest cart_request;
 #include "settings.c"
 #include "handoff.c"
 #include "console_menu.c"
+
+static bool system_menu_held;
+// whether the system menu button went down at the last read
+static bool system_menu_pressed;
+
 #include "pause_menu.c"
 #include "cart_api.c"
 #include <string.h>
@@ -376,6 +381,8 @@ static void input_poll(void) {
     wants_to_quit = read.quit;
     memcpy(hardware_buttons_before, hardware_buttons, sizeof(hardware_buttons_before));
     memcpy(hardware_buttons, read.held, sizeof(hardware_buttons));
+    system_menu_pressed = read.system_menu && !system_menu_held;
+    system_menu_held = read.system_menu;
     for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
         buttons[i] = read.held[i];
         if (!(buttons_awaiting_release >> i & 1)) continue;
@@ -385,6 +392,9 @@ static void input_poll(void) {
         }
         buttons[i] = 0;
     }
+    // pico-8 has btn(6) only on the frame pause goes down, however long it's held: carts that toggle something on
+    // btn(6) would toggle it every frame of a press
+    buttons[BTN_IDX_PAUSE] = buttons[BTN_IDX_PAUSE] && !hardware_buttons_before[BTN_IDX_PAUSE];
     pointer_move();
     memcpy(buttons_polled, buttons, sizeof(buttons_polled));
     buttons_update();

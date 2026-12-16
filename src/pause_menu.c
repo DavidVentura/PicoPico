@@ -232,7 +232,7 @@ static void pause_menu_run(void) {
         frame_present();
         // only the frame just presented has the box; anything the cart's callbacks show doesn't
         console_area_set((ConsoleArea){0});
-        MenuStep step = menu_step(&entries, page, selected, nav_read(buttons_frame));
+        MenuStep step = menu_step(&entries, page, selected, system_menu_pressed ? NAV_PAUSE : nav_read(buttons_frame));
         selected = step.selected;
         outcome = step.outcome;
         if (outcome == MENU_CALLBACK) {
@@ -305,6 +305,11 @@ _Noreturn void stop_screen_run(void) {
 
 // called after each frame's input poll
 void pause_menu_poll(void) {
+    // the way out a cart can't block, whatever it does with 0x5f30
+    if (system_menu_pressed) {
+        pause_menu_run();
+        return;
+    }
     if (!buttons_frame[BTN_IDX_PAUSE]) return;
     if (*ram_byte(MENU_SUPPRESS_ADDR)) {
         *ram_byte(MENU_SUPPRESS_ADDR) = 0;

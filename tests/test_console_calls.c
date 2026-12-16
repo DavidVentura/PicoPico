@@ -13,9 +13,15 @@ void gfx_flip(void) {
         }
     }
 }
-// what the tests hold on the hardware at the next read
+// what the tests hold on the hardware at the next read, after any scripted reads, one each
 static InputRead hardware;
-InputRead handle_input(void) { return hardware; }
+static const InputRead* scripted;
+static uint8_t scripted_left;
+InputRead handle_input(void) {
+    if (scripted_left == 0) return hardware;
+    scripted_left--;
+    return *scripted++;
+}
 
 // the defaults the compiler passes for missing arguments, from the same list it reads them from, where the count an
 // entry may take last has none
@@ -87,7 +93,7 @@ static void compare_buttons(void) {
     memset(buttons_frame, 0, sizeof(buttons_frame));
     buttons[0] = buttons[5] = buttons[6] = 1;
     buttons_frame[1] = 1;
-    assert(p8_btn_mask() == RT_INT(33).num.bits);
+    assert(p8_btn_mask() == RT_INT(97).num.bits);
     assert(p8_btnp_mask() == RT_INT(2).num.bits);
     assert(p8_btn_raw(RT_INT(6).num.bits, 0));
     assert(!p8_btnp_raw(RT_INT(6).num.bits, 0));
@@ -461,6 +467,65 @@ static void compare_poked_buttons(void) {
     assert(p8_btn_raw(0, RT_INT(1).num.bits) && !p8_btnp_raw(0, RT_INT(1).num.bits));
     input_poll();
     assert(!p8_btn_raw(0, RT_INT(1).num.bits) && !p8_btnp_raw(0, RT_INT(1).num.bits));
+    hardware = (InputRead){0};
+    input_poll();
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
+// pico-8 0.2.7 under a held pause key, with 0x5f30 poked: btn(6) and btnp(6) only on the frame it goes down, and
+// bit 6 in both masks and 0x5f4c then; an _update_buttons() within that frame keeps it held but not pressed
+static void compare_pause_button(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    hardware = (InputRead){0};
+    input_poll();
+    hardware.held[BTN_IDX_PAUSE] = true;
+    for (uint8_t f = 0; f < 20; f++) {
+        mem_write(0x5f30, 1);
+        input_poll();
+        pause_menu_poll();
+        const bool first = f == 0;
+        assert(p8_btn_raw(RT_INT(BTN_IDX_PAUSE).num.bits, 0) == first);
+        assert(p8_btnp_raw(RT_INT(BTN_IDX_PAUSE).num.bits, 0) == first);
+        assert(p8_btn_mask() == RT_INT(first ? 64 : 0).num.bits && p8_btnp_mask() == p8_btn_mask());
+        assert(mem_read(0x5f4c) == (first ? 64 : 0));
+        if (!first) continue;
+        p8__update_buttons(NULL, 0, NULL, 0);
+        assert(p8_btn_raw(RT_INT(BTN_IDX_PAUSE).num.bits, 0));
+        assert(!p8_btnp_raw(RT_INT(BTN_IDX_PAUSE).num.bits, 0));
+    }
+    hardware = (InputRead){0};
+    input_poll();
+    // a press the cart took clears 0x5f30, as pico-8 does, without opening the menu
+    hardware.held[BTN_IDX_PAUSE] = true;
+    mem_write(0x5f30, 1);
+    input_poll();
+    pause_menu_poll();
+    assert(mem_read(0x5f30) == 0);
+    hardware = (InputRead){0};
+    input_poll();
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
+// select opens the pause menu over a cart that keeps taking pause, and closes it again; the cart sees none of it
+static void check_system_menu(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    hardware = (InputRead){0};
+    input_poll();
+    const InputRead menu_frames[] = {{.system_menu = true}, {0}, {.system_menu = true}};
+    scripted = menu_frames;
+    scripted_left = sizeof(menu_frames) / sizeof(menu_frames[0]);
+    mem_write(0x5f30, 1);
+    hardware.system_menu = true;
+    input_poll();
+    assert(p8_btn_mask() == 0 && p8_btnp_mask() == 0);
+    pause_menu_poll();
+    // the menu ran its frames until select closed it
+    assert(scripted_left == 0);
+    assert(mem_read(0x5f30) == 1);
+    // held on, it doesn't open again
+    input_poll();
+    pause_menu_poll();
+    assert(p8_btn_mask() == 0 && p8_btnp_mask() == 0);
     hardware = (InputRead){0};
     input_poll();
     engine_reset_cart(MEMORY_CLEARED);
@@ -2011,6 +2076,8 @@ int main(void) {
     compare_btnp_repeat();
     compare_update_buttons();
     compare_poked_buttons();
+    compare_pause_button();
+    check_system_menu();
     compare_scoresub();
     compare_dpad_mouse();
     check_graphics_storage();

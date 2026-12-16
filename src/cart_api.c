@@ -53,11 +53,34 @@ void p8_peek4(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
     peek_values(out, nout, args, nargs, 4);
 }
 
-// poke, poke2 and poke4 write a value even when the call passes none, which reads 0 as nil does
-void p8_poke(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+static inline uint32_t poke_arg(const rt_value* args, uint16_t nargs, uint16_t i, uint8_t width) {
+    return width == 4 ? (uint32_t)rt_arg_num(args, nargs, i, __ZERO).bits : (uint32_t)rt_arg_int(args, nargs, i);
+}
+
+// poke, poke2 and poke4: each value `width` bytes, little-endian, from the address on, the values of a call written as
+// one block. They write a value even when the call passes none, which reads 0 as nil does.
+static void poke_args(const rt_value* args, uint16_t nargs, uint8_t width) {
     uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0);
-    if (nargs < 2) mem_write(a, 0);
-    for (uint16_t i = 1; i < nargs; i++) mem_write(a + i - 1, (uint8_t)rt_arg_int(args, nargs, i));
+    if (nargs <= 2) {
+        mem_write_value(a, poke_arg(args, nargs, 1, width), width);
+        return;
+    }
+    uint8_t bytes[256];
+    for (uint16_t arg = 1; arg < nargs;) {
+        uint16_t n = 0;
+        for (; arg < nargs && n < sizeof(bytes); arg++, n += width) {
+            uint32_t value = poke_arg(args, nargs, arg, width);
+            for (uint8_t b = 0; b < width; b++) bytes[n + b] = value >> (8 * b);
+        }
+        mem_write_block(a, bytes, n, memory_windows_now(), WINDOWS_AS_WRITTEN);
+        a = (uint16_t)(a + n);
+    }
+}
+
+void p8_poke(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    // a byte at a time is how carts unpack their data, many thousands of calls
+    if (nargs <= 2) mem_write((uint16_t)rt_arg_int(args, nargs, 0), (uint8_t)rt_arg_int(args, nargs, 1));
+    else poke_args(args, nargs, 1);
     ret_none(out, nout);
 }
 
@@ -66,33 +89,31 @@ void p8_poke_raw(int32_t addr, int32_t value) {
 }
 
 void p8_poke2(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0);
-    if (nargs < 2) {
-        mem_write(a, 0);
-        mem_write(a + 1, 0);
-    }
-    for (uint16_t i = 1; i < nargs; i++) {
-        uint16_t v = (uint16_t)rt_arg_int(args, nargs, i);
-        mem_write(a + (i - 1) * 2, v & 0xff);
-        mem_write(a + (i - 1) * 2 + 1, v >> 8);
-    }
+    poke_args(args, nargs, 2);
     ret_none(out, nout);
 }
 
-static void poke4_word(uint16_t a, uint32_t v) {
-    for (uint8_t b = 0; b < 4; b++) mem_write(a + b, (v >> (8 * b)) & 0xff);
-}
-
 void p8_poke4(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint16_t a = (uint16_t)rt_arg_int(args, nargs, 0);
-    if (nargs < 2) poke4_word(a, 0);
-    for (uint16_t i = 1; i < nargs; i++) poke4_word(a + (i - 1) * 4, (uint32_t)rt_arg_num(args, nargs, i, __ZERO).bits);
+    poke_args(args, nargs, 4);
     ret_none(out, nout);
 }
 
 void p8_poke4_words(int32_t addr, const int32_t* words, uint16_t count) {
     uint16_t a = (uint16_t)(addr >> 16);
-    for (uint16_t i = 0; i < count; i++) poke4_word(a + i * 4, (uint32_t)words[i]);
+    if (count == 1) {
+        mem_write_value(a, (uint32_t)words[0], 4);
+        return;
+    }
+    uint8_t bytes[256];
+    for (uint16_t done = 0; done < count;) {
+        uint16_t n = MIN(count - done, sizeof(bytes) / 4);
+        for (uint16_t i = 0; i < n; i++) {
+            for (uint8_t b = 0; b < 4; b++) bytes[i * 4 + b] = (uint32_t)words[done + i] >> (8 * b);
+        }
+        mem_write_block(a, bytes, n * 4, memory_windows_now(), WINDOWS_AS_WRITTEN);
+        a = (uint16_t)(a + n * 4);
+        done += n;
+    }
 }
 
 void p8_memcpy(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -1037,7 +1058,7 @@ void p8_serial(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
     uint8_t chunk[256];
     for (uint16_t left = length.i; left > 0;) {
         uint16_t n = MIN(left, sizeof(chunk));
-        mem_read_block(address, chunk, n);
+        mem_read_block(address, chunk, n, memory_windows_now());
         pcm_queue(chunk, n);
         address = (uint16_t)(address + n);
         left -= n;

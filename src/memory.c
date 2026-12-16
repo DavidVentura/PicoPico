@@ -82,18 +82,55 @@ static void map_layout_update(void) {
     map_layout = (MapLayout){.base = base, .width = width, .height = room / width, .own_rows = own ? 32 : 0};
 }
 
+// The hardware state pico-8 shows from 0x5f44: the random number generator's state, its high word then its low one,
+// each little-endian, and then a byte of held buttons for each of 8 players. The engine keeps the first player's in
+// buttons[]; a cart can poke the others' too, which btn() sees until the next frame's input.
+#define RNG_STATE 0x5f44
+#define BUTTON_STATES 0x5f4c
+#define PLAYER_COUNT 8
+
+// What each byte of the registers at 0x5f00-0x5fff is to the engine: memory like any other, or part of the state the
+// engine keeps in its own form or acts on when it's written
+typedef enum __attribute__((packed)) {
+    REGISTER_PLAIN,
+    REGISTER_DRAW_PALETTE,
+    REGISTER_SCREEN_PALETTE,
+    REGISTER_DRAW_STATE,
+    REGISTER_SCREEN_MODE,
+    REGISTER_HARDWARE,
+    REGISTER_SPRITES_ADDR,
+    REGISTER_SCREEN_ADDR,
+    REGISTER_MAP_LAYOUT,
+} RegisterKind;
+
 // The draw state pico-8 keeps at 0x5f20-0x5f3f, which the engine holds unpacked in drawstate. Clip is stored as
 // its corners, camera and the line's end as little-endian 16-bit numbers, and the fill pattern's fraction bits
 // (transparency, sprites, secondary palette) as bits 0-2 of 0x5f33.
-static bool draw_state_held(uint16_t addr) {
-    return (addr >= 0x5f20 && addr <= 0x5f23) || (addr >= 0x5f25 && addr <= 0x5f2b) ||
-           (addr >= 0x5f31 && addr <= 0x5f33) || (addr >= 0x5f3c && addr <= 0x5f3f);
+static const RegisterKind REGISTER_KINDS[0x100] = {
+    [0x00 ... 0x0f] = REGISTER_DRAW_PALETTE,
+    [0x10 ... 0x1f] = REGISTER_SCREEN_PALETTE,
+    [0x20 ... 0x23] = REGISTER_DRAW_STATE,
+    [0x25 ... 0x2b] = REGISTER_DRAW_STATE,
+    [0x2c] = REGISTER_SCREEN_MODE,
+    [0x31 ... 0x33] = REGISTER_DRAW_STATE,
+    [0x3c ... 0x3f] = REGISTER_DRAW_STATE,
+    [0x44 ... 0x4c] = REGISTER_HARDWARE,
+    [0x54] = REGISTER_SPRITES_ADDR,
+    [0x55] = REGISTER_SCREEN_ADDR,
+    [0x56 ... 0x57] = REGISTER_MAP_LAYOUT,
+};
+
+static RegisterKind register_kind(uint16_t addr) {
+    assert(addr >= 0x5f00 && addr < 0x6000);
+    return REGISTER_KINDS[addr - 0x5f00];
 }
 
 // A byte pico-8 keeps in plain memory, such as a register, for the engine reading or setting it as itself; peek
 // and poke are a cart's, and go through checks for every kind of memory that the engine knows it doesn't need.
 static inline uint8_t* ram_byte(uint16_t addr) {
-    assert(addr >= 0x4300 && addr < 0x6000 && !draw_state_held(addr));
+    assert(addr >= 0x4300 && addr < 0x6000);
+    assert(addr < 0x5f00 || register_kind(addr) == REGISTER_PLAIN || register_kind(addr) == REGISTER_SPRITES_ADDR ||
+           register_kind(addr) == REGISTER_SCREEN_ADDR || register_kind(addr) == REGISTER_MAP_LAYOUT);
     return &ram[addr - 0x4300];
 }
 
@@ -119,52 +156,43 @@ static uint8_t draw_state_read(uint16_t addr) {
     abort();
 }
 
-static void draw_state_write(uint16_t addr, uint8_t value) {
+// A run of the draw state's registers from addr, with the clip rectangle and the fill pattern made once from all
+// of it rather than from each byte
+static void draw_state_write(uint16_t addr, const uint8_t* bytes, uint16_t len) {
+    uint8_t corners[4];
+    memcpy(corners, drawstate.clip_corners, sizeof(corners));
     uint16_t pattern = drawstate.fill_pattern;
     uint16_t fraction = (uint16_t)drawstate.fill_value;
-    switch (addr) {
-        case 0x5f20: case 0x5f21: case 0x5f22: case 0x5f23: {
-            uint8_t corners[4];
-            memcpy(corners, drawstate.clip_corners, sizeof(corners));
-            corners[addr - 0x5f20] = value;
-            clip_set(corners[0], corners[1], corners[2], corners[3]);
-            break;
+    for (uint16_t i = 0; i < len; i++) {
+        uint16_t at = addr + i;
+        uint8_t value = bytes[i];
+        switch (at) {
+            case 0x5f20: case 0x5f21: case 0x5f22: case 0x5f23: corners[at - 0x5f20] = value; break;
+            case 0x5f25: drawstate.pen_color = value & 0x0f; drawstate.fill_secondary = value >> 4; break;
+            case 0x5f26: drawstate.cursor_x = value; break;
+            case 0x5f27: drawstate.cursor_y = value; break;
+            case 0x5f28: drawstate.camera_x = (int16_t)(((uint16_t)drawstate.camera_x & 0xff00) | value); break;
+            case 0x5f29: drawstate.camera_x = (int16_t)(((uint16_t)drawstate.camera_x & 0x00ff) | value << 8); break;
+            case 0x5f2a: drawstate.camera_y = (int16_t)(((uint16_t)drawstate.camera_y & 0xff00) | value); break;
+            case 0x5f2b: drawstate.camera_y = (int16_t)(((uint16_t)drawstate.camera_y & 0x00ff) | value << 8); break;
+            case 0x5f31: pattern = (pattern & 0xff00) | value; break;
+            case 0x5f32: pattern = (pattern & 0x00ff) | value << 8; break;
+            case 0x5f33: fraction = (value & 1) << 15 | (value & 2) << 13 | (value & 4) << 11; break;
+            case 0x5f3c: drawstate.line_x = (drawstate.line_x & 0xff00) | value; break;
+            case 0x5f3d: drawstate.line_x = (drawstate.line_x & 0x00ff) | value << 8; break;
+            case 0x5f3e: drawstate.line_y = (drawstate.line_y & 0xff00) | value; break;
+            case 0x5f3f: drawstate.line_y = (drawstate.line_y & 0x00ff) | value << 8; break;
+            default: abort();
         }
-        case 0x5f25: drawstate.pen_color = value & 0x0f; drawstate.fill_secondary = value >> 4; break;
-        case 0x5f26: drawstate.cursor_x = value; break;
-        case 0x5f27: drawstate.cursor_y = value; break;
-        case 0x5f28: drawstate.camera_x = (int16_t)(((uint16_t)drawstate.camera_x & 0xff00) | value); break;
-        case 0x5f29: drawstate.camera_x = (int16_t)(((uint16_t)drawstate.camera_x & 0x00ff) | value << 8); break;
-        case 0x5f2a: drawstate.camera_y = (int16_t)(((uint16_t)drawstate.camera_y & 0xff00) | value); break;
-        case 0x5f2b: drawstate.camera_y = (int16_t)(((uint16_t)drawstate.camera_y & 0x00ff) | value << 8); break;
-        case 0x5f31: pattern = (pattern & 0xff00) | value; break;
-        case 0x5f32: pattern = (pattern & 0x00ff) | value << 8; break;
-        case 0x5f33: fraction = (value & 1) << 15 | (value & 2) << 13 | (value & 4) << 11; break;
-        case 0x5f3c: drawstate.line_x = (drawstate.line_x & 0xff00) | value; break;
-        case 0x5f3d: drawstate.line_x = (drawstate.line_x & 0x00ff) | value << 8; break;
-        case 0x5f3e: drawstate.line_y = (drawstate.line_y & 0xff00) | value; break;
-        case 0x5f3f: drawstate.line_y = (drawstate.line_y & 0x00ff) | value << 8; break;
-        default: abort();
     }
+    clip_set(corners[0], corners[1], corners[2], corners[3]);
     // the fill pattern is kept as fillp's argument too, which fillp() hands back
     drawstate.fill_pattern = pattern;
     drawstate.fill_value = (int32_t)((uint32_t)pattern << 16 | fraction);
     drawstate.fill_transparent = (fraction & 0x8000) != 0;
 }
 
-// The hardware state pico-8 shows from 0x5f44: the random number generator's state, its high word then its low one,
-// each little-endian, and then a byte of held buttons for each of 8 players. The engine keeps the first player's in
-// buttons[]; a cart can poke the others' too, which btn() sees until the next frame's input.
-#define RNG_STATE 0x5f44
-#define BUTTON_STATES 0x5f4c
-#define PLAYER_COUNT 8
-
-static bool hardware_held(uint16_t addr) {
-    return addr >= RNG_STATE && addr < BUTTON_STATES + PLAYER_COUNT;
-}
-
 static uint8_t hardware_read(uint16_t addr) {
-    if (addr >= BUTTON_STATES + 1) return ram[addr - 0x4300];
     if (addr == BUTTON_STATES) {
         uint8_t held = 0;
         for (uint8_t i = 0; i < BUTTON_COUNT; i++) held |= (buttons[i] ? 1 : 0) << i;
@@ -175,21 +203,89 @@ static uint8_t hardware_read(uint16_t addr) {
     return (i < 4 ? rng.hi >> (8 * i) : rng.lo >> (8 * (i - 4))) & 0xff;
 }
 
-static void hardware_write(uint16_t addr, uint8_t value) {
-    if (addr >= BUTTON_STATES + 1) {
-        ram[addr - 0x4300] = value;
-        return;
-    }
-    if (addr == BUTTON_STATES) {
-        for (uint8_t i = 0; i < BUTTON_COUNT; i++) buttons[i] = value >> i & 1;
-        return;
-    }
+static void hardware_write(uint16_t addr, const uint8_t* bytes, uint16_t len) {
     rt_rng rng = rt_rng_state();
-    uint8_t i = addr - RNG_STATE;
-    uint32_t* word = i < 4 ? &rng.hi : &rng.lo;
-    uint8_t shift = 8 * (i % 4);
-    *word = (*word & ~(0xffu << shift)) | (uint32_t)value << shift;
+    for (uint16_t n = 0; n < len; n++) {
+        uint16_t at = addr + n;
+        if (at == BUTTON_STATES) {
+            for (uint8_t i = 0; i < BUTTON_COUNT; i++) buttons[i] = bytes[n] >> i & 1;
+            continue;
+        }
+        uint8_t i = at - RNG_STATE;
+        uint32_t* word = i < 4 ? &rng.hi : &rng.lo;
+        uint8_t shift = 8 * (i % 4);
+        *word = (*word & ~(0xffu << shift)) | (uint32_t)bytes[n] << shift;
+    }
     rt_rng_state_set(rng);
+}
+
+static uint8_t register_read(uint16_t addr) {
+    switch (register_kind(addr)) {
+        case REGISTER_PLAIN:
+        case REGISTER_SPRITES_ADDR:
+        case REGISTER_SCREEN_ADDR:
+        case REGISTER_MAP_LAYOUT: return ram[addr - 0x4300];
+        // the palettes and screen mode are part of the drawing state, which the pause menu sets aside
+        case REGISTER_DRAW_PALETTE: {
+            uint8_t c = addr - DRAW_PALETTE;
+            return pal_map[c] | (drawstate.transparent[c] ? 0x10 : 0);
+        }
+        case REGISTER_SCREEN_PALETTE: return screen_palette[addr - SCREEN_PALETTE];
+        case REGISTER_SCREEN_MODE: return drawstate.screen_mode;
+        case REGISTER_DRAW_STATE: return draw_state_read(addr);
+        case REGISTER_HARDWARE: return hardware_read(addr);
+    }
+    abort();
+}
+
+// A run of registers of one kind from addr, written at once, with what the engine makes from them made once
+static void register_run_write(RegisterKind kind, uint16_t addr, const uint8_t* bytes, uint16_t len) {
+    switch (kind) {
+        case REGISTER_PLAIN: memcpy(&ram[addr - 0x4300], bytes, len); return;
+        // a draw palette entry is the color drawn instead, with 0x10 set for a color palt makes transparent
+        case REGISTER_DRAW_PALETTE:
+            for (uint16_t i = 0; i < len; i++) {
+                uint8_t c = addr - DRAW_PALETTE + i;
+                pal_map[c] = bytes[i] & 0x0f;
+                drawstate.transparent[c] = (bytes[i] & 0x10) != 0;
+            }
+            draw_colors_changes++;
+            return;
+        case REGISTER_SCREEN_PALETTE:
+            for (uint16_t i = 0; i < len; i++) screen_color_set(addr - SCREEN_PALETTE + i, bytes[i]);
+            return;
+        case REGISTER_SCREEN_MODE: drawstate.screen_mode = bytes[len - 1]; return;
+        case REGISTER_DRAW_STATE: draw_state_write(addr, bytes, len); return;
+        case REGISTER_HARDWARE: hardware_write(addr, bytes, len); return;
+        case REGISTER_SPRITES_ADDR:
+            ram[addr - 0x4300] = bytes[len - 1];
+            gfx_window_update();
+            return;
+        case REGISTER_SCREEN_ADDR:
+            ram[addr - 0x4300] = bytes[len - 1];
+            set_draw_target(bytes[len - 1]);
+            return;
+        case REGISTER_MAP_LAYOUT:
+            memcpy(&ram[addr - 0x4300], bytes, len);
+            map_layout_update();
+            return;
+    }
+    abort();
+}
+
+// Writes len bytes from dst on within the registers as that many pokes would, a run of one kind at a time: copying
+// a palette in, as carts do every few rows to shade what they draw, costs a pass over it rather than a poke a byte.
+static void registers_write(uint16_t dst, const uint8_t* bytes, uint16_t len) {
+    assert(dst >= 0x5f00 && dst + len <= 0x6000);
+    uint16_t at = dst - 0x5f00, end = at + len;
+    while (at < end) {
+        RegisterKind kind = REGISTER_KINDS[at];
+        uint16_t run_end = at + 1;
+        while (run_end < end && REGISTER_KINDS[run_end] == kind) run_end++;
+        register_run_write(kind, 0x5f00 + at, bytes, run_end - at);
+        bytes += run_end - at;
+        at = run_end;
+    }
 }
 
 static CACHE_PROOF uint8_t mem_read(uint16_t addr) {
@@ -215,23 +311,8 @@ static CACHE_PROOF uint8_t mem_read(uint16_t addr) {
     if (addr < SOUND_START + SOUND_SIZE) {
         return sound_mem[addr - SOUND_START];
     }
-    // the palettes and screen mode are part of the drawing state, which the pause menu sets aside
-    if (addr >= DRAW_PALETTE && addr < DRAW_PALETTE + 16) {
-        uint8_t c = addr - DRAW_PALETTE;
-        return pal_map[c] | (drawstate.transparent[c] ? 0x10 : 0);
-    }
-    if (addr >= SCREEN_PALETTE && addr < SCREEN_PALETTE + 16) return screen_palette[addr - SCREEN_PALETTE];
-    if (addr == SCREEN_MODE_REGISTER) return drawstate.screen_mode;
-    if (draw_state_held(addr)) return draw_state_read(addr);
-    if (hardware_held(addr)) return hardware_read(addr);
-    if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {
-        return ram[addr - 0x4300];
-    }
-    if (addr >= UPPER_RAM_START) {
-        return upper_ram[addr - UPPER_RAM_START];
-    }
-    // the draw-state registers aren't emulated
-    return 0;
+    if (addr < 0x6000) return register_read(addr);
+    return upper_ram[addr - UPPER_RAM_START];
 }
 
 static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
@@ -268,84 +349,93 @@ static CACHE_PROOF void mem_write(uint16_t addr, uint8_t value) {
         sound_write(addr - SOUND_START, &value, 1);
         return;
     }
-    // a draw palette entry is the color drawn instead, with 0x10 set for a color palt makes transparent
-    if (addr >= DRAW_PALETTE && addr < DRAW_PALETTE + 16) {
-        uint8_t c = addr - DRAW_PALETTE;
-        pal_map[c] = value & 0x0f;
-        drawstate.transparent[c] = (value & 0x10) != 0;
-        draw_colors_changes++;
-        return;
-    }
-    if (addr >= SCREEN_PALETTE && addr < SCREEN_PALETTE + 16) {
-        screen_color_set(addr - SCREEN_PALETTE, value);
-        return;
-    }
-    if (addr == SCREEN_MODE_REGISTER) {
-        drawstate.screen_mode = value;
-        return;
-    }
-    if (draw_state_held(addr)) {
-        draw_state_write(addr, value);
-        return;
-    }
-    if (hardware_held(addr)) {
-        hardware_write(addr, value);
-        return;
-    }
-    if (addr >= 0x4300 && addr < 0x4300 + sizeof(ram)) {
+    if (addr < DRAW_PALETTE) {
         ram[addr - 0x4300] = value;
-        if (addr >= CARTDATA_ADDR && addr < CARTDATA_ADDR + CARTDATA_SIZE) cartdata_touch();
-        if (addr == GFX_ADDR_REGISTER) gfx_window_update();
-        if (addr == SCREEN_ADDR_REGISTER) set_draw_target(value);
-        if (addr == MAP_ADDR_REGISTER || addr == MAP_WIDTH_REGISTER) map_layout_update();
+        cartdata_touch();
         return;
     }
-    if (addr >= UPPER_RAM_START) {
-        upper_ram[addr - UPPER_RAM_START] = value;
+    if (addr < 0x6000) {
+        register_run_write(register_kind(addr), addr, &value, 1);
         return;
     }
-    // writes to unemulated memory (the draw-state registers) have no effect
+    upper_ram[addr - UPPER_RAM_START] = value;
+}
+
+// Where the sprite sheet's 8KB at 0x0000 and the screen's at 0x6000 reach: another 8KB block, or NULL for the sprite
+// sheet itself, which is read and written in whichever form the engine keeps it at the time
+typedef struct {
+    uint8_t* sprites;
+    uint8_t* screen;
+} MemoryWindows;
+
+static MemoryWindows memory_windows_now(void) {
+    // gfx_window and draw_target are sheet_drawn while drawing goes into the sheet, and gfx_window is NULL, as
+    // sheet_drawn is, while it doesn't
+    return (MemoryWindows){.sprites = gfx_window == sheet_drawn ? NULL : gfx_window,
+                           .screen = draw_target == sheet_drawn ? NULL : draw_target};
+}
+
+// Whether the bytes of a block write past the registers go where the block itself just moved the windows, as
+// pico-8's poke and reload do, or where they were as the write began, as its memcpy and memset do
+typedef enum { WINDOWS_AS_WRITTEN, WINDOWS_AT_START } WindowsFollow;
+
+static void sheet_read_block(uint16_t at, uint8_t* bytes, uint16_t len) {
+    if (sheet_drawn != NULL) {
+        memcpy(bytes, &sheet_drawn[at], len);
+        return;
+    }
+    for (uint16_t i = 0; i < len; i++) {
+        const uint8_t* pixels = &graphics.game.sprite_data[(at + i) * 2];
+        bytes[i] = pixels[0] | pixels[1] << 4;
+    }
+}
+
+static void sheet_write_block(uint16_t at, const uint8_t* bytes, uint16_t len) {
+    if (sheet_drawn != NULL) {
+        memcpy(&sheet_drawn[at], bytes, len);
+        return;
+    }
+    for (uint16_t i = 0; i < len; i++) {
+        graphics.game.sprite_data[(at + i) * 2] = bytes[i] & 0x0f;
+        graphics.game.sprite_data[(at + i) * 2 + 1] = bytes[i] >> 4;
+    }
 }
 
 // Where the run of memory holding addr ends, among the ranges the block reads and writes treat alike: the sprite
-// sheet, the map, the flags, the sound, general RAM, cart data and the registers, the screen, upper RAM.
+// sheet, the map, the flags, the sound, general RAM, cart data, the registers, the screen, upper RAM.
 static uint32_t block_region_end(uint16_t addr) {
     return addr < 0x2000                     ? 0x2000
            : addr < 0x3000                   ? 0x3000
            : addr < 0x3100                   ? 0x3100
            : addr < SOUND_START + SOUND_SIZE ? SOUND_START + SOUND_SIZE
            : addr < CARTDATA_ADDR            ? CARTDATA_ADDR
+           : addr < DRAW_PALETTE             ? DRAW_PALETTE
            : addr < 0x6000                   ? 0x6000
            : addr < UPPER_RAM_START          ? UPPER_RAM_START
                                              : 0x10000;
 }
 
-// Reads len bytes of memory from src as that many peeks would, wrapping past 0xffff, with each range the engine
-// keeps as plain bytes copied whole.
-static void mem_read_block(uint16_t src, uint8_t* bytes, uint16_t len) {
+// Reads len bytes of memory from src as that many peeks would with the windows given, wrapping past 0xffff, with
+// each range the engine keeps as plain bytes copied whole.
+static void mem_read_block(uint16_t src, uint8_t* bytes, uint16_t len, MemoryWindows windows) {
     while (len > 0) {
         uint16_t n = (uint16_t)MIN((uint32_t)len, block_region_end(src) - src);
-        const uint8_t* window = src < 0x2000 ? gfx_window : NULL;
-        if (window != NULL) {
-            memcpy(bytes, &window[src], n);
-        } else if (src < 0x2000) {
-            for (uint16_t i = 0; i < n; i++) {
-                const uint8_t* pixels = &graphics.game.sprite_data[(src + i) * 2];
-                bytes[i] = pixels[0] | pixels[1] << 4;
-            }
+        if (src < 0x2000) {
+            if (windows.sprites != NULL) memcpy(bytes, &windows.sprites[src], n);
+            else sheet_read_block(src, bytes, n);
         } else if (src < 0x3000) {
             memcpy(bytes, &map_data[src - 0x2000], n);
         } else if (src < 0x3100) {
             memcpy(bytes, &graphics.game.flags[src - 0x3000], n);
         } else if (src < SOUND_START + SOUND_SIZE) {
             sound_read(src - SOUND_START, bytes, n);
-        } else if (src < CARTDATA_ADDR) {
+        } else if (src < DRAW_PALETTE) {
             memcpy(bytes, &ram[src - 0x4300], n);
         } else if (src < 0x6000) {
-            // the registers are read from the engine's state, a byte at a time
-            for (uint16_t i = 0; i < n; i++) bytes[i] = mem_read(src + i);
+            for (uint16_t i = 0; i < n; i++) bytes[i] = register_read(src + i);
         } else if (src < UPPER_RAM_START) {
-            memcpy(bytes, &draw_target[src - 0x6000], n);
+            if (windows.screen != NULL) memcpy(bytes, &windows.screen[src - 0x6000], n);
+            else sheet_read_block(src - 0x6000, bytes, n);
         } else {
             memcpy(bytes, &upper_ram[src - UPPER_RAM_START], n);
         }
@@ -355,19 +445,15 @@ static void mem_read_block(uint16_t src, uint8_t* bytes, uint16_t len) {
     }
 }
 
-// Writes len bytes to memory at dst as that many pokes would, wrapping past 0xffff, with each range the engine
-// keeps as plain bytes copied whole.
-static void mem_write_block(uint16_t dst, const uint8_t* bytes, uint16_t len) {
+// Writes len bytes to memory at dst as that many pokes would with the windows given, wrapping past 0xffff, with
+// each range the engine keeps as plain bytes copied whole.
+static void mem_write_block(uint16_t dst, const uint8_t* bytes, uint16_t len, MemoryWindows windows,
+                            WindowsFollow follow) {
     while (len > 0) {
         uint16_t n = (uint16_t)MIN((uint32_t)len, block_region_end(dst) - dst);
-        uint8_t* window = dst < 0x2000 ? gfx_window : NULL;
-        if (window != NULL) {
-            memcpy(&window[dst], bytes, n);
-        } else if (dst < 0x2000) {
-            for (uint16_t i = 0; i < n; i++) {
-                graphics.game.sprite_data[(dst + i) * 2] = bytes[i] & 0x0f;
-                graphics.game.sprite_data[(dst + i) * 2 + 1] = bytes[i] >> 4;
-            }
+        if (dst < 0x2000) {
+            if (windows.sprites != NULL) memcpy(&windows.sprites[dst], bytes, n);
+            else sheet_write_block(dst, bytes, n);
         } else if (dst < 0x3000) {
             memcpy(&map_data[dst - 0x2000], bytes, n);
         } else if (dst < 0x3100) {
@@ -376,11 +462,15 @@ static void mem_write_block(uint16_t dst, const uint8_t* bytes, uint16_t len) {
             sound_write(dst - SOUND_START, bytes, n);
         } else if (dst < CARTDATA_ADDR) {
             memcpy(&ram[dst - 0x4300], bytes, n);
+        } else if (dst < DRAW_PALETTE) {
+            memcpy(&ram[dst - 0x4300], bytes, n);
+            cartdata_touch();
         } else if (dst < 0x6000) {
-            // cart data and the registers act on what's written, a byte at a time
-            for (uint16_t i = 0; i < n; i++) mem_write(dst + i, bytes[i]);
+            registers_write(dst, bytes, n);
+            if (follow == WINDOWS_AS_WRITTEN) windows = memory_windows_now();
         } else if (dst < UPPER_RAM_START) {
-            memcpy(&draw_target[dst - 0x6000], bytes, n);
+            if (windows.screen != NULL) memcpy(&windows.screen[dst - 0x6000], bytes, n);
+            else sheet_write_block(dst - 0x6000, bytes, n);
         } else {
             memcpy(&upper_ram[dst - UPPER_RAM_START], bytes, n);
         }
@@ -390,29 +480,69 @@ static void mem_write_block(uint16_t dst, const uint8_t* bytes, uint16_t len) {
     }
 }
 
+// The bytes from addr on that the engine keeps in memory as they are, all width of them, NULL where any is kept
+// otherwise or acted on when written
+static uint8_t* plain_bytes(uint16_t addr, uint8_t width) {
+    uint32_t end = (uint32_t)addr + width;
+    if (addr >= 0x6000 && end <= UPPER_RAM_START) return &draw_target[addr - 0x6000];
+    if (addr >= 0x4300 && end <= CARTDATA_ADDR) return &ram[addr - 0x4300];
+    if (addr >= UPPER_RAM_START && end <= 0x10000) return &upper_ram[addr - UPPER_RAM_START];
+    if (addr < DRAW_PALETTE || end > 0x6000) return NULL;
+    for (uint8_t i = 0; i < width; i++) {
+        if (register_kind(addr + i) != REGISTER_PLAIN) return NULL;
+    }
+    return &ram[addr - 0x4300];
+}
+
+// A value of width bytes, little-endian, at addr, as poke, poke2 or poke4 writes it: stored directly where all of it
+// lands in plain memory, as poke4 does into a register like tline's wrap or into the screen
+static void mem_write_value(uint16_t addr, uint32_t value, uint8_t width) {
+    assert(width == 1 || width == 2 || width == 4);
+    uint8_t bytes[4];
+    for (uint8_t b = 0; b < width; b++) bytes[b] = value >> (8 * b);
+    uint8_t* plain = plain_bytes(addr, width);
+    if (plain != NULL) {
+        memcpy(plain, bytes, width);
+        return;
+    }
+    mem_write_block(addr, bytes, width, memory_windows_now(), WINDOWS_AS_WRITTEN);
+}
+
 // memcpy(): overlapping ranges get memmove's result, as each chunk is read before any write reaches its bytes.
 // The copy runs from the end back when the destination starts inside the source, wrapping past 0xffff as the
 // addresses do, and from the start otherwise; a length int16_t holds is too short to overlap both ways.
 #define MOVE_CHUNK 256
 static void mem_move(uint16_t dst, uint16_t src, int16_t len) {
     assert(len >= 0);
+    // pico-8 reads and writes the whole copy through the windows as they are when it starts, even once the copy has
+    // written the registers that move them
+    MemoryWindows windows = memory_windows_now();
+    // general RAM is kept as it is and no write moves it, so a copy from it that doesn't overlap its destination,
+    // like a palette swap, is written straight from it
+    bool from_ram = src >= 0x4300 && src + len <= CARTDATA_ADDR;
+    bool apart = (uint16_t)(dst - src) >= (uint16_t)len && (uint16_t)(src - dst) >= (uint16_t)len;
+    if (from_ram && apart) {
+        mem_write_block(dst, &ram[src - 0x4300], len, windows, WINDOWS_AT_START);
+        return;
+    }
     uint8_t chunk[MOVE_CHUNK];
     bool backwards = (uint16_t)(dst - src) < (uint16_t)len;
     for (uint16_t done = 0; done < (uint16_t)len;) {
         uint16_t n = MIN((uint16_t)len - done, MOVE_CHUNK);
         uint16_t at = backwards ? (uint16_t)len - done - n : done;
-        mem_read_block((uint16_t)(src + at), chunk, n);
-        mem_write_block((uint16_t)(dst + at), chunk, n);
+        mem_read_block((uint16_t)(src + at), chunk, n, windows);
+        mem_write_block((uint16_t)(dst + at), chunk, n, windows, WINDOWS_AT_START);
         done += n;
     }
 }
 
 static void mem_fill(uint16_t dst, uint8_t value, uint16_t len) {
+    MemoryWindows windows = memory_windows_now();
     uint8_t run[256];
     memset(run, value, sizeof(run));
     while (len > 0) {
         uint16_t n = MIN(len, sizeof(run));
-        mem_write_block(dst, run, n);
+        mem_write_block(dst, run, n, windows, WINDOWS_AT_START);
         dst = (uint16_t)(dst + n);
         len -= n;
     }
@@ -446,7 +576,7 @@ static void rom_fill(const GameCart* cart, uint8_t* rom, uint16_t src, uint16_t 
 
 static void rom_load(const GameCart* cart) {
     rom_fill(cart, loaded_rom, 0, ROM_SIZE);
-    mem_write_block(0, loaded_rom, ROM_SIZE);
+    mem_write_block(0, loaded_rom, ROM_SIZE, memory_windows_now(), WINDOWS_AS_WRITTEN);
 }
 
 // Copies a cart's own bytes from src, below 0x4300, to memory at dst, as reload() does. Another cart's bytes come
@@ -454,12 +584,12 @@ static void rom_load(const GameCart* cart) {
 static void rom_copy(const GameCart* cart, uint16_t dst, uint16_t src, uint16_t len) {
     assert(src + len <= ROM_SIZE);
     if (cart == loaded_cart) {
-        mem_write_block(dst, &loaded_rom[src], len);
+        mem_write_block(dst, &loaded_rom[src], len, memory_windows_now(), WINDOWS_AS_WRITTEN);
         return;
     }
     uint8_t* rom = malloc(ROM_SIZE);
     assert(rom != NULL);
     rom_fill(cart, rom, src, len);
-    mem_write_block(dst, &rom[src], len);
+    mem_write_block(dst, &rom[src], len, memory_windows_now(), WINDOWS_AS_WRITTEN);
     free(rom);
 }

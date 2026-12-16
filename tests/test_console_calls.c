@@ -680,6 +680,170 @@ static void check_overlapping_copies(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
+// What a write to the registers at 0x5e00-0x5fff leaves: memory as peek reads it and the engine's state made from it
+typedef struct {
+    uint8_t memory[0x200];
+    DrawState_t draw;
+    color_t shown[16];
+    MapLayout map;
+    const uint8_t* sprites;
+    const uint8_t* screen;
+    uint8_t draw_colors[16];
+    rt_rng rng;
+    bool buttons[BUTTON_COUNT];
+} RegisterState;
+
+static void register_state(RegisterState* state) {
+    memset(state, 0, sizeof(*state));
+    for (uint16_t i = 0; i < sizeof(state->memory); i++) state->memory[i] = mem_read(0x5e00 + i);
+    state->draw = drawstate;
+    memcpy(state->shown, palette, sizeof(state->shown));
+    state->map = map_layout;
+    state->sprites = gfx_window;
+    state->screen = draw_target;
+    memcpy(state->draw_colors, draw_colors(), sizeof(state->draw_colors));
+    state->rng = rt_rng_state();
+    memcpy(state->buttons, buttons, sizeof(state->buttons));
+}
+
+typedef enum { BLOCK_COPY, BLOCK_SET, BLOCK_POKE, BLOCK_POKE2, BLOCK_POKE4, BLOCK_POKE4_WORDS } BlockWrite;
+
+typedef struct {
+    BlockWrite kind;
+    uint16_t dst;
+    uint16_t src;
+    uint16_t len;
+    uint32_t values[16];
+} RegisterBlock;
+
+static uint8_t block_width(BlockWrite kind) {
+    return kind == BLOCK_POKE2 ? 2 : kind == BLOCK_POKE4 || kind == BLOCK_POKE4_WORDS ? 4 : 1;
+}
+
+// the bytes the block writes, little-endian values for the pokes, read before any of them is written
+static void block_bytes(const RegisterBlock* block, uint8_t* bytes) {
+    uint8_t width = block_width(block->kind);
+    for (uint16_t i = 0; i < block->len; i++) {
+        switch (block->kind) {
+            case BLOCK_COPY: bytes[i] = mem_read(block->src + i); break;
+            case BLOCK_SET: bytes[i] = block->values[0]; break;
+            default: bytes[i] = block->values[i / width] >> (8 * (i % width)); break;
+        }
+    }
+}
+
+static void block_write(const RegisterBlock* block) {
+    if (block->kind == BLOCK_COPY) {
+        rt_value copy[] = {RT_INT(block->dst), RT_INT(block->src), RT_INT(block->len)};
+        p8_memcpy(NULL, 0, copy, 3);
+        return;
+    }
+    if (block->kind == BLOCK_SET) {
+        rt_value set[] = {RT_INT(block->dst), RT_INT(block->values[0]), RT_INT(block->len)};
+        p8_memset(NULL, 0, set, 3);
+        return;
+    }
+    uint8_t width = block_width(block->kind);
+    uint16_t count = block->len / width;
+    assert(count <= 16);
+    if (block->kind == BLOCK_POKE4_WORDS) {
+        p8_poke4_words(RT_INT(block->dst).num.bits, (const int32_t*)block->values, count);
+        return;
+    }
+    rt_value args[17] = {RT_INT(block->dst)};
+    for (uint16_t i = 0; i < count; i++) {
+        args[1 + i] = width == 4 ? RT_NUM_BITS(block->values[i]) : RT_INT((int16_t)block->values[i]);
+    }
+    void (*poke)(rt_value*, uint8_t, const rt_value*, uint16_t) =
+        width == 4 ? p8_poke4 : width == 2 ? p8_poke2 : p8_poke;
+    poke(NULL, 0, args, 1 + count);
+}
+
+// memcpy, memset and the pokes into the registers, at any place and length, plain registers and ones the engine
+// keeps in its own form or acts on alike, leave what as many single-byte pokes of the same bytes would
+#define REGISTER_BLOCKS 600
+static void check_register_blocks(void) {
+    static RegisterBlock blocks[REGISTER_BLOCKS];
+    static RegisterState after[REGISTER_BLOCKS];
+    for (uint16_t n = 0; n < REGISTER_BLOCKS; n++) {
+        RegisterBlock* block = &blocks[n];
+        block->kind = rand() % 6;
+        uint8_t width = block_width(block->kind);
+        uint16_t most = block->kind == BLOCK_COPY || block->kind == BLOCK_SET ? 0x120 : 16 * width;
+        block->dst = 0x5e00 + rand() % 0x200;
+        block->len = MIN(rand() % most + 1, 0x6000 - block->dst) / width * width;
+        if (block->len == 0) block->len = width, block->dst = 0x6000 - width;
+        // from general RAM, which is copied from directly, or from the registers, overlapping the destination
+        block->src = rand() % 2 ? 0x4300 + rand() % 0x1a00 : 0x5e00 + rand() % (0x200 - block->len + 1);
+        for (uint8_t i = 0; i < 16; i++) block->values[i] = (uint32_t)rand() << 16 ^ (uint32_t)rand();
+    }
+    for (uint8_t pass = 0; pass < 2; pass++) {
+        engine_reset_cart(MEMORY_CLEARED);
+        // the generator's state and the held buttons outlast a cart's start
+        rt_rng_state_set((rt_rng){.hi = 1, .lo = 2});
+        memset(buttons, 0, sizeof(buttons));
+        srand(7);
+        for (uint16_t i = 0x4300; i < 0x5d00; i++) mem_write(i, rand());
+        for (uint16_t n = 0; n < REGISTER_BLOCKS; n++) {
+            if (pass == 0) {
+                block_write(&blocks[n]);
+                register_state(&after[n]);
+                continue;
+            }
+            uint8_t bytes[0x200];
+            block_bytes(&blocks[n], bytes);
+            for (uint16_t i = 0; i < blocks[n].len; i++) mem_write(blocks[n].dst + i, bytes[i]);
+            RegisterState state;
+            register_state(&state);
+            assert(memcmp(&state, &after[n], sizeof(state)) == 0);
+        }
+    }
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
+// a palette copied in from RAM, as 3d carts do to shade each row, is made into the colors sprites draw with once
+static void check_palette_copy(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    for (uint8_t c = 0; c < 16; c++) mem_write(0x4300 + c, 15 - c | (c == 3 ? 0x10 : 0));
+    uint32_t changes = draw_colors_changes;
+    rt_value args[] = {RT_INT(0x5f00), RT_INT(0x4300), RT_INT(16)};
+    p8_memcpy(NULL, 0, args, 3);
+    assert(draw_colors_changes == changes + 1);
+    for (uint8_t c = 0; c < 16; c++) assert(mem_read(0x5f00 + c) == (15 - c | (c == 3 ? 0x10 : 0)));
+    assert(draw_colors()[0] == 15 && draw_colors()[3] == SPRITE_TRANSPARENT);
+    // tline's wrap and offset are plain registers, which poke4 sets in one store
+    int32_t wrap = 0x0201 << 16 | 0x0403;
+    p8_poke4_words(RT_INT(TLINE_WRAP).num.bits, &wrap, 1);
+    assert(mem_read(TLINE_WRAP) == 0x03 && mem_read(TLINE_WRAP + 1) == 0x04 && mem_read(TLINE_OFFSET + 1) == 0x02);
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
+// memcpy and memset go through the sprite sheet's and the screen's windows as they are when they start, even after
+// writing the registers that move them, while poke moves them for the values after, as pico-8 does
+static void check_windows_during_blocks(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    memset(&upper_ram[0], 0x22, 0x200);
+    rt_value fill[] = {RT_INT(0), RT_INT(0x11), RT_INT(0x200)};
+    p8_memset(NULL, 0, fill, 3);
+    rt_value places[] = {RT_INT(0), RT_INT(0x80), RT_INT(0xa0), RT_INT(0x20), RT_INT(0x80)};
+    p8_poke(NULL, 0, places, 5);
+    // 0x5f54 then moves the sheet's window to 0x8000 and 0x5f55 the screen to 0xa000, partway through the copy
+    rt_value copy[] = {RT_INT(0x5f54), RT_INT(0), RT_INT(0x1b0)};
+    p8_memcpy(NULL, 0, copy, 3);
+    assert(mem_read(0x5f54) == 0x80 && mem_read(0x5f55) == 0xa0);
+    assert(frontbuffer[0] == 0x11 && frontbuffer[0xff] == 0x11 && upper_ram[0xa000 - UPPER_RAM_START] == 0);
+    engine_reset_cart(MEMORY_CLEARED);
+    rt_value set[] = {RT_INT(0x5f55), RT_INT(0xa0), RT_INT(0xb0)};
+    p8_memset(NULL, 0, set, 3);
+    assert(mem_read(0x5f55) == 0xa0 && frontbuffer[0] == 0xa0 && upper_ram[0xa000 - UPPER_RAM_START] == 0);
+    engine_reset_cart(MEMORY_CLEARED);
+    rt_value pokes[0xb1] = {RT_INT(0x5f55), RT_INT(0xa0), RT_INT(0x20), RT_INT(0x80)};
+    for (uint16_t i = 4; i < 0xb1; i++) pokes[i] = RT_INT(0x33);
+    p8_poke(NULL, 0, pokes, 0xb1);
+    assert(mem_read(0x5f55) == 0xa0 && frontbuffer[0] == 0 && upper_ram[0xa000 - UPPER_RAM_START] == 0x33);
+    engine_reset_cart(MEMORY_CLEARED);
+}
+
 // what 3d carts lean on: print poking memory, the secondary palette and fill patterns on sprites, sprites read from
 // upper memory, and tline wrapping within part of the map
 static void check_sprite_tricks(void) {
@@ -1562,6 +1726,9 @@ int main(void) {
     check_sprite_tricks();
     check_memory_across_load();
     check_overlapping_copies();
+    check_register_blocks();
+    check_palette_copy();
+    check_windows_during_blocks();
     check_loading_badge_colors();
     check_console_nav();
     check_size_text();

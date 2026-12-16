@@ -1211,8 +1211,20 @@ static void check_glyph_masks(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
-// tline's row path draws exactly what the general line does: every direction, clip, wrap, offset, camera and
-// pattern, over random positions and steps, both ways along the row
+// a step of tline's map position: none, whole cells, fractions of a cell either way, or several cells a pixel
+static fix32_t random_tline_step(void) {
+    int32_t reach = rand() % 4 == 0 ? 0x40000 : 0x8000;
+    switch (rand() % 6) {
+    case 0: return (fix32_t){.bits = 0};
+    case 1: return (fix32_t){.bits = (rand() % 5 - 2) * 0x10000};
+    case 2: return (fix32_t){.bits = (rand() % 2 ? 1 : -1) * (0x10000 >> (rand() % 9))};
+    case 3: return (fix32_t){.bits = rand() % 0x400000 - 0x200000};
+    default: return (fix32_t){.bits = rand() % reach - reach / 2};
+    }
+}
+
+// tline's row path draws exactly what the general line does: every direction, clip, wrap, offset, camera, draw
+// palette, transparency and pattern, over random positions and steps, both ways along the row, onto any screen
 static void check_tline_rows(void) {
     engine_reset_cart(MEMORY_CLEARED);
     srand(7);
@@ -1220,27 +1232,23 @@ static void check_tline_rows(void) {
     for (uint16_t cell = 0; cell < 128 * 32; cell++) mem_write(0x2000 + cell, rand() % 4 == 0 ? 0 : rand() % 256);
     for (uint16_t s = 0; s < 256; s++) graphics.game.flags[s] = rand() % 256;
     palidx_t row_drawn[sizeof(frontbuffer)];
-    for (uint16_t trial = 0; trial < 2000; trial++) {
+    for (uint16_t trial = 0; trial < 6000; trial++) {
         mem_write(0x5f38, rand() % 3 == 0 ? 0 : 1 << (rand() % 8));
         mem_write(0x5f39, rand() % 3 == 0 ? 0 : 1 << (rand() % 8));
         mem_write(0x5f3a, rand() % 64);
         mem_write(0x5f3b, rand() % 32);
-        drawstate.camera_x = rand() % 40 - 20;
-        drawstate.camera_y = rand() % 40 - 20;
-        drawstate.clip = (ClipBounds){rand() % 64, rand() % 64, 64 + rand() % 65, 64 + rand() % 65};
-        bool patterned = rand() % 2;
-        drawstate.fill_pattern = patterned ? rand() : 0;
-        drawstate.fill_value = (int32_t)((uint32_t)drawstate.fill_pattern << 16 | (patterned ? FILL_SPRITES : 0));
-        drawstate.fill_transparent = rand() % 2;
+        random_draw_state();
+        drawstate.fill_value |= rand() % 2 ? FILL_SPRITES : 0;
         int16_t x0 = rand() % 200 - 36, x1 = rand() % 200 - 36, y = rand() % 160 - 16;
         fix32_t mx = {.bits = rand() - RAND_MAX / 2}, my = {.bits = rand() - RAND_MAX / 2};
-        int32_t reach = rand() % 4 == 0 ? 0x40000 : 0x8000;
-        fix32_t mdx = {.bits = rand() % reach - reach / 2}, mdy = {.bits = rand() % reach - reach / 2};
+        fix32_t mdx = random_tline_step(), mdy = random_tline_step();
         MapLayer layers = map_layer(random_layer());
-        gfx_cls(0);
+        for (uint16_t i = 0; i < sizeof(frontbuffer); i++) frontbuffer[i] = rand() % 256;
+        palidx_t background[sizeof(frontbuffer)];
+        memcpy(background, frontbuffer, sizeof(frontbuffer));
         tline(x0, y, x1, y, mx, my, mdx, mdy, layers);
         memcpy(row_drawn, frontbuffer, sizeof(frontbuffer));
-        gfx_cls(0);
+        memcpy(frontbuffer, background, sizeof(frontbuffer));
         TlineMap map = tline_map(layers);
         tline_line(x0 - drawstate.camera_x, y - drawstate.camera_y, x1 - drawstate.camera_x, y - drawstate.camera_y,
                    mx.bits, my.bits, mdx.bits, mdy.bits, &map);
@@ -1257,27 +1265,23 @@ static void check_tline_columns(void) {
     for (uint16_t cell = 0; cell < 128 * 32; cell++) mem_write(0x2000 + cell, rand() % 4 == 0 ? 0 : rand() % 256);
     for (uint16_t s = 0; s < 256; s++) graphics.game.flags[s] = rand() % 256;
     palidx_t column_drawn[sizeof(frontbuffer)];
-    for (uint16_t trial = 0; trial < 2000; trial++) {
+    for (uint16_t trial = 0; trial < 6000; trial++) {
         mem_write(0x5f38, rand() % 3 == 0 ? 0 : 1 << (rand() % 8));
         mem_write(0x5f39, rand() % 3 == 0 ? 0 : 1 << (rand() % 8));
         mem_write(0x5f3a, rand() % 64);
         mem_write(0x5f3b, rand() % 32);
-        drawstate.camera_x = rand() % 40 - 20;
-        drawstate.camera_y = rand() % 40 - 20;
-        drawstate.clip = (ClipBounds){rand() % 64, rand() % 64, 64 + rand() % 65, 64 + rand() % 65};
-        bool patterned = rand() % 2;
-        drawstate.fill_pattern = patterned ? rand() : 0;
-        drawstate.fill_value = (int32_t)((uint32_t)drawstate.fill_pattern << 16 | (patterned ? FILL_SPRITES : 0));
-        drawstate.fill_transparent = rand() % 2;
+        random_draw_state();
+        drawstate.fill_value |= rand() % 2 ? FILL_SPRITES : 0;
         int16_t y0 = rand() % 200 - 36, y1 = rand() % 200 - 36, x = rand() % 160 - 16;
         fix32_t mx = {.bits = rand() - RAND_MAX / 2}, my = {.bits = rand() - RAND_MAX / 2};
-        int32_t reach = rand() % 4 == 0 ? 0x40000 : 0x8000;
-        fix32_t mdx = {.bits = rand() % reach - reach / 2}, mdy = {.bits = rand() % reach - reach / 2};
+        fix32_t mdx = random_tline_step(), mdy = random_tline_step();
         MapLayer layers = map_layer(random_layer());
-        gfx_cls(0);
+        for (uint16_t i = 0; i < sizeof(frontbuffer); i++) frontbuffer[i] = rand() % 256;
+        palidx_t background[sizeof(frontbuffer)];
+        memcpy(background, frontbuffer, sizeof(frontbuffer));
         tline(x, y0, x, y1, mx, my, mdx, mdy, layers);
         memcpy(column_drawn, frontbuffer, sizeof(frontbuffer));
-        gfx_cls(0);
+        memcpy(frontbuffer, background, sizeof(frontbuffer));
         TlineMap map = tline_map(layers);
         tline_line(x - drawstate.camera_x, y0 - drawstate.camera_y, x - drawstate.camera_x, y1 - drawstate.camera_y,
                    mx.bits, my.bits, mdx.bits, mdy.bits, &map);

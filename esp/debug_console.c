@@ -255,8 +255,16 @@ static void prof_record(uint32_t pc, uint8_t cart) {
 // PSRAM: written straight to PSRAM, each record's cache misses were the larger part of the interrupt's time. The
 // sampler task drains it every batch and tick, about every 20 ms, which at 1 kHz is 20 records of at most
 // 1 + PROF_STACK_DEPTH words.
-#define PROF_RING_WORDS 2048
+#define PROF_RING_WORDS 1024
 _Static_assert((PROF_RING_WORDS & (PROF_RING_WORDS - 1)) == 0, "ring positions wrap by masking");
+// Taken once, when the console starts: by the time a profile is asked for, a cart's tables have the internal RAM.
+// On the ESP32 it is IRAM the code leaves over, which only 32-bit accesses reach, so carts never wanted it; the
+// runtime takes most of the IRAM, so the ring is the smallest that holds a drain's worth with room to spare.
+#if CONFIG_IDF_TARGET_ESP32
+#define PROF_RING_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_EXEC | MALLOC_CAP_32BIT)
+#else
+#define PROF_RING_CAPS MALLOC_CAP_INTERNAL
+#endif
 static uint32_t* prof_ring;
 // free-running word counts: the interrupt only moves the head, the sampler task only the tail
 static volatile uint32_t prof_ring_head, prof_ring_tail;
@@ -431,26 +439,19 @@ static void prof_start() {
     prof_buckets = heap_caps_calloc(PROF_SLOTS, sizeof(ProfBucket), MALLOC_CAP_SPIRAM);
 #endif
     prof_stacks = heap_caps_malloc(PROF_STACK_WORDS * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
-    prof_ring = heap_caps_malloc(PROF_RING_WORDS * sizeof(uint32_t), MALLOC_CAP_INTERNAL);
 #if CONFIG_IDF_TARGET_ESP32
-    if (prof_buckets == NULL || prof_stacks == NULL || prof_ring == NULL) {
+    if (prof_buckets == NULL || prof_stacks == NULL) {
         printf("console: no memory for profiling\n");
         free(prof_buckets);
         free(prof_stacks);
-        free(prof_ring);
         prof_buckets = NULL;
         prof_stacks = NULL;
-        prof_ring = NULL;
         return;
     }
     prof_samples = prof_lost = 0;
 #else
-    if (prof_stacks == NULL || prof_ring == NULL) {
+    if (prof_stacks == NULL) {
         printf("console: no memory for profiling\n");
-        free(prof_stacks);
-        free(prof_ring);
-        prof_stacks = NULL;
-        prof_ring = NULL;
         return;
     }
     printf("prof: this chip has no trace registers to read the game core's PC from, so only call stacks are sampled\n");
@@ -503,8 +504,6 @@ static void prof_stop() {
 #endif
     free(prof_stacks);
     prof_stacks = NULL;
-    free(prof_ring);
-    prof_ring = NULL;
 }
 
 void profile_cart_starting(void) {
@@ -944,6 +943,8 @@ void debug_console_start() {
     ESP_ERROR_CHECK(uart_wait_tx_done(CONSOLE_UART, portMAX_DELAY));
     ESP_ERROR_CHECK(uart_param_config(CONSOLE_UART, &console_uart));
 #endif
+    prof_ring = heap_caps_malloc(PROF_RING_WORDS * sizeof(uint32_t), PROF_RING_CAPS);
+    if (prof_ring == NULL) abort();
     // before the console, which wakes it
     if (xTaskCreatePinnedToCore(prof_task, "prof", 2048, NULL, 1, &prof_sampler, SYSTEM_CORE) != pdPASS) abort();
     // downloads run here, and the HTTP client and the catalogue's parser need the room

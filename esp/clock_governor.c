@@ -20,16 +20,19 @@ typedef struct {
 // A frame fits a level when its work would take at most this share of its span there, which leaves room for a
 // frame heavier than the ones before it.
 #define CLOCK_BUDGET_PERCENT 75
-// the frames a lower level has to fit, and the frames a level is kept, before stepping down
-#define CLOCK_WINDOW 16
+// How long every frame has to have fit a lower level, and a level has to have been kept, before stepping down. A
+// time rather than a count of frames, so a cart drawing more frames a second doesn't step down sooner.
+#define CLOCK_WINDOW_US (3 * 1000 * 1000)
 
 typedef struct {
     ClockLevel level;
-    // the lowest level each of the last frames fit, a ring that next points into
-    ClockLevel needed[CLOCK_WINDOW];
-    uint8_t next;
-    // frames since the level changed, up to CLOCK_WINDOW
-    uint8_t steady;
+    // the time from the governor's start to the end of the last frame it stepped, its frames' spans added up
+    uint64_t now_us;
+    uint64_t level_since_us;
+    // when a frame last needed each level: the lowest level every frame of a window fit is the lowest one no frame of
+    // the window needed more than, so this is as exact as keeping each frame's need, at a size that doesn't grow with
+    // the frame rate
+    uint64_t needed_at_us[CLOCK_LEVELS];
 } Governor;
 
 static ClockLevel clock_needed(FrameSpan span, ClockLevel ran_at) {
@@ -45,35 +48,28 @@ static ClockLevel clock_needed(FrameSpan span, ClockLevel ran_at) {
     return CLOCK_240;
 }
 
-// before any frame, the top level, as for a cart's start
+// before any frame, the top level, as for a cart's start, which counts as a frame that needed it
 static Governor governor_start(void) {
-    Governor governor = {.level = CLOCK_240};
-    for (uint8_t i = 0; i < CLOCK_WINDOW; i++) governor.needed[i] = CLOCK_240;
-    return governor;
+    return (Governor){.level = CLOCK_240};
 }
 
 // A frame that needs more than the level raises it at once; it only comes down once every frame of a whole window
 // at the level fit a lower one.
 static Governor governor_step(Governor governor, FrameSpan span, ClockLevel ran_at) {
     ClockLevel need = clock_needed(span, ran_at);
-    governor.needed[governor.next] = need;
-    governor.next = (governor.next + 1) % CLOCK_WINDOW;
+    governor.now_us += span.busy_us + span.slept_us;
+    governor.needed_at_us[need] = governor.now_us;
     if (need > governor.level) {
         governor.level = need;
-        governor.steady = 0;
+        governor.level_since_us = governor.now_us;
         return governor;
     }
-    if (governor.steady < CLOCK_WINDOW) {
-        governor.steady++;
-        return governor;
-    }
-    ClockLevel most = CLOCK_80;
-    for (uint8_t i = 0; i < CLOCK_WINDOW; i++) {
-        if (governor.needed[i] > most) most = governor.needed[i];
-    }
-    if (most < governor.level) {
-        governor.level = most;
-        governor.steady = 0;
+    if (governor.now_us - governor.level_since_us < CLOCK_WINDOW_US) return governor;
+    ClockLevel lowest = governor.level;
+    while (lowest > CLOCK_80 && governor.now_us - governor.needed_at_us[lowest] >= CLOCK_WINDOW_US) lowest--;
+    if (lowest < governor.level) {
+        governor.level = lowest;
+        governor.level_since_us = governor.now_us;
     }
     return governor;
 }

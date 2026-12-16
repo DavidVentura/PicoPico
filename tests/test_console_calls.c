@@ -1616,6 +1616,218 @@ static void check_shape_default_color_keeps_secondary(void) {
     engine_boot_look();
 }
 
+// The direct entries the compiler calls with numbers in place of the generic ones: called as the compiler calls them,
+// with the defaults the list gives for arguments a call doesn't pass, each leaves the screen, memory and draw state
+// as the generic entry given the same arguments does, and gives what it gives.
+typedef rt_value (*RawEntry)(const rt_value* args, uint16_t n);
+#define RAW(symbol, i) raw_arg(#symbol, args, n, i)
+static rt_value raw_tline(const rt_value* args, uint16_t n) {
+    p8_tline_raw(RAW(p8_tline_raw, 0), RAW(p8_tline_raw, 1), RAW(p8_tline_raw, 2), RAW(p8_tline_raw, 3),
+                 RAW(p8_tline_raw, 4), RAW(p8_tline_raw, 5), RAW(p8_tline_raw, 6), RAW(p8_tline_raw, 7),
+                 RAW(p8_tline_raw, 8));
+    return RT_NIL_V;
+}
+static rt_value raw_rect(const rt_value* args, uint16_t n) {
+    p8_rect_raw(RAW(p8_rect_raw, 0), RAW(p8_rect_raw, 1), RAW(p8_rect_raw, 2), RAW(p8_rect_raw, 3), RAW(p8_rect_raw, 4), n);
+    return RT_NIL_V;
+}
+static rt_value raw_rectfill(const rt_value* args, uint16_t n) {
+    p8_rectfill_raw(RAW(p8_rectfill_raw, 0), RAW(p8_rectfill_raw, 1), RAW(p8_rectfill_raw, 2), RAW(p8_rectfill_raw, 3),
+                    RAW(p8_rectfill_raw, 4), n);
+    return RT_NIL_V;
+}
+static rt_value raw_oval(const rt_value* args, uint16_t n) {
+    p8_oval_raw(RAW(p8_oval_raw, 0), RAW(p8_oval_raw, 1), RAW(p8_oval_raw, 2), RAW(p8_oval_raw, 3), RAW(p8_oval_raw, 4), n);
+    return RT_NIL_V;
+}
+static rt_value raw_ovalfill(const rt_value* args, uint16_t n) {
+    p8_ovalfill_raw(RAW(p8_ovalfill_raw, 0), RAW(p8_ovalfill_raw, 1), RAW(p8_ovalfill_raw, 2), RAW(p8_ovalfill_raw, 3),
+                    RAW(p8_ovalfill_raw, 4), n);
+    return RT_NIL_V;
+}
+static rt_value raw_rrect(const rt_value* args, uint16_t n) {
+    p8_rrect_raw(RAW(p8_rrect_raw, 0), RAW(p8_rrect_raw, 1), RAW(p8_rrect_raw, 2), RAW(p8_rrect_raw, 3),
+                 RAW(p8_rrect_raw, 4), RAW(p8_rrect_raw, 5), n);
+    return RT_NIL_V;
+}
+static rt_value raw_rrectfill(const rt_value* args, uint16_t n) {
+    p8_rrectfill_raw(RAW(p8_rrectfill_raw, 0), RAW(p8_rrectfill_raw, 1), RAW(p8_rrectfill_raw, 2),
+                     RAW(p8_rrectfill_raw, 3), RAW(p8_rrectfill_raw, 4), RAW(p8_rrectfill_raw, 5), n);
+    return RT_NIL_V;
+}
+static rt_value raw_circ(const rt_value* args, uint16_t n) {
+    p8_circ_raw(RAW(p8_circ_raw, 0), RAW(p8_circ_raw, 1), RAW(p8_circ_raw, 2), RAW(p8_circ_raw, 3), n);
+    return RT_NIL_V;
+}
+static rt_value raw_circfill(const rt_value* args, uint16_t n) {
+    p8_circfill_raw(RAW(p8_circfill_raw, 0), RAW(p8_circfill_raw, 1), RAW(p8_circfill_raw, 2), RAW(p8_circfill_raw, 3), n);
+    return RT_NIL_V;
+}
+static rt_value raw_line(const rt_value* args, uint16_t n) {
+    p8_line_raw(RAW(p8_line_raw, 0), RAW(p8_line_raw, 1), RAW(p8_line_raw, 2), RAW(p8_line_raw, 3), RAW(p8_line_raw, 4), n);
+    return RT_NIL_V;
+}
+static rt_value raw_pset(const rt_value* args, uint16_t n) {
+    p8_pset_raw(RAW(p8_pset_raw, 0), RAW(p8_pset_raw, 1), RAW(p8_pset_raw, 2), n);
+    return RT_NIL_V;
+}
+static rt_value raw_pget(const rt_value* args, uint16_t n) {
+    return RT_NUM_BITS(p8_pget_raw(RAW(p8_pget_raw, 0), RAW(p8_pget_raw, 1)));
+}
+static rt_value raw_sget(const rt_value* args, uint16_t n) {
+    return RT_NUM_BITS(p8_sget_raw(RAW(p8_sget_raw, 0), RAW(p8_sget_raw, 1)));
+}
+static rt_value raw_sset(const rt_value* args, uint16_t n) {
+    p8_sset_raw(RAW(p8_sset_raw, 0), RAW(p8_sset_raw, 1), RAW(p8_sset_raw, 2), n);
+    return RT_NIL_V;
+}
+static rt_value raw_mget(const rt_value* args, uint16_t n) {
+    return RT_NUM_BITS(p8_mget_raw(RAW(p8_mget_raw, 0), RAW(p8_mget_raw, 1)));
+}
+static rt_value raw_mset(const rt_value* args, uint16_t n) {
+    p8_mset_raw(RAW(p8_mset_raw, 0), RAW(p8_mset_raw, 1), RAW(p8_mset_raw, 2));
+    return RT_NIL_V;
+}
+static rt_value raw_fget(const rt_value* args, uint16_t n) {
+    if (n == 1) return RT_NUM_BITS(p8_fget_flags(RAW(p8_fget_flags, 0)));
+    return RT_BOOL_V(p8_fget_flag(RAW(p8_fget_flag, 0), RAW(p8_fget_flag, 1)));
+}
+static rt_value raw_sspr(const rt_value* args, uint16_t n) {
+    p8_sspr_raw(RAW(p8_sspr_raw, 0), RAW(p8_sspr_raw, 1), RAW(p8_sspr_raw, 2), RAW(p8_sspr_raw, 3), RAW(p8_sspr_raw, 4),
+                RAW(p8_sspr_raw, 5), RAW(p8_sspr_raw, 6), RAW(p8_sspr_raw, 7), n);
+    return RT_NIL_V;
+}
+static rt_value raw_map(const rt_value* args, uint16_t n) {
+    p8_map_raw(RAW(p8_map_raw, 0), RAW(p8_map_raw, 1), RAW(p8_map_raw, 2), RAW(p8_map_raw, 3), RAW(p8_map_raw, 4),
+               RAW(p8_map_raw, 5), RAW(p8_map_raw, 6));
+    return RT_NIL_V;
+}
+static rt_value raw_memcpy(const rt_value* args, uint16_t n) {
+    p8_memcpy_raw(RAW(p8_memcpy_raw, 0), RAW(p8_memcpy_raw, 1), RAW(p8_memcpy_raw, 2));
+    return RT_NIL_V;
+}
+static rt_value raw_memset(const rt_value* args, uint16_t n) {
+    p8_memset_raw(RAW(p8_memset_raw, 0), RAW(p8_memset_raw, 1), RAW(p8_memset_raw, 2));
+    return RT_NIL_V;
+}
+static rt_value raw_poke4(const rt_value* args, uint16_t n) {
+    p8_poke4_values(args[0], args[1]);
+    return RT_NIL_V;
+}
+#undef RAW
+
+// everything a call can change: the screen, all of memory, and the draw state beside it
+typedef struct {
+    palidx_t screen[sizeof(frontbuffer)];
+    uint8_t memory[0x10000];
+    DrawState_t draw;
+    uint8_t flags[sizeof(graphics.game.flags)];
+} ConsoleState;
+
+static void console_state(ConsoleState* state) {
+    memcpy(state->screen, frontbuffer, sizeof(state->screen));
+    for (uint32_t a = 0; a < 0x10000; a++) state->memory[a] = mem_read((uint16_t)a);
+    state->draw = drawstate;
+    memcpy(state->flags, graphics.game.flags, sizeof(state->flags));
+}
+
+// the state a call starts from: a camera, a pen with a secondary color, a line end to continue from or none, sprites,
+// map cells and flags to read, and in the second round 0x5f34's fill pattern and inversion flags
+static void raw_setup(uint8_t round) {
+    engine_boot_look();
+    gfx_cls(1);
+    for (uint16_t i = 0; i < sizeof(graphics.game.sprite_data); i++) graphics.game.sprite_data[i] = 1 + i % 15;
+    for (uint16_t i = 0; i < 256; i++) graphics.game.flags[i] = (uint8_t)(i * 37);
+    for (uint16_t y = 0; y < 32; y++) for (uint16_t x = 0; x < 128; x++) map_cell_set(x, y, (uint8_t)(x * 3 + y));
+    drawstate.camera_x = 3;
+    drawstate.camera_y = -2;
+    drawstate.pen_color = 9;
+    drawstate.fill_secondary = 2;
+    drawstate.line_x = 17;
+    drawstate.line_y = 23;
+    ram[LINE_END_UNSET_REGISTER - 0x4300] = round & 1;
+    ram[FILL_FLAGS_REGISTER - 0x4300] = round & 2 ? 3 : 0;
+}
+
+static void compare_raw_entry(const char* name, void (*generic)(rt_value*, uint8_t, const rt_value*, uint16_t),
+                              RawEntry raw, const rt_value* args, uint16_t fewest, uint16_t most) {
+    static ConsoleState expected, got;
+    for (uint8_t round = 0; round < 4; round++) {
+        for (uint16_t n = fewest; n <= most; n++) {
+            raw_setup(round);
+            rt_value result = RT_NIL_V;
+            generic(&result, 1, args, n);
+            console_state(&expected);
+            raw_setup(round);
+            rt_value given = raw(args, n);
+            console_state(&got);
+            if (memcmp(&expected, &got, sizeof(expected)) != 0 || !rt_std_rawequal(result, given).b) {
+                fprintf(stderr, "%s's direct entry differs with %u arguments in round %u\n", name, n, round);
+                assert(false);
+            }
+        }
+    }
+}
+
+static void compare_raw_entries(void) {
+    // fractions, negatives, a color with a fill pattern's bit and inversion, a fill pattern's fraction
+    const rt_value shapes[] = {RT_NUM_BITS(0x7c000), RT_NUM_BITS(-0x38000), RT_NUM_BITS(0x2d4000), RT_NUM_BITS(0x1e8000),
+                               RT_NUM_BITS(0x188aa5a5), RT_NUM_BITS(0x1c000), RT_NUM_BITS(0x2000), RT_NUM_BITS(0x4000),
+                               RT_INT(1)};
+    const rt_value rounded[] = {RT_NUM_BITS(0x7c000), RT_NUM_BITS(0x38000), RT_INT(40), RT_NUM_BITS(0x1e8000), RT_INT(5),
+                                RT_NUM_BITS(0x188aa5a5)};
+    const rt_value circles[] = {RT_NUM_BITS(0x40c000), RT_NUM_BITS(0x2a8000), RT_NUM_BITS(0xb8000),
+                                RT_NUM_BITS(0x100ca5a5)};
+    const rt_value negative[] = {RT_INT(40), RT_INT(30), RT_NUM_BITS(-0x10000), RT_INT(7)};
+    const rt_value tlines[] = {RT_NUM_BITS(-0x38000), RT_INT(20), RT_NUM_BITS(0x7f8000), RT_INT(90), RT_NUM_BITS(0x2c000),
+                               RT_NUM_BITS(0x14000), RT_NUM_BITS(0x1800), RT_NUM_BITS(-0x400), RT_INT(1)};
+    const rt_value pixels[] = {RT_NUM_BITS(0x2d8000), RT_NUM_BITS(0x14000), RT_NUM_BITS(0x1008c000)};
+    const rt_value cells[] = {RT_NUM_BITS(0x5c000), RT_NUM_BITS(0xe8000), RT_NUM_BITS(0x2d8000)};
+    const rt_value outside[] = {RT_INT(-1), RT_INT(300), RT_INT(4)};
+    const rt_value sprite_flags[] = {RT_NUM_BITS(0x5c000), RT_NUM_BITS(0x38000)};
+    const rt_value no_flags[] = {RT_INT(300), RT_INT(9)};
+    const rt_value stretch[] = {RT_INT(3), RT_NUM_BITS(0x28000), RT_INT(9), RT_INT(5), RT_NUM_BITS(0x14c000), RT_INT(30),
+                                RT_NUM_BITS(-0xe8000), RT_INT(11)};
+    const rt_value maps[] = {RT_NUM_BITS(0x18000), RT_INT(2), RT_NUM_BITS(-0x3c000), RT_INT(7), RT_INT(9), RT_INT(4),
+                             RT_INT(0)};
+    const rt_value copies[] = {RT_NUM_BITS(0x60a08000), RT_NUM_BITS(0x60008000), RT_NUM_BITS(0x404000)};
+    const rt_value fills[] = {RT_NUM_BITS(0x60a08000), RT_NUM_BITS(0x1238000), RT_NUM_BITS(0x404000)};
+    compare_raw_entry("rect", p8_rect, raw_rect, shapes, 0, 5);
+    compare_raw_entry("rectfill", p8_rectfill, raw_rectfill, shapes, 0, 5);
+    compare_raw_entry("oval", p8_oval, raw_oval, shapes, 0, 5);
+    compare_raw_entry("ovalfill", p8_ovalfill, raw_ovalfill, shapes, 0, 5);
+    compare_raw_entry("rrect", p8_rrect, raw_rrect, rounded, 0, 6);
+    compare_raw_entry("rrectfill", p8_rrectfill, raw_rrectfill, rounded, 0, 6);
+    compare_raw_entry("circ", p8_circ, raw_circ, circles, 2, 4);
+    compare_raw_entry("circfill", p8_circfill, raw_circfill, circles, 2, 4);
+    compare_raw_entry("circfill", p8_circfill, raw_circfill, negative, 2, 4);
+    compare_raw_entry("line", p8_line, raw_line, shapes, 0, 5);
+    compare_raw_entry("tline", p8_tline, raw_tline, tlines, 2, 9);
+    compare_raw_entry("pset", p8_pset, raw_pset, pixels, 2, 3);
+    compare_raw_entry("pget", p8_pget, raw_pget, pixels, 0, 2);
+    compare_raw_entry("pget", p8_pget, raw_pget, outside, 0, 2);
+    compare_raw_entry("sget", p8_sget, raw_sget, cells, 0, 2);
+    compare_raw_entry("sset", p8_sset, raw_sset, pixels, 0, 3);
+    compare_raw_entry("mget", p8_mget, raw_mget, cells, 0, 2);
+    compare_raw_entry("mget", p8_mget, raw_mget, outside, 0, 2);
+    compare_raw_entry("mset", p8_mset, raw_mset, cells, 0, 3);
+    compare_raw_entry("mset", p8_mset, raw_mset, outside, 0, 3);
+    compare_raw_entry("fget", p8_fget, raw_fget, sprite_flags, 1, 2);
+    compare_raw_entry("fget", p8_fget, raw_fget, no_flags, 1, 2);
+    compare_raw_entry("sspr", p8_sspr, raw_sspr, stretch, 0, 8);
+    compare_raw_entry("map", p8_map, raw_map, maps, 0, 7);
+    compare_raw_entry("memcpy", p8_memcpy, raw_memcpy, copies, 0, 3);
+    compare_raw_entry("memset", p8_memset, raw_memset, fills, 0, 3);
+    // poke4's entry for values takes nil and what isn't a number as the generic one reads them
+    rt_value word = rt_str_new((const uint8_t*)"0x12.5", 6);
+    const rt_value pokes[][2] = {{RT_NUM_BITS(0x60108000), RT_NUM_BITS(0x12345678)}, {RT_INT(0x6020), RT_NIL_V},
+                                 {RT_NIL_V, RT_INT(7)}, {RT_INT(0x6030), word}, {RT_INT(0x6040), RT_TRUE_V}};
+    for (uint8_t i = 0; i < sizeof(pokes) / sizeof(pokes[0]); i++) {
+        compare_raw_entry("poke4", p8_poke4, raw_poke4, pokes[i], 2, 2);
+    }
+    rt_release(&word);
+}
+
 static rt_value serial_call(int32_t channel_bits, uint16_t address, int32_t length_bits) {
     rt_value args[] = {RT_NUM_BITS(channel_bits), RT_INT(address), RT_NUM_BITS(length_bits)};
     rt_value result = RT_NIL_V;
@@ -1744,6 +1956,7 @@ int main(void) {
     check_map_layers();
     compare_buttons();
     compare_sprites();
+    compare_raw_entries();
     compare_palettes();
     compare_sounds();
     check_pcm_stream();

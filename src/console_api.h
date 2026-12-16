@@ -98,11 +98,33 @@
     X(print, p8_print_at, NUMBER, 3, MANY, ARGS) \
     X(sfx, p8_sfx_raw, OPTIONAL, 1, MANY, NUM(0), NUM(-1), NUM(0), NUM(0)) \
     X(sfx, p8_sfx_args, OPTIONAL, 0, MANY, ARGS) \
+    X(pset, p8_pset_raw, NONE, 2, 3, NUM(0), NUM(0), NUM(0), COUNT) \
     X(pset, p8_pset_values, NONE, 0, MANY, VALUE, VALUE, VALUE, COUNT) \
+    X(pget, p8_pget_raw, NUMBER, 0, 2, NUM(0), NUM(0)) \
+    X(sget, p8_sget_raw, NUMBER, 0, 2, NUM(0), NUM(0)) \
+    X(sset, p8_sset_raw, NONE, 0, 3, NUM(0), NUM(0), NUM(0), COUNT) \
+    X(mget, p8_mget_raw, NUMBER, 0, 2, NUM(0), NUM(0)) \
+    X(mset, p8_mset_raw, NONE, 0, 3, NUM(0), NUM(0), NUM(0)) \
+    X(fget, p8_fget_flags, NUMBER, 1, 1, NUM(0)) \
+    X(fget, p8_fget_flag, BOOLEAN, 2, 2, NUM(0), NUM(0)) \
     X(spr, p8_spr_raw, NONE, 0, 5, NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), COUNT) \
     X(spr, p8_spr_values, NONE, 0, 7, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, COUNT) \
     X(spr, p8_spr_args, NONE, 0, MANY, ARGS) \
+    X(sspr, p8_sspr_raw, NONE, 0, 8, NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), COUNT) \
     X(sspr, p8_sspr_values, NONE, 0, 10, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, VALUE, COUNT) \
+    X(rect, p8_rect_raw, NONE, 0, 5, NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), COUNT) \
+    X(rectfill, p8_rectfill_raw, NONE, 0, 5, NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), COUNT) \
+    X(oval, p8_oval_raw, NONE, 0, 5, NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), COUNT) \
+    X(ovalfill, p8_ovalfill_raw, NONE, 0, 5, NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), COUNT) \
+    X(rrect, p8_rrect_raw, NONE, 0, 6, NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), COUNT) \
+    X(rrectfill, p8_rrectfill_raw, NONE, 0, 6, NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), COUNT) \
+    X(circ, p8_circ_raw, NONE, 2, 4, NUM(0), NUM(0), NUM(4), NUM(0), COUNT) \
+    X(circfill, p8_circfill_raw, NONE, 2, 4, NUM(0), NUM(0), NUM(4), NUM(0), COUNT) \
+    X(line, p8_line_raw, NONE, 0, 5, NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), COUNT) \
+    X(tline, p8_tline_raw, NONE, 2, 9, NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), NUM(0), NUM(0.125), NUM(0), NUM(0)) \
+    X(map, p8_map_raw, NONE, 0, 7, NUM(0), NUM(0), NUM(0), NUM(0), NUM(128), NUM(64), NUM(0)) \
+    X(memcpy, p8_memcpy_raw, NONE, 0, 3, NUM(0), NUM(0), NUM(0)) \
+    X(memset, p8_memset_raw, NONE, 0, 3, NUM(0), NUM(0), NUM(0)) \
     X(pal, p8_pal_reset, NONE, 0, 0) \
     X(pal, p8_pal_raw, NUMBER, 2, MANY, NUM(0), NUM(0), NUM(0)) \
     X(btn, p8_btn_mask, NUMBER, 0, 0) \
@@ -114,11 +136,38 @@
     X(btnp, p8_btnp_value, BOOLEAN, 1, MANY, VALUE, VALUE) \
     X(btnp, p8_btnp_args, SCALAR, 0, MANY, ARGS) \
     X(poke, p8_poke_raw, NONE, 2, 2, NUM(0), NUM(0)) \
-    X(poke4, p8_poke4_words, NONE, 2, MANY, NUM(0), NUMS(0))
+    X(poke4, p8_poke4_words, NONE, 2, MANY, NUM(0), NUMS(0)) \
+    X(poke4, p8_poke4_values, NONE, 2, 2, VALUE, VALUE)
 
 int32_t p8_time_value(void);
 void p8_poke_raw(int32_t addr, int32_t value);
 void p8_poke4_words(int32_t addr, const int32_t* words, uint16_t count);
+void p8_poke4_values(rt_value addr, rt_value value);
+void p8_memcpy_raw(int32_t dst, int32_t src, int32_t len);
+void p8_memset_raw(int32_t dst, int32_t value, int32_t len);
+void p8_pset_raw(int32_t x, int32_t y, int32_t color, uint16_t nargs);
+int32_t p8_pget_raw(int32_t x, int32_t y);
+int32_t p8_sget_raw(int32_t x, int32_t y);
+void p8_sset_raw(int32_t x, int32_t y, int32_t color, uint16_t nargs);
+int32_t p8_mget_raw(int32_t x, int32_t y);
+void p8_mset_raw(int32_t x, int32_t y, int32_t n);
+int32_t p8_fget_flags(int32_t n);
+bool p8_fget_flag(int32_t n, int32_t bit);
+void p8_sspr_raw(int32_t sx, int32_t sy, int32_t sw, int32_t sh, int32_t dx, int32_t dy, int32_t dw, int32_t dh,
+                 uint16_t nargs);
+void p8_rect_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color, uint16_t nargs);
+void p8_rectfill_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color, uint16_t nargs);
+void p8_oval_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color, uint16_t nargs);
+void p8_ovalfill_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color, uint16_t nargs);
+void p8_rrect_raw(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, int32_t color, uint16_t nargs);
+void p8_rrectfill_raw(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, int32_t color, uint16_t nargs);
+void p8_circ_raw(int32_t x, int32_t y, int32_t r, int32_t color, uint16_t nargs);
+void p8_circfill_raw(int32_t x, int32_t y, int32_t r, int32_t color, uint16_t nargs);
+void p8_line_raw(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, uint16_t nargs);
+void p8_tline_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t mx, int32_t my, int32_t mdx, int32_t mdy,
+                  int32_t layer);
+void p8_map_raw(int32_t map_x, int32_t map_y, int32_t screen_x, int32_t screen_y, int32_t cells_w, int32_t cells_h,
+                int32_t layer);
 int32_t p8_print_at(const rt_value* args, uint16_t nargs);
 int32_t p8_print_cursor(const rt_value* args, uint16_t nargs);
 

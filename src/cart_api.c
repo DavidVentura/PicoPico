@@ -17,6 +17,11 @@ static void ret_int(rt_value* out, uint8_t nout, int32_t v) {
     ret_value(out, nout, RT_INT(v));
 }
 
+// a number argument passed by value, read as rt_arg_int and rt_arg_opt_int read them from an array
+static inline int16_t value_int(rt_value v) {
+    return v.tag == RT_NUM ? v.num.i : rt_int_value(v);
+}
+
 // ---- pico-8 memory ----
 uint8_t rt_peek(uint16_t addr) {
     return mem_read(addr);
@@ -116,21 +121,40 @@ void p8_poke4_words(int32_t addr, const int32_t* words, uint16_t count) {
     }
 }
 
-void p8_memcpy(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint16_t dst = (uint16_t)rt_arg_int(args, nargs, 0);
-    uint16_t src = (uint16_t)rt_arg_int(args, nargs, 1);
-    int16_t len = rt_arg_int(args, nargs, 2);
+// the whole part of a number a direct entry takes as fix32 bits, as rt_arg_int reads a number argument
+static inline int16_t whole(int32_t bits) {
+    return ((fix32_t){.bits = bits}).i;
+}
+
+void p8_poke4_values(rt_value addr, rt_value value) {
+    mem_write_value((uint16_t)value_int(addr), (uint32_t)rt_num_value(value, __ZERO).bits, 4);
+}
+
+static void memcpy_at(int16_t dst, int16_t src, int16_t len) {
     // overlapping ranges copy like memmove
-    if (len > 0) mem_move(dst, src, len);
+    if (len > 0) mem_move((uint16_t)dst, (uint16_t)src, len);
+}
+
+void p8_memcpy(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    memcpy_at(rt_arg_int(args, nargs, 0), rt_arg_int(args, nargs, 1), rt_arg_int(args, nargs, 2));
     ret_none(out, nout);
 }
 
+void p8_memcpy_raw(int32_t dst, int32_t src, int32_t len) {
+    memcpy_at(whole(dst), whole(src), whole(len));
+}
+
+static void memset_at(int16_t dst, int16_t value, int16_t len) {
+    if (len > 0) mem_fill((uint16_t)dst, (uint8_t)value, len);
+}
+
 void p8_memset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    uint16_t dst = (uint16_t)rt_arg_int(args, nargs, 0);
-    uint8_t value = (uint8_t)rt_arg_int(args, nargs, 1);
-    int16_t len = rt_arg_int(args, nargs, 2);
-    if (len > 0) mem_fill(dst, value, len);
+    memset_at(rt_arg_int(args, nargs, 0), rt_arg_int(args, nargs, 1), rt_arg_int(args, nargs, 2));
     ret_none(out, nout);
+}
+
+void p8_memset_raw(int32_t dst, int32_t value, int32_t len) {
+    memset_at(whole(dst), whole(value), whole(len));
 }
 
 // reload(dest, source, length, [file]): copies a cart's data into memory, the running cart's unless a file
@@ -232,11 +256,6 @@ void p8_spr_args(const rt_value* args, uint16_t nargs) {
     render_many(&graphics.game, n, x, y, -1, flip_x, flip_y, w, h);
 }
 
-// a number argument passed by value, read as rt_arg_int and rt_arg_opt_int read them from an array
-static inline int16_t value_int(rt_value v) {
-    return v.tag == RT_NUM ? v.num.i : rt_int_value(v);
-}
-
 // spr given values the compiler couldn't prove numbers, or flips, one by one rather than in an array built for it,
 // with how many the call passes; a missing argument comes as nil, and they're read in the generic entry's order
 void p8_spr_values(rt_value n, rt_value x, rt_value y, rt_value w, rt_value h, rt_value flip_x, rt_value flip_y,
@@ -274,6 +293,13 @@ void p8_sspr_values(rt_value sx, rt_value sy, rt_value sw, rt_value sh, rt_value
                      rt_truthy(flip_y));
 }
 
+void p8_sspr_raw(int32_t sx, int32_t sy, int32_t sw, int32_t sh, int32_t dx, int32_t dy, int32_t dw, int32_t dh,
+                 uint16_t nargs) {
+    int16_t from_w = whole(sw), from_h = whole(sh);
+    render_stretched(&graphics.game, whole(sx), whole(sy), from_w, from_h, whole(dx), whole(dy),
+                     sspr_sized(nargs) ? whole(dw) : from_w, sspr_sized(nargs) ? whole(dh) : from_h, false, false);
+}
+
 void p8_sspr(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     int16_t sx = rt_arg_int(args, nargs, 0);
     int16_t sy = rt_arg_int(args, nargs, 1);
@@ -300,6 +326,12 @@ void p8_map(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     MapLayer layer = map_layer(rt_arg_opt_int(args, nargs, 6, 0));
     map(map_x, map_y, screen_x, screen_y, cells_w, cells_h, layer);
     ret_none(out, nout);
+}
+
+void p8_map_raw(int32_t map_x, int32_t map_y, int32_t screen_x, int32_t screen_y, int32_t cells_w, int32_t cells_h,
+                int32_t layer) {
+    map(whole(map_x), whole(map_y), whole(screen_x), whole(screen_y), whole(cells_w), whole(cells_h),
+        map_layer(whole(layer)));
 }
 
 // a map coordinate of tline's at the precision a cart set, at the one that makes 1 a map cell, which tline() draws
@@ -336,25 +368,40 @@ void p8_tline(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
     ret_none(out, nout);
 }
 
-void p8_mget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
-    int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
-    // negative coordinates are past the map's width and height as unsigned ones, which are at most 256
-    if ((uint16_t)x >= map_layout.width || (uint16_t)y >= map_layout.height) {
-        ret_int(out, nout, out_of_range(MGET_OUT_OF_RANGE));
-        return;
-    }
-    ret_int(out, nout, map_cell(x, y));
+void p8_tline_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t mx, int32_t my, int32_t mdx, int32_t mdy,
+                  int32_t layer) {
+    tline(whole(x0), whole(y0), whole(x1), whole(y1), tline_coordinate((fix32_t){.bits = mx}),
+          tline_coordinate((fix32_t){.bits = my}), tline_coordinate((fix32_t){.bits = mdx}),
+          tline_coordinate((fix32_t){.bits = mdy}), map_layer(whole(layer)));
 }
 
-void p8_mset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    int16_t x = rt_arg_opt_int(args, nargs, 0, 0);
-    int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
-    uint8_t n = rt_arg_opt_int(args, nargs, 2, 0);
+static int16_t mget_at(int16_t x, int16_t y) {
+    // negative coordinates are past the map's width and height as unsigned ones, which are at most 256
+    if ((uint16_t)x >= map_layout.width || (uint16_t)y >= map_layout.height) return out_of_range(MGET_OUT_OF_RANGE);
+    return map_cell(x, y);
+}
+
+void p8_mget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    ret_int(out, nout, mget_at(rt_arg_opt_int(args, nargs, 0, 0), rt_arg_opt_int(args, nargs, 1, 0)));
+}
+
+int32_t p8_mget_raw(int32_t x, int32_t y) {
+    return RT_INT(mget_at(whole(x), whole(y))).num.bits;
+}
+
+static void mset_at(int16_t x, int16_t y, uint8_t n) {
     if ((uint16_t)x < map_layout.width && (uint16_t)y < map_layout.height) {
         map_cell_set(x, y, n);
     }
+}
+
+void p8_mset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    mset_at(rt_arg_opt_int(args, nargs, 0, 0), rt_arg_opt_int(args, nargs, 1, 0), rt_arg_opt_int(args, nargs, 2, 0));
     ret_none(out, nout);
+}
+
+void p8_mset_raw(int32_t x, int32_t y, int32_t n) {
+    mset_at(whole(x), whole(y), whole(n));
 }
 
 // pico-8 keeps flags for the sheet's 256 sprites, in bits 0-7: any other sprite number or bit reads none and sets
@@ -367,6 +414,14 @@ static bool flag_bit(int16_t bit) {
     return bit >= 0 && bit <= 7;
 }
 
+static uint8_t sprite_flags(int16_t n) {
+    return flag_sprite(n) ? graphics.game.flags[n] : 0;
+}
+
+static bool sprite_flag(int16_t n, int16_t bit) {
+    return flag_bit(bit) && (sprite_flags(n) >> bit & 1);
+}
+
 void p8_fget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     // fget() gives nothing, where fget(nil) is sprite 0's flags
     if (nargs == 0) {
@@ -374,13 +429,19 @@ void p8_fget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
         return;
     }
     int16_t n = rt_arg_int(args, nargs, 0);
-    uint8_t flags = flag_sprite(n) ? graphics.game.flags[n] : 0;
     if (nargs < 2) {
-        ret_int(out, nout, flags);
+        ret_int(out, nout, sprite_flags(n));
         return;
     }
-    int16_t bit = rt_arg_int(args, nargs, 1);
-    ret_value(out, nout, RT_BOOL_V(flag_bit(bit) && (flags >> bit & 1)));
+    ret_value(out, nout, RT_BOOL_V(sprite_flag(n, rt_arg_int(args, nargs, 1))));
+}
+
+int32_t p8_fget_flags(int32_t n) {
+    return RT_INT(sprite_flags(whole(n))).num.bits;
+}
+
+bool p8_fget_flag(int32_t n, int32_t bit) {
+    return sprite_flag(whole(n), whole(bit));
 }
 
 void p8_fset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -407,10 +468,30 @@ void p8_fset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     ret_none(out, nout);
 }
 
+// A color argument as the call gives it: none, or the number it passes, which nil and anything else that isn't one
+// read as rt_num_value reads them. The generic entries take it from their arguments, the direct ones from its fix32
+// bits and how many arguments the call passes.
+typedef struct {
+    bool given;
+    fix32_t value;
+} ColorArg;
+
+static ColorArg color_at(const rt_value* args, uint16_t nargs, uint8_t i) {
+    return i < nargs ? (ColorArg){true, rt_num_value(args[i], __ZERO)} : (ColorArg){false, __ZERO};
+}
+
+static ColorArg color_bits(int32_t bits, uint16_t nargs, uint8_t i) {
+    return (ColorArg){i < nargs, {.bits = bits}};
+}
+
 // a pico-8 color argument: the low nibble is the color, the high one the fill pattern's second color, which
 // needs fillp(); without it only the color is kept, as everything that draws indexes 16-entry tables with it
+static uint8_t color_of(ColorArg arg, uint8_t fallback) {
+    return (arg.given ? arg.value.i : fallback) & 0x0f;
+}
+
 static uint8_t color_arg(const rt_value* args, uint16_t nargs, uint8_t i, uint8_t fallback) {
-    return rt_arg_int_or(args, nargs, i, fallback) & 0x0f;
+    return color_of(color_at(args, nargs, i), fallback);
 }
 
 #define FILL_FLAGS_REGISTER 0x5f34
@@ -425,18 +506,18 @@ typedef struct {
 // 0x5f34 bit 0x1, an argument with 0x1000.0000 set also sets the fill pattern, which stays like fillp's: the
 // pattern in its fraction and the transparency, sprite and global palette flags in 0x0700.0000. With bit 0x2,
 // 0x1800.0000 inverts circfill, ovalfill, rectfill and rrectfill.
-static Pen pen_arg(const rt_value* args, uint16_t nargs, uint8_t i) {
+static Pen pen_of(ColorArg arg) {
     uint8_t flags = ram[FILL_FLAGS_REGISTER - 0x4300];
     // with no color given, both of 0x5f25's colors stay, the secondary as well as the pen
     int16_t current = drawstate.pen_color | drawstate.fill_secondary << 4;
     // without the flags only the integer part matters, and every shape call reads one
     if (!(flags & 0x3)) {
-        int16_t raw = rt_arg_int_or(args, nargs, i, current);
+        int16_t raw = arg.given ? arg.value.i : current;
         drawstate.fill_secondary = (raw >> 4) & 0x0f;
         drawstate.pen_color = raw & 0x0f;
         return (Pen){drawstate.pen_color, false};
     }
-    uint32_t bits = (uint32_t)rt_arg_num_or(args, nargs, i, (fix32_t){.bits = current << 16}).bits;
+    uint32_t bits = (uint32_t)(arg.given ? arg.value : (fix32_t){.bits = current << 16}).bits;
     if ((flags & 0x1) && (bits & 0x10000000)) {
         uint16_t pattern = bits & 0xffff;
         uint16_t fraction = (bits >> 24 & 1) << 15 | (bits >> 25 & 1) << 14 | (bits >> 26 & 1) << 13;
@@ -449,6 +530,10 @@ static Pen pen_arg(const rt_value* args, uint16_t nargs, uint8_t i) {
     return (Pen){drawstate.pen_color, (flags & 0x2) && (bits & 0x18000000) == 0x18000000};
 }
 
+static Pen pen_arg(const rt_value* args, uint16_t nargs, uint8_t i) {
+    return pen_of(color_at(args, nargs, i));
+}
+
 static uint8_t pen(const rt_value* args, uint16_t nargs, uint8_t i) {
     return pen_arg(args, nargs, i).color;
 }
@@ -457,72 +542,120 @@ static uint8_t pen(const rt_value* args, uint16_t nargs, uint8_t i) {
 // only starts there
 #define LINE_END_UNSET_REGISTER 0x5f35
 
-void p8_line(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+// line's arguments by position, each read as rt_num_value reads it, of which the call passes nargs: what each is
+// depends on how many it passes
+static void line_draw(const fix32_t* given, uint16_t nargs) {
     // line() and line(col) leave no end to continue from, line(col) setting the color
     if (nargs < 2) {
-        if (nargs == 1) pen(args, nargs, 0);
+        if (nargs == 1) pen_of((ColorArg){true, given[0]});
         ram[LINE_END_UNSET_REGISTER - 0x4300] = 1;
-        ret_none(out, nout);
         return;
     }
     bool unset = ram[LINE_END_UNSET_REGISTER - 0x4300] & 1;
     ram[LINE_END_UNSET_REGISTER - 0x4300] = 0;
     int16_t x0, y0, x1, y1;
     if (nargs <= 3 && unset) {
-        drawstate.line_x = rt_arg_opt_int(args, nargs, 0, 0);
-        drawstate.line_y = rt_arg_opt_int(args, nargs, 1, 0);
-        pen(args, nargs, 2);
-        ret_none(out, nout);
+        drawstate.line_x = given[0].i;
+        drawstate.line_y = given[1].i;
+        pen_of((ColorArg){nargs > 2, given[2]});
         return;
     }
     if (nargs <= 3) {
         // line(x1, y1, [col]) continues from the end of the previous line
         x0 = drawstate.line_x;
         y0 = drawstate.line_y;
-        x1 = rt_arg_opt_int(args, nargs, 0, 0);
-        y1 = rt_arg_opt_int(args, nargs, 1, 0);
-        pen(args, nargs, 2);
+        x1 = given[0].i;
+        y1 = given[1].i;
+        pen_of((ColorArg){nargs > 2, given[2]});
     } else {
-        x0 = rt_arg_opt_int(args, nargs, 0, 0);
-        y0 = rt_arg_opt_int(args, nargs, 1, 0);
-        x1 = rt_arg_opt_int(args, nargs, 2, 0);
-        y1 = rt_arg_opt_int(args, nargs, 3, 0);
-        pen(args, nargs, 4);
+        x0 = given[0].i;
+        y0 = given[1].i;
+        x1 = given[2].i;
+        y1 = given[3].i;
+        pen_of((ColorArg){nargs > 4, given[4]});
     }
     drawstate.line_x = x1;
     drawstate.line_y = y1;
     gfx_line(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, drawstate.pen_color);
+}
+
+void p8_line(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    fix32_t given[5];
+    for (uint16_t i = 0; i < 5; i++) given[i] = rt_num_value(rt_arg(args, nargs, i), __ZERO);
+    line_draw(given, nargs);
     ret_none(out, nout);
+}
+
+void p8_line_raw(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, uint16_t nargs) {
+    const fix32_t given[5] = {{.bits = a}, {.bits = b}, {.bits = c}, {.bits = d}, {.bits = e}};
+    line_draw(given, nargs);
+}
+
+// what rect, rectfill, oval and ovalfill draw between two corners
+typedef enum { SHAPE_RECT, SHAPE_RECTFILL, SHAPE_OVAL, SHAPE_OVALFILL } CornerShape;
+
+static void corner_shape(CornerShape shape, int16_t x0, int16_t y0, int16_t x1, int16_t y1, ColorArg color) {
+    Pen p = pen_of(color);
+    x0 -= drawstate.camera_x;
+    y0 -= drawstate.camera_y;
+    x1 -= drawstate.camera_x;
+    y1 -= drawstate.camera_y;
+    switch (shape) {
+    case SHAPE_RECT:
+        gfx_rect(x0, y0, x1, y1, p.color);
+        return;
+    case SHAPE_OVAL:
+        gfx_oval(x0, y0, x1, y1, p.color);
+        return;
+    case SHAPE_RECTFILL:
+    case SHAPE_OVALFILL:
+        break;
+    }
+    if (p.inverted) inverted_begin();
+    if (shape == SHAPE_RECTFILL) gfx_rectfill(x0, y0, x1, y1, p.color);
+    else gfx_ovalfill(x0, y0, x1, y1, p.color);
+    if (p.inverted) inverted_end(p.color);
+}
+
+static void corner_shape_args(CornerShape shape, const rt_value* args, uint16_t nargs) {
+    corner_shape(shape, rt_arg_opt_int(args, nargs, 0, 0), rt_arg_opt_int(args, nargs, 1, 0),
+                 rt_arg_opt_int(args, nargs, 2, 0), rt_arg_opt_int(args, nargs, 3, 0), color_at(args, nargs, 4));
+}
+
+static void corner_shape_raw(CornerShape shape, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color,
+                             uint16_t nargs) {
+    corner_shape(shape, whole(x0), whole(y0), whole(x1), whole(y1), color_bits(color, nargs, 4));
 }
 
 void p8_rect(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    int16_t x0 = rt_arg_opt_int(args, nargs, 0, 0), y0 = rt_arg_opt_int(args, nargs, 1, 0);
-    int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0), y1 = rt_arg_opt_int(args, nargs, 3, 0);
-    uint8_t color = pen(args, nargs, 4);
-    gfx_rect(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, color);
+    corner_shape_args(SHAPE_RECT, args, nargs);
     ret_none(out, nout);
+}
+
+void p8_rect_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color, uint16_t nargs) {
+    corner_shape_raw(SHAPE_RECT, x0, y0, x1, y1, color, nargs);
 }
 
 void p8_rectfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    int16_t x0 = rt_arg_opt_int(args, nargs, 0, 0), y0 = rt_arg_opt_int(args, nargs, 1, 0);
-    int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0), y1 = rt_arg_opt_int(args, nargs, 3, 0);
-    Pen p = pen_arg(args, nargs, 4);
-    if (p.inverted) inverted_begin();
-    gfx_rectfill(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, p.color);
-    if (p.inverted) inverted_end(p.color);
+    corner_shape_args(SHAPE_RECTFILL, args, nargs);
     ret_none(out, nout);
 }
 
-static void rounded_rect(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs, bool fill) {
-    int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
-    int16_t w = rt_arg_opt_int(args, nargs, 2, 0), h = rt_arg_opt_int(args, nargs, 3, 0);
-    int16_t r = rt_arg_opt_int(args, nargs, 4, 0);
-    Pen p = pen_arg(args, nargs, 5);
+void p8_rectfill_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color, uint16_t nargs) {
+    corner_shape_raw(SHAPE_RECTFILL, x0, y0, x1, y1, color, nargs);
+}
+
+static void rounded_rect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, ColorArg color, bool fill) {
+    Pen p = pen_of(color);
     bool inverted = fill && p.inverted;
     if (inverted) inverted_begin();
     gfx_rrect(x - drawstate.camera_x, y - drawstate.camera_y, w, h, r, p.color, fill);
     if (inverted) inverted_end(p.color);
-    ret_none(out, nout);
+}
+
+static void rounded_rect_args(const rt_value* args, uint16_t nargs, bool fill) {
+    rounded_rect(rt_arg_opt_int(args, nargs, 0, 0), rt_arg_opt_int(args, nargs, 1, 0), rt_arg_opt_int(args, nargs, 2, 0),
+                 rt_arg_opt_int(args, nargs, 3, 0), rt_arg_opt_int(args, nargs, 4, 0), color_at(args, nargs, 5), fill);
 }
 
 void p8_run(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -530,11 +663,21 @@ void p8_run(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
 }
 
 void p8_rrect(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    rounded_rect(out, nout, args, nargs, false);
+    rounded_rect_args(args, nargs, false);
+    ret_none(out, nout);
+}
+
+void p8_rrect_raw(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, int32_t color, uint16_t nargs) {
+    rounded_rect(whole(x), whole(y), whole(w), whole(h), whole(r), color_bits(color, nargs, 5), false);
 }
 
 void p8_rrectfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    rounded_rect(out, nout, args, nargs, true);
+    rounded_rect_args(args, nargs, true);
+    ret_none(out, nout);
+}
+
+void p8_rrectfill_raw(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, int32_t color, uint16_t nargs) {
+    rounded_rect(whole(x), whole(y), whole(w), whole(h), whole(r), color_bits(color, nargs, 5), true);
 }
 
 // a circle's radius: its whole part, and with 0x5f36's even circles, the pixel a fraction of .5 or more adds to the
@@ -544,8 +687,7 @@ typedef struct {
     int16_t widen;
 } CircleRadius;
 
-static CircleRadius circle_radius(const rt_value* args, uint16_t nargs) {
-    fix32_t r = rt_arg_num_or(args, nargs, 2, fix32_from_int16(4));
+static CircleRadius circle_radius(fix32_t r) {
     return (CircleRadius){.whole = r.i, .widen = feature_on(FEATURE_EVEN_CIRCLES) && (r.f & 0x8000) ? 1 : 0};
 }
 
@@ -554,53 +696,61 @@ static bool circle_placed(uint16_t nargs) {
     return nargs >= 2;
 }
 
-void p8_circ(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    if (!circle_placed(nargs)) {
-        ret_none(out, nout);
+static void circle(int16_t x, int16_t y, fix32_t radius, ColorArg color, bool fill) {
+    CircleRadius r = circle_radius(radius);
+    Pen p = pen_of(color);
+    if (!fill) {
+        gfx_circle(x-drawstate.camera_x, y-drawstate.camera_y, r.whole, r.widen, p.color);
         return;
     }
-    int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
-    CircleRadius r = circle_radius(args, nargs);
-    uint8_t color = pen(args, nargs, 3);
-    gfx_circle(x-drawstate.camera_x, y-drawstate.camera_y, r.whole, r.widen, color);
-    ret_none(out, nout);
-}
-
-void p8_circfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    if (!circle_placed(nargs)) {
-        ret_none(out, nout);
-        return;
-    }
-    int16_t x = rt_arg_opt_int(args, nargs, 0, 0), y = rt_arg_opt_int(args, nargs, 1, 0);
-    CircleRadius r = circle_radius(args, nargs);
-    Pen p = pen_arg(args, nargs, 3);
     // a negative radius draws nothing, inverted or not
-    if (r.whole < 0) {
-        ret_none(out, nout);
-        return;
-    }
+    if (r.whole < 0) return;
     if (p.inverted) inverted_begin();
     gfx_circlefill(x-drawstate.camera_x, y-drawstate.camera_y, r.whole, r.widen, p.color);
     if (p.inverted) inverted_end(p.color);
+}
+
+static void circle_args(const rt_value* args, uint16_t nargs, bool fill) {
+    if (!circle_placed(nargs)) return;
+    circle(rt_arg_opt_int(args, nargs, 0, 0), rt_arg_opt_int(args, nargs, 1, 0),
+           rt_arg_num_or(args, nargs, 2, fix32_from_int16(4)), color_at(args, nargs, 3), fill);
+}
+
+void p8_circ(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    circle_args(args, nargs, false);
     ret_none(out, nout);
+}
+
+// the call passes at least where the circle is, and the radius is 4 where it doesn't pass one
+void p8_circ_raw(int32_t x, int32_t y, int32_t r, int32_t color, uint16_t nargs) {
+    circle(whole(x), whole(y), (fix32_t){.bits = r}, color_bits(color, nargs, 3), false);
+}
+
+void p8_circfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    circle_args(args, nargs, true);
+    ret_none(out, nout);
+}
+
+void p8_circfill_raw(int32_t x, int32_t y, int32_t r, int32_t color, uint16_t nargs) {
+    circle(whole(x), whole(y), (fix32_t){.bits = r}, color_bits(color, nargs, 3), true);
 }
 
 void p8_oval(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    int16_t x0 = rt_arg_opt_int(args, nargs, 0, 0), y0 = rt_arg_opt_int(args, nargs, 1, 0);
-    int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0), y1 = rt_arg_opt_int(args, nargs, 3, 0);
-    uint8_t color = pen(args, nargs, 4);
-    gfx_oval(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, color);
+    corner_shape_args(SHAPE_OVAL, args, nargs);
     ret_none(out, nout);
 }
 
+void p8_oval_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color, uint16_t nargs) {
+    corner_shape_raw(SHAPE_OVAL, x0, y0, x1, y1, color, nargs);
+}
+
 void p8_ovalfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    int16_t x0 = rt_arg_opt_int(args, nargs, 0, 0), y0 = rt_arg_opt_int(args, nargs, 1, 0);
-    int16_t x1 = rt_arg_opt_int(args, nargs, 2, 0), y1 = rt_arg_opt_int(args, nargs, 3, 0);
-    Pen p = pen_arg(args, nargs, 4);
-    if (p.inverted) inverted_begin();
-    gfx_ovalfill(x0-drawstate.camera_x, y0-drawstate.camera_y, x1-drawstate.camera_x, y1-drawstate.camera_y, p.color);
-    if (p.inverted) inverted_end(p.color);
+    corner_shape_args(SHAPE_OVALFILL, args, nargs);
     ret_none(out, nout);
+}
+
+void p8_ovalfill_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color, uint16_t nargs) {
+    corner_shape_raw(SHAPE_OVALFILL, x0, y0, x1, y1, color, nargs);
 }
 
 // what print shows of a value, as tostr gives it: pico-8 prints any value, numbers, booleans and nil included
@@ -796,23 +946,34 @@ void p8_pset_values(rt_value x, rt_value y, rt_value color, uint16_t nargs) {
     _pset(at_x, at_y, pen(&color, nargs - 2, 0));
 }
 
-void p8_pget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
-    int16_t x = rt_arg_opt_int(args, nargs, 0, 0) - drawstate.camera_x;
-    int16_t y = rt_arg_opt_int(args, nargs, 1, 0) - drawstate.camera_y;
-    if ((uint16_t)x >= SCREEN_WIDTH || (uint16_t)y >= SCREEN_HEIGHT) {
-        ret_int(out, nout, out_of_range(PGET_OUT_OF_RANGE));
-        return;
-    }
+// the call passes at least where the pixel is
+void p8_pset_raw(int32_t x, int32_t y, int32_t color, uint16_t nargs) {
+    _pset(whole(x), whole(y), pen_of(color_bits(color, nargs, 2)).color);
+}
+
+static int16_t pget_at(int16_t x, int16_t y) {
+    x -= drawstate.camera_x;
+    y -= drawstate.camera_y;
+    if ((uint16_t)x >= SCREEN_WIDTH || (uint16_t)y >= SCREEN_HEIGHT) return out_of_range(PGET_OUT_OF_RANGE);
     // pixels on the screen outside the clip rectangle read as 0, whatever reads off the screen give
-    if (clipped(x, y)) {
-        ret_int(out, nout, 0);
-        return;
-    }
-    ret_int(out, nout, get_pixel(x, y));
+    if (clipped(x, y)) return 0;
+    return get_pixel(x, y);
+}
+
+void p8_pget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+    ret_int(out, nout, pget_at(rt_arg_opt_int(args, nargs, 0, 0), rt_arg_opt_int(args, nargs, 1, 0)));
+}
+
+int32_t p8_pget_raw(int32_t x, int32_t y) {
+    return RT_INT(pget_at(whole(x), whole(y))).num.bits;
 }
 
 void p8_sget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     ret_int(out, nout, _sget(rt_arg_opt_int(args, nargs, 0, 0), rt_arg_opt_int(args, nargs, 1, 0)));
+}
+
+int32_t p8_sget_raw(int32_t x, int32_t y) {
+    return RT_INT(_sget(whole(x), whole(y))).num.bits;
 }
 
 void p8_sset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
@@ -820,6 +981,10 @@ void p8_sset(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     int16_t y = rt_arg_opt_int(args, nargs, 1, 0);
     _sset(x, y, color_arg(args, nargs, 2, drawstate.pen_color));
     ret_none(out, nout);
+}
+
+void p8_sset_raw(int32_t x, int32_t y, int32_t color, uint16_t nargs) {
+    _sset(whole(x), whole(y), color_of(color_bits(color, nargs, 2), drawstate.pen_color));
 }
 
 void p8_camera(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {

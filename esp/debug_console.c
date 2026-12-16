@@ -986,9 +986,7 @@ typedef struct {
     FrameWindow window;
     size_t free_internal;
     size_t free_psram;
-    size_t largest_internal;
     uint8_t hot_external;
-    uint16_t tables_internal;
     uint16_t tables_used;
     // what the counters counted over the window, which the console may change once perf is off
     bool counters_set;
@@ -1013,11 +1011,7 @@ void debug_console_frame(const FrameWindow* window) {
         .window = *window,
         .free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
         .free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-        // the walk holds the heap's lock with interrupts off: here it holds up only this task, where on the system
-        // core it would hold up the display's and the sound's interrupts and the game's allocations besides
-        .largest_internal = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
         .hot_external = rt_debug_hot_external(),
-        .tables_internal = rt_debug_tables_internal(),
         .tables_used = rt_debug_tables_used(),
         .counters_set = counters_set,
         .counter_events = {counter_events[0], counter_events[1]},
@@ -1041,8 +1035,7 @@ static void perf_report_print(const PerfReport* report) {
     printf("perf: update %lu us, draw %lu us, idle %lu us per frame; free internal %u, psram %u\n",
            (unsigned long)(window->update.wall_us / frames), (unsigned long)(window->draw.wall_us / frames),
            (unsigned long)(window->flip.wall_us / frames), report->free_internal, report->free_psram);
-    printf("placement: largest internal block %u, hot arrays in psram %u, tables internal %u of %u\n",
-           report->largest_internal, report->hot_external, report->tables_internal, report->tables_used);
+    printf("placement: hot arrays in psram %u, tables %u\n", report->hot_external, report->tables_used);
     if (report->counters_set) {
         const CounterEvent* events = report->counter_events;
         uint64_t counts[2] = {window->update.events[0] + window->draw.events[0], window->update.events[1] + window->draw.events[1]};

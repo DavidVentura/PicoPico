@@ -94,6 +94,7 @@ void engine_reset_cart(StartingMemory memory);
 // drawing state, palettes and transparency as at boot, for the console's own screens
 void engine_boot_look(void);
 void engine_console_look(void);
+void engine_presented_look(void);
 // hides the buttons held now from everything that reads input, until each is released
 void input_ignore_held(void);
 // _update_buttons(): another update of btn() and btnp() within the frame, each a step of btnp's repeats

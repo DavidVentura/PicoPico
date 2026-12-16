@@ -106,6 +106,18 @@ void engine_console_look(void) {
     for (uint8_t i = 0; i < 16; i++) screen_color_set(i, shown[i]);
 }
 
+// The screen palette the frame on the display was presented with. Starting a cart resets the palette in memory but
+// leaves the last frame on the screen, so a cart that loads another before presenting anything, like a bootstrap
+// cart between a title and its level, still shows the title's frame in the title's colors, as pico-8 does.
+static uint8_t presented_screen_palette[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+
+// for the console drawing over the frame on the display, as it was presented, whatever the cart running now has done
+// to the screen palette since
+void engine_presented_look(void) {
+    engine_boot_look();
+    for (uint8_t i = 0; i < 16; i++) screen_color_set(i, presented_screen_palette[i]);
+}
+
 // the registers at 0x5f20-0x5f7f this engine keeps in memory, as pico-8 boots with them: zero but for where the
 // sprite sheet, screen and map are placed, the map's width and the bitplane mask
 static void memory_registers_boot(void) {
@@ -400,6 +412,7 @@ static FrameSchedule frame_schedule(uint32_t last_deadline, uint32_t n, uint16_t
 static void frame_present(void) {
     rt_frame_end();
     gfx_flip();
+    memcpy(presented_screen_palette, screen_palette, sizeof(presented_screen_palette));
     shown_rate_count();
     input_poll();
     uint32_t n = now();

@@ -90,7 +90,7 @@ static CartStart cart_start(void) {
 
 // Loading a cart freezes the screen for a moment, which pico-8 marks with a word in the corner over the last frame.
 static void loading_badge_show(void) {
-    engine_console_look();
+    engine_presented_look();
     ConsoleBox badge = console_badge("loading");
     console_area_set((ConsoleArea){badge.x, badge.y, badge.x + badge.width, badge.y + badge.height});
     gfx_flip();

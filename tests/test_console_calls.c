@@ -3,7 +3,16 @@
 #include "src/main.c"
 #include "builtins.h"
 
-void gfx_flip(void) {}
+// the frame the last gfx_flip showed, in the colors the display shows it in
+static color_t shown_frame[SCREEN_WIDTH * SCREEN_HEIGHT];
+void gfx_flip(void) {
+    const Presentation shown = presentation_now();
+    for (uint8_t y = 0; y < SCREEN_HEIGHT; y++) {
+        for (uint8_t x = 0; x < SCREEN_WIDTH; x++) {
+            shown_frame[y * SCREEN_WIDTH + x] = shown_color(frontbuffer, &shown, palette, x, y);
+        }
+    }
+}
 // what the tests hold on the hardware at the next read
 static InputRead hardware;
 InputRead handle_input(void) { return hardware; }
@@ -628,6 +637,24 @@ static void check_memory_across_load(void) {
     assert(mem_read(0x5f54) == 0 && mem_read(0x5f40) == 0);
     engine_reset_cart(MEMORY_CLEARED);
     for (size_t i = 0; i < sizeof(kept) / sizeof(kept[0]); i++) assert(mem_read(kept[i]) == 0);
+}
+
+// A title that loads its level through a bootstrap cart, as poom does: the bootstrap's start resets the screen
+// palette before it loads the level, without presenting anything, so the badge over the title's frame shows that
+// frame in the colors it was presented with, and only the badge in the console's own
+static void check_loading_badge_colors(void) {
+    engine_reset_cart(MEMORY_CLEARED);
+    gfx_cls(3);
+    mem_write(0x5f10, 0x81);
+    mem_write(0x5f13, 0x8b);
+    frame_present();
+    assert(shown_frame[64 * SCREEN_WIDTH + 64] == secret_palette[11]);
+    engine_reset_cart(MEMORY_KEPT);
+    assert(mem_read(0x5f13) == 3);
+    loading_badge_show();
+    assert(shown_frame[64 * SCREEN_WIDTH + 64] == secret_palette[11]);
+    assert(shown_frame[1 * SCREEN_WIDTH + 1] == original_palette[0]);
+    engine_reset_cart(MEMORY_CLEARED);
 }
 
 // memcpy over overlapping ranges, either way round and across the wrap past 0xffff, gives memmove's result, longer
@@ -1535,6 +1562,7 @@ int main(void) {
     check_sprite_tricks();
     check_memory_across_load();
     check_overlapping_copies();
+    check_loading_badge_colors();
     check_console_nav();
     check_size_text();
     compare_clip_registers();

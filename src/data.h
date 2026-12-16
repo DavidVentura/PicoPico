@@ -5,7 +5,9 @@
 #include "fix32.h"
 // On the ESP32 code runs from flash through a 32 KB cache, which a cart's code and the drawing it calls keep
 // filling; a small function a cart calls between them misses it on nearly every branch. This keeps such a function
-// in internal RAM, which doesn't miss.
+// in internal RAM, which doesn't miss. The engine functions that profiles find carts spending their frames in go
+// there as well: in flash, where the firmware's layout happens to put them decides which of the cart's lines they
+// evict, and with it how fast the cart runs.
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"
 #define CACHE_PROOF IRAM_ATTR

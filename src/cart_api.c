@@ -23,7 +23,7 @@ static inline int16_t value_int(rt_value v) {
 }
 
 // ---- pico-8 memory ----
-uint8_t rt_peek(uint16_t addr) {
+CACHE_PROOF uint8_t rt_peek(uint16_t addr) {
     return mem_read(addr);
 }
 
@@ -368,7 +368,7 @@ void p8_tline(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs)
     ret_none(out, nout);
 }
 
-void p8_tline_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t mx, int32_t my, int32_t mdx, int32_t mdy,
+CACHE_PROOF void p8_tline_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t mx, int32_t my, int32_t mdx, int32_t mdy,
                   int32_t layer) {
     tline(whole(x0), whole(y0), whole(x1), whole(y1), tline_coordinate((fix32_t){.bits = mx}),
           tline_coordinate((fix32_t){.bits = my}), tline_coordinate((fix32_t){.bits = mdx}),
@@ -385,7 +385,7 @@ void p8_mget(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) 
     ret_int(out, nout, mget_at(rt_arg_opt_int(args, nargs, 0, 0), rt_arg_opt_int(args, nargs, 1, 0)));
 }
 
-int32_t p8_mget_raw(int32_t x, int32_t y) {
+CACHE_PROOF int32_t p8_mget_raw(int32_t x, int32_t y) {
     return RT_INT(mget_at(whole(x), whole(y))).num.bits;
 }
 
@@ -506,7 +506,7 @@ typedef struct {
 // 0x5f34 bit 0x1, an argument with 0x1000.0000 set also sets the fill pattern, which stays like fillp's: the
 // pattern in its fraction and the transparency, sprite and global palette flags in 0x0700.0000. With bit 0x2,
 // 0x1800.0000 inverts circfill, ovalfill, rectfill and rrectfill.
-static Pen pen_of(ColorArg arg) {
+static CACHE_PROOF Pen pen_of(ColorArg arg) {
     uint8_t flags = ram[FILL_FLAGS_REGISTER - 0x4300];
     // with no color given, both of 0x5f25's colors stay, the secondary as well as the pen
     int16_t current = drawstate.pen_color | drawstate.fill_secondary << 4;
@@ -617,7 +617,7 @@ static void corner_shape(CornerShape shape, int16_t x0, int16_t y0, int16_t x1, 
     if (p.inverted) inverted_end(p.color);
 }
 
-static void corner_shape_args(CornerShape shape, const rt_value* args, uint16_t nargs) {
+static CACHE_PROOF void corner_shape_args(CornerShape shape, const rt_value* args, uint16_t nargs) {
     corner_shape(shape, rt_arg_opt_int(args, nargs, 0, 0), rt_arg_opt_int(args, nargs, 1, 0),
                  rt_arg_opt_int(args, nargs, 2, 0), rt_arg_opt_int(args, nargs, 3, 0), color_at(args, nargs, 4));
 }
@@ -641,7 +641,7 @@ void p8_rectfill(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nar
     ret_none(out, nout);
 }
 
-void p8_rectfill_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color, uint16_t nargs) {
+CACHE_PROOF void p8_rectfill_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color, uint16_t nargs) {
     corner_shape_raw(SHAPE_RECTFILL, x0, y0, x1, y1, color, nargs);
 }
 
@@ -815,7 +815,7 @@ void p8_cursor(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs
     rt_return(out, nout, previous, 3);
 }
 
-void p8_color(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+CACHE_PROOF void p8_color(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     uint8_t old_color = drawstate.pen_color;
     // like a shape's color, it can carry a fill pattern; color() alone is 6
     rt_value color = nargs > 0 ? args[0] : RT_INT(6);
@@ -947,7 +947,7 @@ void p8_pset_values(rt_value x, rt_value y, rt_value color, uint16_t nargs) {
 }
 
 // the call passes at least where the pixel is
-void p8_pset_raw(int32_t x, int32_t y, int32_t color, uint16_t nargs) {
+CACHE_PROOF void p8_pset_raw(int32_t x, int32_t y, int32_t color, uint16_t nargs) {
     _pset(whole(x), whole(y), pen_of(color_bits(color, nargs, 2)).color);
 }
 
@@ -1420,7 +1420,7 @@ void p8_menuitem(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nar
     pause_menu_set_item(index - 1, rt_str_data(args[1]), rt_str_len(args[1]), callback);
 }
 
-void p8_fillp(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
+CACHE_PROOF void p8_fillp(rt_value* out, uint8_t nout, const rt_value* args, uint16_t nargs) {
     fix32_t p = rt_arg_num(args, nargs, 0, __ZERO);
     int32_t previous = drawstate.fill_value;
     drawstate.fill_value = p.bits;

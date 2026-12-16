@@ -447,7 +447,7 @@ static void mem_read_block(uint16_t src, uint8_t* bytes, uint16_t len, MemoryWin
 
 // Writes len bytes to memory at dst as that many pokes would with the windows given, wrapping past 0xffff, with
 // each range the engine keeps as plain bytes copied whole.
-static void mem_write_block(uint16_t dst, const uint8_t* bytes, uint16_t len, MemoryWindows windows,
+static CACHE_PROOF void mem_write_block(uint16_t dst, const uint8_t* bytes, uint16_t len, MemoryWindows windows,
                             WindowsFollow follow) {
     while (len > 0) {
         uint16_t n = (uint16_t)MIN((uint32_t)len, block_region_end(dst) - dst);

@@ -27,7 +27,7 @@ static inline bool clipped(int16_t x, int16_t y) {
     return x < drawstate.clip.x0 || x >= drawstate.clip.x1 || y < drawstate.clip.y0 || y >= drawstate.clip.y1;
 }
 
-void put_pixel(uint8_t x, uint8_t y, palidx_t p){
+CACHE_PROOF void put_pixel(uint8_t x, uint8_t y, palidx_t p){
     if (x&0x1) {
         draw_target[(y*SCREEN_WIDTH/2+x/2)] &= 0x0f;
         draw_target[(y*SCREEN_WIDTH/2+x/2)] |= (pal_map[p] << 4);
@@ -39,7 +39,7 @@ void put_pixel(uint8_t x, uint8_t y, palidx_t p){
 
 // a horizontal run of one color: clipped once and written two pixels per byte, which is how every filled
 // shape draws; plotting each pixel costs a bounds check, a palette lookup and a nibble read-modify-write
-void fill_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
+CACHE_PROOF void fill_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
     ClipBounds clip = clip_bounds();
     if (y < clip.y0 || y >= clip.y1) return;
     x0 = MAX(x0, clip.x0);
@@ -147,7 +147,7 @@ void inverted_end(palidx_t color) {
 
 // a shape's pixel under the fill pattern, which is aligned to the screen; sprites and text don't go through
 // here, since fillp doesn't apply to them
-void shape_pixel(int16_t x, int16_t y, palidx_t color) {
+CACHE_PROOF void shape_pixel(int16_t x, int16_t y, palidx_t color) {
     if (inverting) {
         inverted_note(x, x, y);
         return;
@@ -167,7 +167,7 @@ void shape_pixel(int16_t x, int16_t y, palidx_t color) {
 
 // a run of a shape's pixels under the fill pattern, clipped once and written a byte at a time; kept out of
 // shape_span so the plain fills that call it stay small enough to inline
-static __attribute__((noinline)) void pattern_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
+static __attribute__((noinline)) CACHE_PROOF void pattern_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
     ClipBounds clip = clip_bounds();
     if (y < clip.y0 || y >= clip.y1) return;
     x0 = MAX(x0, clip.x0);
@@ -205,7 +205,7 @@ static __attribute__((noinline)) void pattern_span(int16_t x0, int16_t x1, int16
     if (x <= x1 && colors[x & 3] != SPRITE_TRANSPARENT) plot(x, y, colors[x & 3]);
 }
 
-void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
+CACHE_PROOF void shape_span(int16_t x0, int16_t x1, int16_t y, palidx_t color) {
     if (inverting) {
         inverted_note(x0, x1, y);
         return;
@@ -434,7 +434,7 @@ void gfx_rrect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, palidx_t c
     }
 }
 
-void gfx_rectfill(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t color) {
+CACHE_PROOF void gfx_rectfill(int16_t x0, int16_t y0, int16_t x2, int16_t y2, const palidx_t color) {
     // this is _inclusive_, and pico-8 takes the corners in either order
     if (x0 > x2) { int16_t t = x0; x0 = x2; x2 = t; }
     if (y0 > y2) { int16_t t = y0; y0 = y2; y2 = t; }
@@ -702,7 +702,7 @@ static void print_room(PrintState* ps) {
     ps->y = PRINT_BOTTOM - h;
 }
 
-static void print_glyph(PrintState* ps, uint8_t c) {
+static CACHE_PROOF void print_glyph(PrintState* ps, uint8_t c) {
     int16_t advance = glyph_width(ps, c) * ps->scale_x;
     if (ps->has_bg) {
         for (int16_t y = ps->y - 1; y < ps->y + line_height(ps); y++) fill_span(ps->x - 1, ps->x + advance - 1, y, ps->bg);
@@ -1260,7 +1260,7 @@ static void tline_column(int16_t x, int16_t y0, int16_t y1, uint32_t mx, uint32_
 
 // A line textured from the map: each pixel shows the map at (mx, my), in cells, which then moves by
 // (mdx, mdy). Cells outside the 128x64 map and sprite 0 are empty, as in map().
-void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t my, fix32_t mdx, fix32_t mdy,
+CACHE_PROOF void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t my, fix32_t mdx, fix32_t mdy,
            MapLayer layer) {
     TlineMap map = tline_map(layer);
     x0 -= drawstate.camera_x;
@@ -1548,7 +1548,7 @@ static inline __attribute__((always_inline)) void stretched_rows(const uint8_t* 
     }
 }
 
-void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_t sh, int16_t dx, int16_t dy,
+CACHE_PROOF void render_stretched(Spritesheet* s, int16_t sx, int16_t sy, int16_t sw, int16_t sh, int16_t dx, int16_t dy,
 		      int16_t dw, int16_t dh, bool flip_x, bool flip_y) {
     // a negative destination size draws the other way from dx or dy, mirrored
     if (dw < 0) {

@@ -250,6 +250,18 @@ static void compare_sounds(void) {
             assert(memcmp(&expected, &sound, sizeof(sound)) == 0);
         }
     }
+    // a negative length plays to the end, as 0 does
+    rt_value whole[] = {RT_INT(1), RT_INT(1), RT_INT(3), RT_INT(0)};
+    sound = initial;
+    p8_sfx(NULL, 0, whole, 4);
+    const Sound to_the_end = sound;
+    for (int16_t length = -1; length >= -2; length--) {
+        whole[3] = RT_INT(length);
+        sound = initial;
+        p8_sfx(NULL, 0, whole, 4);
+        assert(sound.voices[1].owner == VOICE_SFX && sound.voices[1].notes_left == 0);
+        assert(memcmp(&to_the_end, &sound, sizeof(sound)) == 0);
+    }
     // a channel the call doesn't pass is any free one, and nil is channel 0, busy as it is
     rt_value picked[] = {RT_INT(1), RT_NIL_V};
     sound = initial;

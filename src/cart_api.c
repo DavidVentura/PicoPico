@@ -1145,9 +1145,9 @@ rt_value p8_sfx_raw(int32_t n_bits, int32_t channel_bits, int32_t offset_bits, i
     int16_t n = ((fix32_t){.bits=n_bits}).i;
     int16_t channel = ((fix32_t){.bits=channel_bits}).i;
     int16_t offset = ((fix32_t){.bits=offset_bits}).i;
-    int16_t length = ((fix32_t){.bits=length_bits}).i;
+    // pico-8 plays a negative length to the end of the sfx, as it does 0
+    uint16_t length = MAX(0, ((fix32_t){.bits=length_bits}).i);
     if (channel < -2 || channel > 3) return RT_NIL_V;
-    if (length < 0) rt_error("sfx: invalid length %d", length);
     if (channel == -2) {
         sound_apply(n >= 0 ? (SoundCommand){.kind = SOUND_STOP_SFX, .sfx = MIN(n, SFX_COUNT - 1)}
                            : (SoundCommand){.kind = SOUND_STOP_ALL_SFX});

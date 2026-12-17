@@ -1,7 +1,7 @@
 """Builds the ESP firmware from a snapshot of the working tree, kept on disk, optionally with a patch applied: one
 variant of the firmware for scripts/bench_board.py to compare.
 
-  esp_build.py --out DIR [--target TARGET] [--ref COMMIT] [--patch FILE] --carts CARTS --entry CART.p8... --games GAMES
+  esp_build.py --out DIR [--target TARGET] [--ref COMMIT] [--patch FILE] --entry CART.p8... --games GAMES
                --ccache CACHE
 
 DIR/project is the snapshot and DIR/project/build/TARGET the build, for the chip TARGET (esp32, the default, for the
@@ -9,8 +9,9 @@ v2 board; esp32s3 for the v3 board): the working tree as it is, lua-but-worse's 
 repository at COMMIT and lua-but-worse at the commit it records there. Later runs with the same DIR rebuild
 incrementally, each target in its own build directory, so one DIR can hold both. FILE is a patch against the
 repository, as git diff writes it, applied to the snapshot only.
-CARTS is a directory of .p8 carts, copied in with their BBS listings; each --entry is one of them that starts a
-game, built in with the parts it loads (EXTRA_CARTS). GAMES is all, or the ids of the games to build carts for
+Each --entry is a cart that starts a game, in a directory of the game's own as scripts/fetch_game.py lays one out;
+that directory's carts are copied in with their BBS listings and built in, the entry's game with the parts it loads
+(EXTRA_CARTS). GAMES is all, or the ids of the games to build carts for
 separated by commas (ESP_GAMES); CACHE is the compiler's cache, kept on disk across builds and variants. Both are
 required, as leaving either out makes a build slow. It prints the build's CART_ABI. With LBW_CACHE set, the build
 shares lbw's compiles with every other build on the machine (lua-but-worse/lbw/compile_cache.py).
@@ -83,7 +84,36 @@ def settle(stage: Path, project: Path):
     subprocess.run(["rsync", "-rlpc", "--delete", "--exclude=/build", f"{stage}/", f"{project}/"], check=True)
 
 
-def snapshot(project: Path, ref: str | None, carts: Path, patch: Path | None):
+def snapshot_entry(entry: Path) -> str:
+    """Where the entry is in the snapshot's extra directory: under its game's directory's name."""
+    return f"{entry.parent.name}/{entry.name}"
+
+
+def check_games(entries: list[Path]):
+    """That every entry is there and the snapshot can hold each game's directory under its own name."""
+    by_name: dict[str, set[Path]] = {}
+    for entry in entries:
+        if not entry.is_file():
+            raise SystemExit(f"{entry} doesn't exist")
+        by_name.setdefault(entry.parent.name, set()).add(entry.parent.resolve())
+    shared = [f"{name}: {', '.join(sorted(map(str, directories)))}" for name, directories in by_name.items()
+              if len(directories) > 1]
+    if shared:
+        raise SystemExit("games' directories of one name:\n  " + "\n  ".join(shared))
+
+
+def copy_games(extra: Path, entries: list[Path]):
+    """The entries' games' directories into extra, each under its name, as scripts/games.py builds every cart of a
+    game's directory and finds its parts only there."""
+    for directory in sorted({entry.parent for entry in entries}):
+        into = extra / directory.name
+        into.mkdir(parents=True, exist_ok=True)
+        # with what the BBS lists them by, which names their games (scripts/bbs_listing.py)
+        for cart in [*directory.glob("*.p8"), *directory.glob(f"*{LISTING_SUFFIX}")]:
+            (into / cart.name).write_bytes(cart.read_bytes())
+
+
+def snapshot(project: Path, ref: str | None, entries: list[Path], patch: Path | None):
     stage = project.parent / "stage"
     if stage.exists():
         shutil.rmtree(stage)
@@ -92,11 +122,7 @@ def snapshot(project: Path, ref: str | None, carts: Path, patch: Path | None):
         export(stage, ref)
     else:
         subprocess.run(["rsync", "-a", *(f"--exclude={e}" for e in EXCLUDES), f"{REPO}/", f"{stage}/"], check=True)
-    extra = stage / "extra"
-    extra.mkdir(exist_ok=True)
-    # with what the BBS lists them by, which names their games (scripts/bbs_listing.py)
-    for cart in [*carts.glob("*.p8"), *carts.glob(f"*{LISTING_SUFFIX}")]:
-        (extra / cart.name).write_bytes(cart.read_bytes())
+    copy_games(stage / "extra", entries)
     if patch:
         subprocess.run(["patch", "-p1", "--forward", "-d", str(stage), "-i", str(patch.resolve())], check=True)
     settle(stage, project)
@@ -116,11 +142,11 @@ def configure(project: Path, target: str):
     (directory / "sdkconfig").unlink(missing_ok=True)
 
 
-def build(project: Path, target: str, entries: list[str], games: str, ccache: Path) -> str:
+def build(project: Path, target: str, entries: list[Path], games: str, ccache: Path) -> str:
     configure(project, target)
     directory = build_directory(project, target)
     inside = Path("/project") / directory.relative_to(project)
-    extra = ";".join(f"/project/extra/{entry}" for entry in entries)
+    extra = ";".join(f"/project/extra/{snapshot_entry(entry)}" for entry in entries)
     result = docker(project, ccache, lbw_cache_options(), "idf.py", "-B", str(inside), f"-DIDF_TARGET={target}",
                     f"-DSDKCONFIG={inside / 'sdkconfig'}", "-DBACKEND=ESP32", f"-DEXTRA_CARTS={extra}",
                     f"-DESP_GAMES={games}", "build")
@@ -144,16 +170,14 @@ def main():
     p.add_argument("--target", choices=TARGETS, default="esp32", help="the chip: esp32 (v2 board) or esp32s3 (v3)")
     p.add_argument("--ref", help="a commit to build instead of the working tree")
     p.add_argument("--patch", type=Path, help="a patch to apply to the snapshot")
-    p.add_argument("--carts", type=Path, required=True, help="a directory of .p8 carts to build in")
-    p.add_argument("--entry", action="append", required=True, help="a cart in --carts that starts a game")
+    p.add_argument("--entry", action="append", required=True, type=Path,
+                   help="a cart that starts a game, in a directory of the game's own")
     p.add_argument("--games", required=True, help="all, or the ids of the games to build carts for, comma-separated")
     p.add_argument("--ccache", type=Path, required=True, help="the compiler's cache directory, on disk")
     args = p.parse_args()
-    for entry in args.entry:
-        if not (args.carts / entry).is_file():
-            raise SystemExit(f"esp_build: {args.carts / entry} doesn't exist")
+    check_games(args.entry)
     project = args.out.resolve() / "project"
-    snapshot(project, args.ref, args.carts, args.patch)
+    snapshot(project, args.ref, args.entry, args.patch)
     args.ccache.mkdir(parents=True, exist_ok=True)
     abi = build(project, args.target, args.entry, args.games, args.ccache.resolve())
     print(f"{args.out} ({args.target}): CART_ABI {abi}")

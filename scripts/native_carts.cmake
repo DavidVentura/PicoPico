@@ -147,22 +147,22 @@ function(loaded_carts files_var imports_var carts)
 	set(${imports_var} ${imports} PARENT_SCOPE)
 endfunction()
 
-# The games the listed carts make (scripts/games.py scan): in out_var every cart to build, the entries of the games
-# named, then the parts found next to them. games is all, or the games' ids separated by commas. Given a plan file,
-# games_manifest can list the games once the carts are compiled.
+# The games the listed carts make (scripts/games.py plan): in out_var every cart to build, the entries of the games
+# named, then the other carts of their games' directories. games is all, or the games' ids separated by commas. Given
+# a plan file, games_manifest can list the games once the carts are compiled.
 function(cart_games out_var plan games)
 	set(plan_args)
 	if(plan)
 		set(plan_args --plan ${plan})
 	endif()
-	execute_process(COMMAND ${PYTHON3} scripts/games.py scan ${plan_args} --games ${games} ${ARGN}
+	execute_process(COMMAND ${PYTHON3} scripts/games.py plan ${plan_args} --games ${games} ${ARGN}
 		WORKING_DIRECTORY ${PICOPICO_DIR} OUTPUT_VARIABLE carts COMMAND_ERROR_IS_FATAL ANY)
-	# a cart naming another, or a part put next to it, changes what there is to build
+	# a cart put in a game's directory, or taken out, changes what there is to build; what the carts say doesn't
 	set(watched ${PICOPICO_DIR}/scripts/games.py)
 	foreach(cart ${carts})
 		get_filename_component(cart_path ${cart} ABSOLUTE BASE_DIR ${PICOPICO_DIR})
 		get_filename_component(cart_dir ${cart_path} DIRECTORY)
-		list(APPEND watched ${cart_path} ${cart_dir})
+		list(APPEND watched ${cart_dir})
 	endforeach()
 	list(REMOVE_DUPLICATES watched)
 	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${watched})

@@ -1,7 +1,7 @@
 """Fills a PC or 3DS console's cart store (src/cart_store_host.c) with cart files, replacing what it held, for
 tests that need carts installed: each cart of a game games.txt (scripts/games.py) lists goes in as <id>.cart,
-named after its file, and carts.bin lists them with their game. A cart the scan built that no game loads, its guess at
-a part, isn't installed.
+named after its file, and carts.bin lists them with their game. A cart built as one of a game's directory that no game
+loads isn't installed.
 
     host_store.py --store DIR --games GAMES_TXT CART...
 """

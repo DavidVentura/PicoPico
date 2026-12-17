@@ -1,15 +1,16 @@
 """The games a build's listed carts make. A game is a listed cart, its entry, with the carts its load() and reload()
-calls name, its parts, found next to it in the same directory, and the carts those name in turn. The console
-installs, lists and removes a game as one, but runs its carts apart, as pico-8 does.
+calls name, its parts, found in the entry's directory, and the carts those name in turn. Each game has a directory
+of its own, as scripts/fetch_game.py lays one out: a name only finds a cart in that directory, as one that finds an
+unrelated cart elsewhere is no part of the game. The console installs, lists and removes a game as one, but runs its
+carts apart, as pico-8 does.
 
 A name finds a cart as src/handoff.c's cart_name_stem has it: "#libryinth", "libryinth.p8" and "libryinth.p8.png"
 all name libryinth-10.p8, a BBS version being no part of the name.
 
-  games.py scan [--plan PLAN] CART...
+  games.py plan [--plan PLAN] --games GAMES CART...
       At configure time, before anything is compiled: every cart to build, the listed ones first, as a CMake list.
-      The parts are the carts named by the cart's string constants ("#name", "name.p8", or a bare "name" that code
-      like load("#"..level) puts together), which the compiler's own names (below) are a few of. PLAN keeps the
-      listed carts and those to build for manifest.
+      Which carts a game loads is only known once the compiler has found the names its calls can be given, so every
+      cart in a listed game's directory is built. PLAN keeps the listed carts and those to build for manifest.
 
   games.py manifest --plan PLAN --loads DIR --out games.txt
       At build time: the games, from the names the compiler found each cart's calls can be given (<id>.loads in
@@ -22,20 +23,16 @@ all name libryinth-10.p8, a BBS version being no part of the name.
 """
 import argparse
 import json
-import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-PICOPICO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PICOPICO / "lua-but-worse"))
-from lbw.lexer import Kind, tokenize  # noqa: E402
-from to_c import LUA_HEADER, cart_identifier, cart_name_stem, cart_sections  # noqa: E402
+from to_c import cart_identifier, cart_name_stem
 
 
-def string_constants(cart: Path) -> set[bytes]:
-    lua = b"\n".join(cart_sections(cart.read_bytes())[LUA_HEADER]).decode("utf-8")
-    return {token.value for token in tokenize(lua) if token.kind == Kind.STRING}
+def game_carts(entry: Path) -> list[Path]:
+    """The carts of the entry's game's directory, which its names can find."""
+    return sorted(entry.parent.glob("*.p8"))
 
 
 def carts_by_stem(directory: Path) -> dict[bytes, list[Path]]:
@@ -49,27 +46,6 @@ def carts_by_stem(directory: Path) -> dict[bytes, list[Path]]:
 class Game:
     entry: Path
     parts: tuple[Path, ...]
-
-
-def reach(entry: Path) -> tuple[Path, ...]:
-    """The carts the entry's string constants name, and those they name in turn. A name that finds no cart, or
-    several, adds none."""
-    stems = carts_by_stem(entry.parent)
-    reached = [entry]
-    seen = {entry.resolve()}
-    for cart in reached:
-        for name in sorted(string_constants(cart)):
-            matches = stems.get(cart_name_stem(name), [])
-            if len(matches) == 1 and matches[0].resolve() not in seen:
-                seen.add(matches[0].resolve())
-                reached.append(matches[0])
-    return tuple(reached[1:])
-
-
-def scan(entries: list[Path]) -> list[Game]:
-    """Each listed cart's game as far as its string constants tell: a superset of its parts, as not every such
-    constant is given to load(); the manifest tells which of them the compiler found."""
-    return [Game(entry, reach(entry)) for entry in entries]
 
 
 class GamesError(Exception):
@@ -88,15 +64,15 @@ def select_games(entries: list[Path], games: str) -> list[Path]:
     return [by_id[game] for game in wanted]
 
 
-def carts_to_build(entries: list[Path], games: list[Game]) -> list[Path]:
-    """The listed carts, then each part once."""
+def carts_to_build(entries: list[Path]) -> list[Path]:
+    """The listed carts, then each other cart of their games' directories once."""
     out = list(entries)
     seen = {cart.resolve() for cart in entries}
-    for game in games:
-        for part in game.parts:
-            if part.resolve() not in seen:
-                seen.add(part.resolve())
-                out.append(part)
+    for entry in entries:
+        for cart in game_carts(entry):
+            if cart.resolve() not in seen:
+                seen.add(cart.resolve())
+                out.append(cart)
     # a cart's id is its BBS id, so two versions of one cart, or two carts named alike in different places, collide
     by_id: dict[str, list[Path]] = {}
     for cart in out:
@@ -183,21 +159,21 @@ def games_txt(games: list[Game]) -> str:
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = p.add_subparsers(dest="command", required=True)
-    scanning = commands.add_parser("scan")
-    scanning.add_argument("--plan", type=Path)
+    planning = commands.add_parser("plan")
+    planning.add_argument("--plan", type=Path)
     # required, as leaving it out would build every game: all says so
-    scanning.add_argument("--games", required=True, help="all, or the ids of the games to build, separated by commas")
-    scanning.add_argument("carts", nargs="*", type=Path)
+    planning.add_argument("--games", required=True, help="all, or the ids of the games to build, separated by commas")
+    planning.add_argument("carts", nargs="*", type=Path)
     manifesting = commands.add_parser("manifest")
     manifesting.add_argument("--plan", type=Path, required=True)
     manifesting.add_argument("--loads", type=Path, required=True, help="where compile_native_carts.py wrote <id>.loads")
     manifesting.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
 
-    if args.command == "scan":
+    if args.command == "plan":
         try:
             entries = select_games(args.carts, args.games)
-            carts = carts_to_build(entries, scan(entries))
+            carts = carts_to_build(entries)
         except GamesError as problems:
             sys.exit(f"games.py: {problems}")
         if args.plan:

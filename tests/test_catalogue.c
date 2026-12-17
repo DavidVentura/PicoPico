@@ -10,7 +10,7 @@
 
 // A catalogue as scripts/serve_carts.py writes it, read by the console's catalogue reader and installed into a
 // PC's cart store, which then lists the games to run: everything the store screens do but the downloading. Some
-// games are several carts (tests/carts/mc_title.p8), which go in whole or not at all.
+// games are several carts (tests/carts/mc/mc_title.p8), which go in whole or not at all.
 
 void gfx_flip(void) {}
 InputRead handle_input(void) { return (InputRead){.quit = false}; }

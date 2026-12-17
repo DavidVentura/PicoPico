@@ -47,8 +47,6 @@ class Snapshot(unittest.TestCase):
             git(self.repo, "add", "engine.c", "same.c")
             git(self.repo, "commit", "-q", "-m", "c")
             self.commits.append(git(self.repo, "rev-parse", "HEAD"))
-        self.carts = root / "carts"
-        self.carts.mkdir()
         self.project = root / "out" / "project"
         self.original_repo = esp_build.REPO
         esp_build.REPO = self.repo
@@ -66,20 +64,20 @@ class Snapshot(unittest.TestCase):
         return built
 
     def test_files_another_commit_changes_are_newer_than_the_objects(self):
-        esp_build.snapshot(self.project, self.commits[0], self.carts, None)
+        esp_build.snapshot(self.project, self.commits[0], [], None)
         built = self.build()
-        esp_build.snapshot(self.project, self.commits[1], self.carts, None)
+        esp_build.snapshot(self.project, self.commits[1], [], None)
         self.assertEqual((self.project / "engine.c").read_text(), "engine 2")
         self.assertEqual((self.project / "lua-but-worse" / "rt.c").read_text(), "rt 2")
         for changed in ["engine.c", "lua-but-worse/rt.c"]:
             self.assertGreaterEqual((self.project / changed).stat().st_mtime, built.stat().st_mtime, changed)
 
     def test_files_another_commit_keeps_keep_their_time(self):
-        esp_build.snapshot(self.project, self.commits[0], self.carts, None)
+        esp_build.snapshot(self.project, self.commits[0], [], None)
         kept = self.project / "same.c"
         os.utime(kept, (COMMITTED, COMMITTED))
         built = self.build()
-        esp_build.snapshot(self.project, self.commits[1], self.carts, None)
+        esp_build.snapshot(self.project, self.commits[1], [], None)
         self.assertEqual(kept.stat().st_mtime, COMMITTED)
         self.assertTrue(built.exists())
 
@@ -87,18 +85,56 @@ class Snapshot(unittest.TestCase):
         patch = Path(self.directory.name) / "change.patch"
         patch.write_text("--- a/same.c\n+++ b/same.c\n@@ -1 +1 @@\n-same\n\\ No newline at end of file\n"
                          "+patched\n\\ No newline at end of file\n")
-        esp_build.snapshot(self.project, self.commits[1], self.carts, patch)
+        esp_build.snapshot(self.project, self.commits[1], [], patch)
         self.assertEqual((self.project / "same.c").read_text(), "patched")
         built = self.build()
-        esp_build.snapshot(self.project, self.commits[1], self.carts, None)
+        esp_build.snapshot(self.project, self.commits[1], [], None)
         self.assertEqual((self.project / "same.c").read_text(), "same")
         self.assertGreaterEqual((self.project / "same.c").stat().st_mtime, built.stat().st_mtime)
 
     def test_files_no_longer_in_the_commit_go(self):
-        esp_build.snapshot(self.project, self.commits[1], self.carts, None)
+        esp_build.snapshot(self.project, self.commits[1], [], None)
         (self.project / "stray.c").write_text("")
-        esp_build.snapshot(self.project, self.commits[1], self.carts, None)
+        esp_build.snapshot(self.project, self.commits[1], [], None)
         self.assertFalse((self.project / "stray.c").exists())
+
+
+class Games(unittest.TestCase):
+    """The games built in, each its own directory's carts, as scripts/games.py finds a game's parts only there."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def game(self, path: str, *carts: str) -> Path:
+        directory = self.root / path
+        directory.mkdir(parents=True)
+        for cart in carts:
+            (directory / cart).write_text(cart)
+        return directory / carts[0]
+
+    def test_each_game_s_directory_goes_in_under_its_name(self):
+        lab = self.game("games/lab", "lab-10.p8", "lab_2-7.p8", "lab-10.bbs.json", "notes.txt")
+        solo = self.game("elsewhere/solo", "solo.p8")
+        esp_build.check_games([lab, solo])
+        extra = self.root / "extra"
+        esp_build.copy_games(extra, [lab, solo])
+        self.assertEqual(sorted(str(p.relative_to(extra)) for p in extra.rglob("*") if p.is_file()),
+                         ["lab/lab-10.bbs.json", "lab/lab-10.p8", "lab/lab_2-7.p8", "solo/solo.p8"])
+        self.assertEqual([esp_build.snapshot_entry(lab), esp_build.snapshot_entry(solo)], ["lab/lab-10.p8", "solo/solo.p8"])
+
+    def test_two_games_directories_of_one_name_can_t_both_go_in(self):
+        first = self.game("one/lab", "lab.p8")
+        second = self.game("two/lab", "lab_2.p8")
+        with self.assertRaisesRegex(SystemExit, "games' directories of one name"):
+            esp_build.check_games([first, second])
+
+    def test_an_entry_that_isn_t_there(self):
+        with self.assertRaisesRegex(SystemExit, "doesn't exist"):
+            esp_build.check_games([self.root / "lab" / "lab.p8"])
 
 
 if __name__ == "__main__":

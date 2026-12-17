@@ -1,7 +1,7 @@
 pico-8 cartridge // http://www.pico-8.com
 version 41
 __lua__
--- the level of tests/carts/mc_title.p8, which it goes back to; reload() reads the title's data
+-- the level of tests/carts/mc/mc_title.p8, which it goes back to; reload() reads the title's data
 t=0
 function _update()
  t+=1

@@ -1,7 +1,7 @@
 pico-8 cartridge // http://www.pico-8.com
 version 41
 __lua__
--- a game of two carts: this title, then its level (tests/carts/mc_level-2.p8), which comes back here
+-- a game of two carts: this title, then its level (tests/carts/mc/mc_level-2.p8), which comes back here
 t=0
 function _update()
  t+=1

@@ -1,4 +1,4 @@
-"""scripts/games.py: finding a game's parts next to its entry, and the games the compiler's names make, with the
+"""scripts/games.py: the carts a game's directory gives a build, and the games the compiler's names make, with the
 ways a build's carts fail to make games. Also scripts/serve_carts.py listing those games as a catalogue."""
 import struct
 import sys
@@ -60,7 +60,9 @@ class Selection(unittest.TestCase):
             select_games(self.ENTRIES, "celeste,terranova")
 
 
-class Scan(unittest.TestCase):
+class Plan(unittest.TestCase):
+    """What configure builds, before the compiler has found any cart's names."""
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.dir = Path(self.temporary.name)
@@ -68,42 +70,48 @@ class Scan(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def test_parts_found_transitively_and_cycles_end(self):
-        # libryinth's shape: the entry loads two carts, each loads the entry back, and the third loads the second
-        entry = write_cart(self.dir, "lab-10.p8", 'a="#lab_2" b="#lab_3" load(a) load(b)')
-        second = write_cart(self.dir, "lab_2-7.p8", 'load("#lab")')
-        third = write_cart(self.dir, "lab_3-2.p8", 'load("#lab") x="lab_2.p8"')
-        write_cart(self.dir, "unrelated.p8", "")
-        [game] = games.scan([entry])
-        self.assertEqual(game.entry, entry)
-        self.assertEqual(set(game.parts), {second, third})
+    def game_dir(self, name: str) -> Path:
+        directory = self.dir / name
+        directory.mkdir()
+        return directory
 
-    def test_bare_names_put_together_at_run_time(self):
-        # pico_backrooms' shape: a launcher loads "#"..level for the levels its table names; comments aren't code
-        entry = write_cart(self.dir, "rooms.p8", 'levels={"pool"} load("#"..levels[1]) -- load("#lab_3")')
-        pool = write_cart(self.dir, "pool-1.p8", "")
-        write_cart(self.dir, "lab_3.p8", "")
-        self.assertEqual(games.scan([entry]), [Game(entry, (pool,))])
+    def test_every_cart_of_the_game_s_directory_whatever_its_code_says(self):
+        # pico_backrooms' shape: a launcher puts its levels' names together, which no string in it spells out, and
+        # it's the compiler that finds them; the plan can't depend on what a cart's code says, or configuring again
+        # after the compile could give another plan
+        rooms = self.game_dir("rooms")
+        entry = write_cart(rooms, "rooms.p8", 'load("#"..chr(112).."ool")')
+        pool = write_cart(rooms, "pool-1.p8", "")
+        notes = write_cart(rooms, "notes.p8", "")
+        (rooms / "rooms.bbs.json").write_text("{}")
+        self.assertEqual(games.carts_to_build([entry]), [entry, notes, pool])
 
-    def test_names_finding_nothing_or_several_add_nothing(self):
-        entry = write_cart(self.dir, "lab.p8", 'load("#missing") load("#twice")')
-        write_cart(self.dir, "twice-1.p8", "")
-        write_cart(self.dir, "twice-2.p8", "")
-        self.assertEqual(games.scan([entry]), [Game(entry, ())])
+    def test_other_directories_carts_are_left_out(self):
+        # exterra's shape: its part's names can be any global's, such as map, but the corpus's map.p8 is no part
+        entry = write_cart(self.game_dir("exterra"), "exterra-1.p8", 'load("map")')
+        write_cart(self.dir, "map.p8", "")
+        self.assertEqual(games.carts_to_build([entry]), [entry])
+
+    def test_the_listed_carts_first_and_each_cart_once(self):
+        lab = self.game_dir("lab")
+        second = write_cart(lab, "lab_2-7.p8", "")
+        entry = write_cart(lab, "lab-10.p8", "")
+        solo = write_cart(self.game_dir("solo"), "solo.p8", "")
+        self.assertEqual(games.carts_to_build([solo, entry, second]), [solo, entry, second])
 
     def test_two_versions_of_a_cart_clash(self):
-        entry = write_cart(self.dir, "lab-10.p8", "")
-        other = self.dir / "other"
-        other.mkdir()
-        older = write_cart(other, "lab-9.p8", "")
-        with self.assertRaises(GamesError):
-            games.carts_to_build([entry, older], games.scan([entry, older]))
+        entry = write_cart(self.game_dir("lab"), "lab-10.p8", "")
+        older = write_cart(self.game_dir("other"), "lab-9.p8", "")
+        with self.assertRaisesRegex(GamesError, "carts that would share an id"):
+            games.carts_to_build([entry, older])
 
-    def test_each_cart_built_once(self):
-        first = write_cart(self.dir, "one.p8", 'load("#shared")')
-        second = write_cart(self.dir, "two.p8", 'load("#shared") load("one.p8")')
-        shared = write_cart(self.dir, "shared.p8", "")
-        self.assertEqual(games.carts_to_build([first, second], games.scan([first, second])), [first, second, shared])
+    def test_two_versions_in_one_game_s_directory_clash(self):
+        lab = self.game_dir("lab")
+        entry = write_cart(lab, "lab-10.p8", "")
+        write_cart(lab, "lab_2-6.p8", "")
+        write_cart(lab, "lab_2-7.p8", "")
+        with self.assertRaisesRegex(GamesError, "lab_2: .*lab_2-6.p8, .*lab_2-7.p8"):
+            games.carts_to_build([entry])
 
 
 class Manifest(unittest.TestCase):
@@ -133,7 +141,7 @@ class Manifest(unittest.TestCase):
         self.assertEqual(games.games_txt(self.manifest([entry], {entry: loads()})), "solo solo\n")
 
     def test_built_but_not_loaded_is_left_out(self):
-        # the scan's guess, a string that was never given to load()
+        # a cart of the game's directory that no call can load
         entry = write_cart(self.dir, "lab.p8", "")
         guessed = write_cart(self.dir, "lab_2.p8", "")
         self.assertEqual(self.manifest([entry], {entry: loads(), guessed: loads()}), [Game(entry, ())])
@@ -145,6 +153,19 @@ class Manifest(unittest.TestCase):
         journal = write_cart(self.dir, "journal-1.p8", "")
         found = {entry: loads("journal.p8", "journal.png", "#journal", "level.p8"), journal: loads()}
         self.assertEqual(self.manifest([entry], found), [Game(entry, (journal,))])
+
+    def test_one_configure_builds_every_part_the_compiler_finds(self):
+        # exterra's shape: its part's load(cartname) can be given any global's name, map and cartdata among them,
+        # which find no cart in the game's directory, while the corpus's flat directory holds carts of those names
+        game = self.dir / "exterra"
+        game.mkdir()
+        entry = write_cart(game, "exterra-1.p8", "")
+        stage = write_cart(game, "exterra_stage-1.p8", "")
+        write_cart(self.dir, "map.p8", "")
+        write_cart(self.dir, "cartdata.p8", "")
+        found = {entry: loads("#exterra_stage"), stage: loads("map", "cartdata", "exterra", "#exterra_stage")}
+        built = games.carts_to_build([entry])
+        self.assertEqual(self.manifest([entry], found, built), [Game(entry, (stage,))])
 
     def test_part_not_built(self):
         entry = write_cart(self.dir, "lab.p8", "")

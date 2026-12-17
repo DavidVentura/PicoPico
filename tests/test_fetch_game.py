@@ -8,6 +8,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import fetch_game  # noqa: E402
 import games  # noqa: E402
+from to_c import LUA_HEADER, cart_sections  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lua-but-worse"))
+from lbw.lexer import Kind, tokenize  # noqa: E402
 from bbs_listing import BbsListing, Lid, read_listing  # noqa: E402
 from fetch_game import BbsName, FetchError, Missing, Reason, info_url, latest_url, thread_url, version_url  # noqa: E402
 
@@ -32,7 +35,8 @@ def write_cart(directory: Path, name: str, lua: str) -> Path:
 
 def constant_names(cart: Path) -> games.Loads:
     """The compiler's names as far as these carts need: every string constant."""
-    return games.Loads(frozenset(games.string_constants(cart)), False)
+    lua = b"\n".join(cart_sections(cart.read_bytes())[LUA_HEADER]).decode("utf-8")
+    return games.Loads(frozenset(token.value for token in tokenize(lua) if token.kind == Kind.STRING), False)
 
 
 class FakeBbs:

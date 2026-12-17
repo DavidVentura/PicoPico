@@ -40,8 +40,9 @@ message( SEND_ERROR "Invalid backend" )
 endif()
 
 # carts that can't live in the repository, such as ones from the BBS, as absolute paths: more games for the ESP and
-# PC builds to list, and for tests when PICOPICO_TEST_EXTRA_CARTS asks. Each is a game's entry; its parts are found
-# next to it (scripts/games.py).
+# PC builds to list, and for tests when PICOPICO_TEST_EXTRA_CARTS asks. Each is a game's entry, in a directory of the
+# game's own, as scripts/fetch_game.py lays one out: every cart there is built, and its parts are those the compiler
+# finds its calls load (scripts/games.py).
 set(EXTRA_CARTS "" CACHE STRING "more .p8 carts, each a game's entry")
 
 set(CMAKE_C_STANDARD 11)
@@ -301,10 +302,10 @@ elseif(BACKEND STREQUAL "TEST")
 	enable_testing()
 
 	# The games the tests run, as cart files in a store that the harness loads them from into RAM, as the PC console
-	# does; tests/carts/mc_title.p8 is a game of several carts. The EXTRA_CARTS join them when asked: some take
-	# minutes to compile.
+	# does; tests/carts/mc/mc_title.p8 is a game of several carts, in a directory of its own as a game's is, since
+	# every cart there is built with it. The EXTRA_CARTS join them when asked: some take minutes to compile.
 	option(PICOPICO_TEST_EXTRA_CARTS "Build and test the EXTRA_CARTS" OFF)
-	set(TEST_CARTS carts/hello-world.p8 carts/celeste.p8 carts/terranova.p8 tests/carts/mc_title.p8)
+	set(TEST_CARTS carts/hello-world.p8 carts/celeste.p8 carts/terranova.p8 tests/carts/mc/mc_title.p8)
 	if(PICOPICO_TEST_EXTRA_CARTS)
 		list(APPEND TEST_CARTS ${EXTRA_CARTS})
 	endif()

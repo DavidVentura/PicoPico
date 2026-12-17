@@ -1,12 +1,13 @@
 """Builds the Nintendo 3DS console (BACKEND=THREEDS) and its carts in devkitPro's docker image, from a snapshot of
 the working tree kept on disk, and lays out an SD card with them.
 
-  3ds_build.py --out DIR [--ref COMMIT] [--patch FILE] [--carts CARTS --entry CART.p8...] [--sd SD [--games GAMES]
+  3ds_build.py --out DIR [--ref COMMIT] [--patch FILE] [--entry CART.p8...] [--sd SD [--games GAMES]
                [--catalogue URL]]
 
 DIR/project is the snapshot and DIR/project/build the build, as scripts/esp_build.py makes them: the working tree as
 it is, lua-but-worse's included, or with --ref the repository at COMMIT; FILE is a patch applied to the snapshot.
-CARTS is a directory of .p8 carts, each --entry one that starts a game, built beside the repository's (EXTRA_CARTS).
+Each --entry is a cart that starts a game, in a directory of the game's own as scripts/fetch_game.py lays one out,
+whose carts are built beside the repository's (EXTRA_CARTS).
 The build gives DIR/project/build/picopico.3dsx, and a cart file for every cart in DIR/project/build/carts.
 
 SD is a directory to copy onto the 3DS's SD card as it is: 3ds/picopico.3dsx for the Homebrew Launcher, and the
@@ -23,8 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bbs_listing import LISTING_SUFFIX
-from esp_build import EXCLUDES, _uid, export, lbw_cache_options
+from esp_build import EXCLUDES, _uid, check_games, copy_games, export, lbw_cache_options, snapshot_entry
 from install_game import game_carts, install_to_store
 from serve_carts import LOADED_MAGIC, build_carts, build_games
 
@@ -46,24 +46,20 @@ def image() -> str:
     return tag
 
 
-def snapshot(project: Path, ref: str | None, carts: Path | None, patch: Path | None):
+def snapshot(project: Path, ref: str | None, entries: list[Path], patch: Path | None):
     project.mkdir(parents=True, exist_ok=True)
     if ref:
         export(project, ref)
     else:
         subprocess.run(["rsync", "-a", "--delete", *(f"--exclude={e}" for e in EXCLUDES), f"{REPO}/", f"{project}/"],
                        check=True)
-    extra = project / "extra"
-    extra.mkdir(exist_ok=True)
-    # with what the BBS lists them by, which names their games (scripts/bbs_listing.py)
-    for cart in [*carts.glob("*.p8"), *carts.glob(f"*{LISTING_SUFFIX}")] if carts else []:
-        (extra / cart.name).write_bytes(cart.read_bytes())
+    copy_games(project / "extra", entries)
     if patch:
         subprocess.run(["patch", "-p1", "--forward", "-d", str(project), "-i", str(patch.resolve())], check=True)
 
 
-def build(project: Path, entries: list[str]) -> Path:
-    extra = ";".join(f"/project/extra/{entry}" for entry in entries)
+def build(project: Path, entries: list[Path]) -> Path:
+    extra = ";".join(f"/project/extra/{snapshot_entry(entry)}" for entry in entries)
     script = ("cmake -S /project -B /project/build -DBACKEND=THREEDS -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/cmake/3DS.cmake"
               f" '-DEXTRA_CARTS={extra}' && make -C /project/build -j4 picopico_3dsx threeds_carts")
     result = subprocess.run(["docker", "run", "--rm", *DOCKER_LIMITS, "-u", _uid(), "-e", "HOME=/tmp",
@@ -94,19 +90,15 @@ def main():
     p.add_argument("--out", type=Path, required=True, help="the build's directory, on disk rather than in /tmp")
     p.add_argument("--ref", help="a commit to build instead of the working tree")
     p.add_argument("--patch", type=Path, help="a patch to apply to the snapshot")
-    p.add_argument("--carts", type=Path, help="a directory of .p8 carts to build too")
-    p.add_argument("--entry", action="append", default=[], help="a cart in --carts that starts a game")
+    p.add_argument("--entry", action="append", default=[], type=Path,
+                   help="a cart that starts a game, in a directory of the game's own")
     p.add_argument("--sd", type=Path, help="a directory to lay out as the SD card")
     p.add_argument("--games", default="all", help="the games to put on the SD card: all, or ids separated by commas")
     p.add_argument("--catalogue", help="the catalogue's URL for the SD card, such as http://192.168.1.10:8008")
     args = p.parse_args()
-    if args.entry and not args.carts:
-        p.error("--entry needs --carts")
-    for entry in args.entry:
-        if not (args.carts / entry).is_file():
-            raise SystemExit(f"3ds_build: {args.carts / entry} doesn't exist")
+    check_games(args.entry)
     project = args.out.resolve() / "project"
-    snapshot(project, args.ref, args.carts, args.patch)
+    snapshot(project, args.ref, args.entry, args.patch)
     build_dir = build(project, args.entry)
     print(f"{build_dir / 'picopico.3dsx'}: CART_ABI {(build_dir / 'carts' / 'abi').read_text().strip()}")
     if args.sd:

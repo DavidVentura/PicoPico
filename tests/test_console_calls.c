@@ -1334,7 +1334,8 @@ static void check_tline_rows(void) {
     engine_reset_cart(MEMORY_CLEARED);
 }
 
-// tline's column path draws exactly what the general line does, as the row path's test checks for rows
+// tline's column path draws exactly what the general line does, as the row path's test checks for rows, onto the
+// screen or upper memory when a cart moves drawing there
 static void check_tline_columns(void) {
     engine_reset_cart(MEMORY_CLEARED);
     srand(23);
@@ -1349,20 +1350,21 @@ static void check_tline_columns(void) {
         mem_write(0x5f3b, rand() % 32);
         random_draw_state();
         drawstate.fill_value |= rand() % 2 ? FILL_SPRITES : 0;
+        mem_write(0x5f55, rand() % 4 == 0 ? 0x80 : 0x60);
         int16_t y0 = rand() % 200 - 36, y1 = rand() % 200 - 36, x = rand() % 160 - 16;
         fix32_t mx = {.bits = rand() - RAND_MAX / 2}, my = {.bits = rand() - RAND_MAX / 2};
         fix32_t mdx = random_tline_step(), mdy = random_tline_step();
         MapLayer layers = map_layer(random_layer());
-        for (uint16_t i = 0; i < sizeof(frontbuffer); i++) frontbuffer[i] = rand() % 256;
+        for (uint16_t i = 0; i < sizeof(frontbuffer); i++) draw_target[i] = rand() % 256;
         palidx_t background[sizeof(frontbuffer)];
-        memcpy(background, frontbuffer, sizeof(frontbuffer));
+        memcpy(background, draw_target, sizeof(frontbuffer));
         tline(x, y0, x, y1, mx, my, mdx, mdy, layers);
-        memcpy(column_drawn, frontbuffer, sizeof(frontbuffer));
-        memcpy(frontbuffer, background, sizeof(frontbuffer));
+        memcpy(column_drawn, draw_target, sizeof(frontbuffer));
+        memcpy(draw_target, background, sizeof(frontbuffer));
         TlineMap map = tline_map(layers);
         tline_line(x - drawstate.camera_x, y0 - drawstate.camera_y, x - drawstate.camera_x, y1 - drawstate.camera_y,
                    mx.bits, my.bits, mdx.bits, mdy.bits, &map);
-        assert(memcmp(column_drawn, frontbuffer, sizeof(frontbuffer)) == 0);
+        assert(memcmp(column_drawn, draw_target, sizeof(frontbuffer)) == 0);
     }
     engine_reset_cart(MEMORY_CLEARED);
 }

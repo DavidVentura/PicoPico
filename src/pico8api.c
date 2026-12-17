@@ -1027,7 +1027,7 @@ typedef struct {
     const uint8_t* packed;
 } TlineMap;
 
-static TlineMap tline_map(MapLayer layer) {
+static inline __attribute__((always_inline)) TlineMap tline_map(MapLayer layer) {
     TlineMap map = {
         .wrap_x = ((*ram_byte(TLINE_WRAP) ?: 256) << 16) - 1,
         .wrap_y = ((*ram_byte(TLINE_WRAP + 1) ?: 256) << 16) - 1,
@@ -1150,6 +1150,17 @@ void tline_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_t mx, uin
     }
 }
 
+// the sprite pixels of the map cell a position is in, from the sprite's top left, or NULL when the cell draws nothing
+static inline __attribute__((always_inline)) const uint8_t* tline_cell_texels(const TlineMap* map, uint32_t mx,
+                                                                              uint32_t my) {
+    uint32_t cx = ((mx & map->wrap_x) + map->offset_x) >> 16;
+    uint32_t cy = ((my & map->wrap_y) + map->offset_y) >> 16;
+    if (cx >= map_layout.width || cy >= map_layout.height) return NULL;
+    uint8_t sprite = map_cell(cx, cy);
+    if (sprite == map->empty || !layer_draws(map->layer, sprite)) return NULL;
+    return &graphics.game.sprite_data[(sprite / 16) * 8 * 128 + (sprite % 16) * 8];
+}
+
 // how many steps of d a 16.16 position u takes before it reaches another whole cell; at least 1
 static uint32_t steps_in_cell(uint32_t u, uint32_t d) {
     if (d == 0) return UINT32_MAX;
@@ -1204,8 +1215,8 @@ static inline __attribute__((always_inline)) void row_write(int16_t x, int16_t y
 
 // a row, which floors and textured walls drawn a line at a time are: clipped once instead of per pixel, and without
 // the general line's stepping
-static void tline_row(int16_t x0, int16_t x1, int16_t y, uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy,
-                      const TlineMap* map) {
+static CACHE_PROOF __attribute__((noinline)) void tline_row(int16_t x0, int16_t x1, int16_t y, uint32_t mx,
+                                                            uint32_t my, uint32_t mdx, uint32_t mdy, MapLayer layer) {
     ClipBounds clip = clip_bounds();
     if (y < clip.y0 || y >= clip.y1) return;
     int16_t step = x0 <= x1 ? 1 : -1;
@@ -1213,12 +1224,14 @@ static void tline_row(int16_t x0, int16_t x1, int16_t y, uint32_t mx, uint32_t m
     int16_t first = step > 0 ? MAX(x0, clip.x0) : MIN(x0, clip.x1 - 1);
     int16_t last = step > 0 ? MIN(x1, clip.x1 - 1) : MAX(x1, clip.x0);
     int16_t count = (last - first) * step + 1;
+    // many of the rows carts draw are off screen, which needs no map registers or palette read
     if (count <= 0) return;
     uint32_t skip = (uint32_t)((first - x0) * step);
     mx += skip * mdx;
     my += skip * mdy;
+    TlineMap map = tline_map(layer);
     uint8_t colors[SCREEN_WIDTH];
-    tline_row_samples(count, step, mx, my, mdx, mdy, map, colors);
+    tline_row_samples(count, step, mx, my, mdx, mdy, &map, colors);
     // the leftmost pixel drawn, whichever way the row goes
     int16_t left = step > 0 ? first : first - (count - 1);
     if (!(drawstate.fill_value & FILL_SPRITES)) {
@@ -1231,19 +1244,59 @@ static void tline_row(int16_t x0, int16_t x1, int16_t y, uint32_t mx, uint32_t m
     }
 }
 
-// a column, which walls drawn a line at a time are: clipped once, and sampled a cell's run at a time like a row
-static void tline_column(int16_t x, int16_t y0, int16_t y1, uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy,
-                         const TlineMap* map) {
-    ClipBounds clip = clip_bounds();
-    if (x < clip.x0 || x >= clip.x1) return;
-    int16_t step = y0 <= y1 ? 1 : -1;
-    int16_t first = step > 0 ? MAX(y0, clip.y0) : MIN(y0, clip.y1 - 1);
-    int16_t last = step > 0 ? MIN(y1, clip.y1 - 1) : MAX(y1, clip.y0);
-    int16_t count = (last - first) * step + 1;
-    if (count <= 0) return;
-    uint32_t skip = (uint32_t)((first - y0) * step);
-    mx += skip * mdx;
-    my += skip * mdy;
+// the axis along which a column's map position moves, the other staying put
+typedef enum { TLINE_ALONG_X, TLINE_ALONG_Y } TlineAxis;
+
+// A column whose map position moves along one axis only, as textured walls' do, drawn from first count pixels in
+// direction step: the other axis's texel is the column's throughout, and each pixel goes straight to the screen, its
+// byte a row from the last one's and its nibble the same.
+static inline __attribute__((always_inline)) void tline_column_along(TlineAxis axis, int16_t x, int16_t first,
+                                                                     int16_t step, int16_t count, uint32_t mx,
+                                                                     uint32_t my, uint32_t mdx, uint32_t mdy,
+                                                                     const TlineMap* map) {
+    uint32_t u = axis == TLINE_ALONG_Y ? my : mx;
+    const uint32_t du = axis == TLINE_ALONG_Y ? mdy : mdx;
+    // The cell bits of the position that stay after wrapping (0x5f38, 0 meaning 256 cells). The wrap and the offset
+    // are whole cells, so two positions whose wrapped cell bits match sample one sprite.
+    const uint32_t cells = (axis == TLINE_ALONG_Y ? map->wrap_y : map->wrap_x) & 0xffff0000;
+    // sprite rows are 128 texels apart
+    const uint32_t still = axis == TLINE_ALONG_Y ? (mx >> 13 & 7) : (my >> 13 & 7) * 128;
+    const uint8_t* lut = map->lut;
+    uint8_t* b = &draw_target[first * (SCREEN_WIDTH / 2) + x / 2];
+    const int16_t b_step = step * (SCREEN_WIDTH / 2);
+    const uint8_t keep = x & 1 ? 0x0f : 0xf0;
+    const uint8_t shift = x & 1 ? 4 : 0;
+    // no position's wrapped cells, which are at most 0xff
+    uint32_t cell = UINT32_MAX;
+    const uint8_t* texels = NULL;
+    for (int16_t k = 0; k < count; k++, u += du, b += b_step) {
+        if ((u & cells) != cell) {
+            cell = u & cells;
+            const uint8_t* sprite =
+                axis == TLINE_ALONG_Y ? tline_cell_texels(map, mx, u) : tline_cell_texels(map, u, my);
+            texels = sprite != NULL ? sprite + still : NULL;
+        }
+        if (texels == NULL) continue;
+        uint8_t c = lut[texels[axis == TLINE_ALONG_Y ? (u >> 6 & 7 << 7) : (u >> 13 & 7)]];
+        if (c != SPRITE_TRANSPARENT) *b = (*b & keep) | c << shift;
+    }
+}
+
+// a column whose map position moves along one axis only; its own function, as the loop needs every register
+static CACHE_PROOF __attribute__((noinline)) void tline_column_one_axis(int16_t x, int16_t first, int16_t step,
+                                                                       int16_t count, uint32_t mx, uint32_t my,
+                                                                       uint32_t mdx, uint32_t mdy,
+                                                                       const TlineMap* map) {
+    if (mdx == 0) tline_column_along(TLINE_ALONG_Y, x, first, step, count, mx, my, mdx, mdy, map);
+    else tline_column_along(TLINE_ALONG_X, x, first, step, count, mx, my, mdx, mdy, map);
+}
+
+// a column whose map position moves along both axes, or drawn under a pattern, from first count pixels in direction
+// step, sampled a cell's run at a time like a row; walls are drawn by tline_column_one_axis, so this is kept out of
+// tline
+static __attribute__((noinline)) void tline_column_sampled(int16_t x, int16_t first, int16_t step, int16_t count,
+                                                           uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy,
+                                                           const TlineMap* map) {
     uint8_t colors[SCREEN_HEIGHT];
     tline_row_samples(count, step, mx, my, mdx, mdy, map, colors);
     int16_t top = step > 0 ? first : first - (count - 1);
@@ -1258,21 +1311,53 @@ static void tline_column(int16_t x, int16_t y0, int16_t y1, uint32_t mx, uint32_
     }
 }
 
+// a column, which walls drawn a line at a time are: clipped once, and sampled a cell's run at a time like a row
+static void tline_column(int16_t x, int16_t y0, int16_t y1, uint32_t mx, uint32_t my, uint32_t mdx, uint32_t mdy,
+                         MapLayer layer) {
+    ClipBounds clip = clip_bounds();
+    if (x < clip.x0 || x >= clip.x1) return;
+    int16_t step = y0 <= y1 ? 1 : -1;
+    int16_t first = step > 0 ? MAX(y0, clip.y0) : MIN(y0, clip.y1 - 1);
+    int16_t last = step > 0 ? MIN(y1, clip.y1 - 1) : MAX(y1, clip.y0);
+    int16_t count = (last - first) * step + 1;
+    if (count <= 0) return;
+    uint32_t skip = (uint32_t)((first - y0) * step);
+    mx += skip * mdx;
+    my += skip * mdy;
+    TlineMap map = tline_map(layer);
+    if (!(drawstate.fill_value & FILL_SPRITES) && (mdx == 0 || mdy == 0)) {
+        tline_column_one_axis(x, first, step, count, mx, my, mdx, mdy, &map);
+        return;
+    }
+    tline_column_sampled(x, first, step, count, mx, my, mdx, mdy, &map);
+}
+
+// any other line, or any line from a packed sheet; kept out of tline, whose rows and columns are what carts draw most
+static __attribute__((noinline)) void tline_any(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint32_t mx,
+                                                uint32_t my, uint32_t mdx, uint32_t mdy, MapLayer layer) {
+    TlineMap map = tline_map(layer);
+    tline_line(x0, y0, x1, y1, mx, my, mdx, mdy, &map);
+}
+
 // A line textured from the map: each pixel shows the map at (mx, my), in cells, which then moves by
 // (mdx, mdy). Cells outside the 128x64 map and sprite 0 are empty, as in map().
 CACHE_PROOF void tline(int16_t x0, int16_t y0, int16_t x1, int16_t y1, fix32_t mx, fix32_t my, fix32_t mdx, fix32_t mdy,
            MapLayer layer) {
-    TlineMap map = tline_map(layer);
     x0 -= drawstate.camera_x;
     x1 -= drawstate.camera_x;
     y0 -= drawstate.camera_y;
     y1 -= drawstate.camera_y;
     // rows and columns read the cart's own unpacked sheet a run of texels at a time; a packed one goes a pixel at a
     // time
-    if (map.packed != NULL) tline_line(x0, y0, x1, y1, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
-    else if (y0 == y1) tline_row(x0, x1, y0, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
-    else if (x0 == x1) tline_column(x0, y0, y1, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
-    else tline_line(x0, y0, x1, y1, mx.bits, my.bits, mdx.bits, mdy.bits, &map);
+    if (gfx_window == NULL && y0 == y1) {
+        tline_row(x0, x1, y0, mx.bits, my.bits, mdx.bits, mdy.bits, layer);
+        return;
+    }
+    if (gfx_window == NULL && x0 == x1) {
+        tline_column(x0, y0, y1, mx.bits, my.bits, mdx.bits, mdy.bits, layer);
+        return;
+    }
+    tline_any(x0, y0, x1, y1, mx.bits, my.bits, mdx.bits, mdy.bits, layer);
 }
 
 // pico-8 0.2.4's sprite sheet address register: sprites are read from the 8KB at value << 8. Besides the cart's own

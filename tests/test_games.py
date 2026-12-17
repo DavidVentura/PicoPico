@@ -39,14 +39,14 @@ class Stems(unittest.TestCase):
 class Identifiers(unittest.TestCase):
     def test_a_cart_is_known_by_its_bbs_id_wherever_its_file_is(self):
         self.assertEqual(cart_identifier(Path("/somewhere/libryinth-10.p8")), "libryinth")
-        self.assertEqual(cart_identifier(Path("carts/libryinth_2-7.p8.png")), "libryinth_2")
-        self.assertEqual(cart_identifier(Path("carts/hello-world.p8")), "hello_world")
+        self.assertEqual(cart_identifier(Path("carts/libryinth/libryinth_2-7.p8.png")), "libryinth_2")
+        self.assertEqual(cart_identifier(Path("carts/hello-world/hello-world.p8")), "hello_world")
         with self.assertRaises(ValueError):
             cart_identifier(Path("carts/a_name_longer_than_thirty_one_chars.p8"))
 
 
 class Selection(unittest.TestCase):
-    ENTRIES = [Path("carts/celeste.p8"), Path("extra/libryinth-10.p8"), Path("extra/mot_airpico-1.p8")]
+    ENTRIES = [Path("carts/celeste/celeste.p8"), Path("extra/libryinth-10.p8"), Path("extra/mot_airpico-1.p8")]
 
     def test_all_keeps_every_entry(self):
         self.assertEqual(select_games(self.ENTRIES, "all"), self.ENTRIES)

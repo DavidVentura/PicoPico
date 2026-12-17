@@ -11,9 +11,11 @@ include(${CMAKE_CURRENT_LIST_DIR}/../scripts/native_carts.cmake)
 # Games to install from this build's catalogue (scripts/serve_carts.py) or with scripts/install_game.py: carts that
 # run cleanly in the host harness (tests/test_native_cart.c), and the EXTRA_CARTS. None come with the firmware, so
 # flashing it leaves the games installed as they were.
-set(ESP_CARTS carts/aalpaca.p8 carts/awake.p8 carts/btnp.p8 carts/cartdata.p8 carts/celeste.p8 carts/hello-world.p8 carts/map.p8
-    carts/nano_villager.p8 carts/pigments.p8 carts/pumpkin.p8 carts/rockets.p8 carts/shootingstar-2.p8
-    carts/square_jump.p8 carts/tennis.p8 carts/terranova.p8 carts/valdi.p8)
+set(ESP_CARTS carts/aalpaca/aalpaca.p8 carts/awake/awake.p8 carts/btnp/btnp.p8 carts/cartdata/cartdata.p8
+    carts/celeste/celeste.p8 carts/hello-world/hello-world.p8 carts/map/map.p8 carts/nano_villager/nano_villager.p8
+    carts/pigments/pigments.p8 carts/pumpkin/pumpkin.p8 carts/rockets/rockets.p8
+    carts/shootingstar-2/shootingstar-2.p8 carts/square_jump/square_jump.p8 carts/tennis/tennis.p8
+    carts/terranova/terranova.p8 carts/valdi/valdi.p8)
 static_game_data(game_data)
 set(games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
 # Required, as leaving it out would build every game, which is slow when only a few are wanted: all says so.

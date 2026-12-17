@@ -133,7 +133,14 @@ elseif(BACKEND STREQUAL "THREEDS")
 	# Built with devkitPro's toolchain (scripts/3ds_build.py runs it in docker). Like a PC, the 3DS keeps its carts
 	# as cart files in a store, a directory on its SD card, and downloads games from a catalogue of this build's own
 	# (scripts/serve_carts.py --build), or has them copied there; carts run from memory the kernel makes runnable.
-	file(GLOB THREEDS_CARTS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/carts/*.p8)
+	# each game of the repository's, carts/<game>/<game>.p8 its entry
+	file(GLOB threeds_game_dirs LIST_DIRECTORIES true RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS
+		${CMAKE_SOURCE_DIR}/carts/*)
+	set(THREEDS_CARTS)
+	foreach(game_dir ${threeds_game_dirs})
+		get_filename_component(game ${game_dir} NAME)
+		list(APPEND THREEDS_CARTS ${game_dir}/${game}.p8)
+	endforeach()
 	static_game_data(game_data)
 	set(threeds_games_plan ${CMAKE_CURRENT_BINARY_DIR}/games.json)
 	cart_games(threeds_carts ${threeds_games_plan} all ${THREEDS_CARTS} ${EXTRA_CARTS})
@@ -305,7 +312,8 @@ elseif(BACKEND STREQUAL "TEST")
 	# does; tests/carts/mc/mc_title.p8 is a game of several carts, in a directory of its own as a game's is, since
 	# every cart there is built with it. The EXTRA_CARTS join them when asked: some take minutes to compile.
 	option(PICOPICO_TEST_EXTRA_CARTS "Build and test the EXTRA_CARTS" OFF)
-	set(TEST_CARTS carts/hello-world.p8 carts/celeste.p8 carts/terranova.p8 tests/carts/mc/mc_title.p8)
+	set(TEST_CARTS carts/hello-world/hello-world.p8 carts/celeste/celeste.p8 carts/terranova/terranova.p8
+		tests/carts/mc/mc_title.p8)
 	if(PICOPICO_TEST_EXTRA_CARTS)
 		list(APPEND TEST_CARTS ${EXTRA_CARTS})
 	endif()
